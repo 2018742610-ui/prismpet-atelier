@@ -262,5 +262,57 @@
     ctx.fillRect(54, 54, 4, 6);
   }
 
-  return { STYLE_ID, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas };
+  function stepCrossPanePlan(pet, t, phy, pm, sm, now) {
+    const pl = pet?.crossPlan;
+    if (!pl || !t || !phy || !pm || pet.recalled) return false;
+    const S = phy.STATES, abs = Math.abs, max = Math.max, rnd = Math.round, cl = (v, a, b) => (v < a ? a : v > b ? b : v);
+    if (now > pl.until || pet.state === S.DRAG) { pet.crossPlan = null; return false; }
+    if (pet.state !== S.IDLE) return false;
+    const walk = (x) => { pet.state = S.WALK_LEDGE; pet.walkTargetX = x; pet.mirror = x < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; };
+    const cp = pet.ledge?.kind === 'floor' ? pm.paneIdAtX(t.panes, pet.x) : (pet.ledge?.paneId || pet.paneId || pm.paneIdAtX(t.panes, pet.x));
+    const div = (t.dividers || []).find((d) => d.id === pl.divId) || pm.findDividerBetween?.(t.dividers, cp, pl.targetPane);
+    if (!div && cp !== pl.targetPane) { pet.crossPlan = null; return false; }
+    if (cp === pl.targetPane) {
+      if (pet.ledge?.kind !== 'floor') { pet.crossPlan = null; return false; }
+      if (pl.targetPane === 'chat' && t.composerLedge) {
+        const c = t.composerLedge, cr = t.composerRect, onL = pet.x < (cr ? cr.left : c.x1), onR = pet.x > (cr ? cr.right : c.x2);
+        const gx = onL ? (cr ? cr.left : c.x1) - 26 : onR ? (cr ? cr.right : c.x2) + 26 : pet.x;
+        if ((onL || onR) && abs(pet.x - gx) > 12) return walk(gx);
+        const raw = onL ? c.x1 + 22 : onR ? c.x2 - 22 : cl(pet.x, c.x1 + 22, c.x2 - 22);
+        const lx = sm?.avoidHabitatX ? sm.avoidHabitatX(raw, c, t, 1) : raw;
+        pet.crossPlan = null;
+        phy.startJumpToLedge(pet, c, lx, now, { durationMs: 370, chargeMs: 220, minApex: max(88, rnd((pet.y - c.y) * 0.86)) });
+        return true;
+      }
+      const low = (t.textLedges || []).filter((l) => (l.paneId || 'chat') === pl.targetPane && pet.y - l.y >= 14 && pet.y - l.y <= 180).sort((a, b) => b.y - a.y);
+      if (low.length) {
+        const d = low[0], tx = phy.pickRestX(d, pet.x, d.scale || 1, 130);
+        if (abs(tx - pet.x) > 130) return walk(cl(tx, 20, (t.winW || 1200) - 20));
+        pet.crossPlan = null;
+        phy.startJumpToLedge(pet, d, tx, now, { durationMs: 360, chargeMs: 180, minApex: max(48, rnd((pet.y - d.y) * 0.65)) });
+        return true;
+      }
+      pet.crossPlan = null; return false;
+    }
+    const dir = div.rightPane === pl.targetPane ? 1 : -1;
+    if (pl.mode === 'glide' && pet.ledge && pet.ledge.kind !== 'floor') {
+      const { lo, hi } = phy.ledgeBoundsX(pet.ledge, pet.scale), ex = dir > 0 ? hi : lo;
+      if (abs(ex - pet.x) > 14) return walk(ex);
+      pl.mode = 'floor';
+      return pm.startDividerSqueeze(pet, div, null, div.x + dir * 28, now, { glideAfterSqueeze: true, dur: 520, otherPane: pl.targetPane });
+    }
+    if (pet.ledge?.kind === 'floor' && t.floorLedge) {
+      const wx = div.x - dir * 16;
+      if (abs(pet.x - wx) > 12) return walk(wx);
+      return pm.startDividerSqueeze(pet, div, t.floorLedge, div.x + dir * 24, now, { dur: 460, otherPane: pl.targetPane });
+    }
+    if (pet.ledge) {
+      const { lo, hi } = phy.ledgeBoundsX(pet.ledge, pet.scale), ex = dir > 0 ? hi : lo;
+      if (abs(ex - pet.x) > 16) return walk(ex);
+    }
+    phy.startGentleFall(pet, now, { vx: dir * 32, vy: -75, pose: 'balance', ignoreLedge: pet.ledge });
+    return true;
+  }
+
+  return { STYLE_ID, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepCrossPanePlan };
 });

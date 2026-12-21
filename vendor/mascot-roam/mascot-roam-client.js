@@ -137,7 +137,7 @@
           pet.stackedOn = null; pet.stackUntil = 0; pet.state = physicsMod.STATES.DRAG;
           pet.ledge = null; pet.wall = null; pet.inViewport = false;
           pet.recalled = false; pet.recallTargetX = null; pet.recallSaluted = false;
-          pet.recallGapTries = 0; pet.recallWallPlan = null;
+          pet.recallGapTries = 0; pet.recallWallPlan = null; pet.crossPlan = null;
           mediaMod?.clearPetImageState?.(pet);
           wrap.setAttribute('data-dragging', '1');
         }
@@ -555,6 +555,7 @@
           panesMod?.evalUniversalBoundaryJelly?.(pet, prevX, prevY, terrain?.boundaries || [], now);
         }
         if (pet.recalled) eventsMod?.stepRecallHoming?.(pet, terrain, physicsMod, panesMod, stackMod, now);
+        else if (pet.crossPlan) stylesMod?.stepCrossPanePlan?.(pet, terrain, physicsMod, panesMod, stackMod, now);
         stackMod?.enforceComposerKeepOut?.(pet, terrain, physicsMod, now, prevX, prevY);
         actsMod?.stepSpecialStates?.(pet, now, tickIdx);
       }

@@ -332,126 +332,62 @@
     return panes.reduce((b, c) => (abs((c.rect.left + c.rect.right) * 0.5 - x) < abs((b.rect.left + b.rect.right) * 0.5 - x) ? c : b), panes[0]).id;
   }
 
-  /**
-   * Starts the 3-stage Pixar Jelly-Squish crossing across a vertical pane divider (~620ms):
-   * 1) Press & Anticipate against seam (0-26%): horizontal press + tiny tremble + sweat
-   * 2) Jelly Ribbon Squeeze-Through (26-68%): extreme horizontal compression (sx -> 0.34) & vertical stretch (sy -> 1.42)
-   * 3) Elastic "Boing!" Pop-Out (68-100%): damped spring overshoot (sx -> 1.26 -> 0.93 -> 1.0) + spark + hop onto target ledge!
-   */
-  function startDividerSqueeze(pet, divider, targetLedge, targetX, now, opts = {}) {
-    if (!pet || !divider || !targetLedge) return false;
-    const dir = targetX >= divider.x ? 1 : -1;
-    const dur = clamp(Number(opts.dur) || 620, 320, 860);
-    const sc = max(0.5, Number(pet.scale) || 1);
-    const targetScale = Number.isFinite(targetLedge.scale) ? targetLedge.scale : 1;
-    const pressX = divider.x - dir * (10 * sc);
-    const emergeX = divider.x + dir * (16 * targetScale);
+  function startDividerSqueeze(pet, div, tgt, tx0, now, opts = {}) {
+    if (!pet || !div || (!tgt && !opts.glideAfterSqueeze)) return false;
+    const dir = tx0 >= div.x ? 1 : -1, sc = max(0.5, Number(pet.scale) || 1);
+    const tsc = tgt && Number.isFinite(tgt.scale) ? tgt.scale : sc;
+    const pressX = div.x - dir * (10 * sc), emergeX = div.x + dir * (16 * tsc);
+    let glide = Boolean(opts.glideAfterSqueeze), tx = tx0, ty = tgt ? tgt.y : pet.y + 6;
+    const ed = abs(tx - emergeX);
+    if (!glide && tgt?.kind === 'floor' && ed > 26) tx = emergeX + dir * 26;
+    else if (!glide && !opts.slingshot && ed > 95) { glide = true; tx = emergeX + dir * 26; ty = pet.y + 6; }
+    const dur = clamp(opts.slingshot ? clamp(round(560 + abs(tx - emergeX) * 1.45), 640, 960) : (Number(opts.dur) || 620), 320, 960);
 
-    pet.state = 'SQUEEZE_DIVIDER';
-    pet.ledge = null;
-    pet.wall = null;
-    pet.stackedOn = null;
-    pet.stackUntil = 0;
-    pet.inViewport = false;
-    pet.paneId = null;
-    pet.offscreenAt = 0;
-    pet.clipEvacAt = 0;
-    pet.deepFadeAt = 0;
-    pet.mirror = dir < 0;
-    pet.targetScale = targetScale;
-    pet.pose = 'walk';
-    pet.poseUntil = now + dur;
-    pet.sym = 'sweat';
-    pet.symUntil = now + round(dur * 0.65);
-    pet.stateChangedAt = now;
-    pet.lastActivityAt = now;
+    pet.state = 'SQUEEZE_DIVIDER'; pet.ledge = pet.wall = pet.stackedOn = pet.paneId = null;
+    pet.stackUntil = pet.offscreenAt = pet.clipEvacAt = pet.deepFadeAt = 0; pet.inViewport = false;
+    pet.mirror = dir < 0; pet.targetScale = tsc; pet.pose = 'walk'; pet.poseUntil = now + dur;
+    pet.sym = 'sweat'; pet.symUntil = now + round(dur * 0.65); pet.stateChangedAt = pet.lastActivityAt = now;
     pet.squeeze = {
-      startAt: now,
-      dur,
-      dir,
-      dividerX: divider.x,
-      x0: pet.x,
-      y0: pet.y,
-      pressX,
-      emergeX,
-      targetX,
-      targetY: targetLedge.y,
-      targetLedge,
-      popped: false,
-      recall: Boolean(opts.recall),
+      startAt: now, dur, dir, dividerX: div.x, x0: pet.x, y0: pet.y, pressX, emergeX,
+      targetX: tx, targetY: ty, targetLedge: glide ? null : tgt, popped: false,
+      recall: Boolean(opts.recall), glide, slingshot: Boolean(opts.slingshot),
+      otherPane: opts.otherPane || (dir > 0 ? div.rightPane : div.leftPane) || 'chat',
     };
     return true;
   }
 
-  /**
-   * Advances active SQUEEZE_DIVIDER motion and computes live jelly deformation (jellySx, jellySy, jellySkew).
-   */
-  function stepDividerSqueeze(pet, now, physics, terrain) {
+  function stepDividerSqueeze(pet, now, phy, terrain) {
     const sq = pet?.squeeze;
-    if (!sq) {
-      pet.jellySx = 1; pet.jellySy = 1; pet.jellySkew = 0;
-      if (pet) pet.state = physics.STATES.IDLE;
-      return;
-    }
-    const t = clamp((now - sq.startAt) / sq.dur, 0, 1);
-    const dir = sq.dir;
-
+    if (!sq) { pet.jellySx = pet.jellySy = 1; pet.jellySkew = 0; if (pet) pet.state = phy.STATES.IDLE; return; }
+    const t = clamp((now - sq.startAt) / sq.dur, 0, 1), dir = sq.dir;
     if (t < 0.26) {
-      // Phase 1: Approach & press nose against the vertical seam with tiny effort tremble
-      const p = t / 0.26;
-      const ease = 1 - Math.pow(1 - p, 2);
-      const tremble = p > 0.45 ? sin((p - 0.45) * PI * 7) * 1.6 : 0;
-      pet.x = sq.x0 + (sq.pressX - sq.x0) * ease + tremble;
-      pet.y = sq.y0 + (sq.targetY - sq.y0) * (ease * 0.15);
-      pet.jellySx = 1 - 0.28 * ease;
-      pet.jellySy = 1 + 0.18 * ease;
-      pet.jellySkew = dir * 4 * ease;
-      pet.rot = dir * 5 * ease;
+      const p = t / 0.26, e = 1 - Math.pow(1 - p, 2);
+      pet.x = sq.x0 + (sq.pressX - sq.x0) * e + (p > 0.45 ? sin((p - 0.45) * PI * 7) * 1.6 : 0);
+      pet.y = sq.y0 + (sq.targetY - sq.y0) * (e * 0.15);
+      pet.jellySx = 1 - 0.28 * e; pet.jellySy = 1 + 0.18 * e; pet.jellySkew = dir * 4 * e; pet.rot = dir * 5 * e;
     } else if (t < 0.68) {
-      // Phase 2: Compress into tall skinny jelly ribbon & extrude across dividerX!
-      const p = (t - 0.26) / 0.42;
-      const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-      const squeezeDepth = sin(p * PI); // peaks at 1.0 right at dividerX
-      pet.x = sq.pressX + (sq.emergeX - sq.pressX) * ease;
-      pet.y = sq.y0 + (sq.targetY - sq.y0) * (0.15 + 0.45 * ease);
-      pet.jellySx = 0.72 - 0.38 * squeezeDepth; // dips down to 0.34x width!
-      pet.jellySy = 1.18 + 0.24 * squeezeDepth; // stretches to 1.42x height!
-      pet.jellySkew = -dir * 9 * squeezeDepth;
-      pet.rot = -dir * 4 * squeezeDepth;
+      const p = (t - 0.26) / 0.42, e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2, d = sin(p * PI);
+      pet.x = sq.pressX + (sq.emergeX - sq.pressX) * e;
+      pet.y = sq.y0 + (sq.targetY - sq.y0) * (0.15 + 0.45 * e);
+      pet.jellySx = 0.72 - 0.38 * d; pet.jellySy = 1.18 + 0.24 * d; pet.jellySkew = -dir * 9 * d; pet.rot = -dir * 4 * d;
     } else {
-      // Phase 3: Elastic "Boing!" pop-out with damped spring overshoot + joyful landing arc!
-      const p = (t - 0.68) / 0.32;
-      if (!sq.popped) {
-        sq.popped = true;
-        pet.pose = 'happy';
-        pet.sym = 'spark';
-        pet.symUntil = now + 720;
-      }
-      const ease = 1 - Math.pow(1 - p, 2);
-      const hopArc = sin(p * PI) * 12;
-      pet.x = sq.emergeX + (sq.targetX - sq.emergeX) * ease;
-      pet.y = sq.y0 + (sq.targetY - sq.y0) * (0.60 + 0.40 * ease) - hopArc;
-      // Damped harmonic spring overshoot: +0.28 -> -0.09 -> +0.03 -> 0
-      const spring = exp(-4.8 * p) * cos(p * PI * 2.5 - 0.55);
-      pet.jellySx = clamp(1 + 0.28 * spring, 0.78, 1.28);
-      pet.jellySy = clamp(1 - 0.24 * spring, 0.76, 1.22);
-      pet.jellySkew = dir * 5 * exp(-5 * p) * sin(p * PI * 2);
-      pet.rot = dir * 6 * (1 - p);
+      const p = (t - 0.68) / 0.32, e = 1 - Math.pow(1 - p, 2), sp = exp(-4.8 * p) * cos(p * PI * 2.5 - 0.55);
+      if (!sq.popped) { sq.popped = true; pet.pose = 'happy'; pet.sym = 'spark'; pet.symUntil = now + 720; }
+      const arc = sin(p * PI) * (sq.slingshot ? clamp(16 + abs(sq.targetX - sq.emergeX) * 0.16, 16, 42) : 12);
+      pet.x = sq.emergeX + (sq.targetX - sq.emergeX) * e;
+      pet.y = sq.y0 + (sq.targetY - sq.y0) * (0.60 + 0.40 * e) - arc;
+      pet.jellySx = clamp(1 + 0.28 * sp, 0.78, 1.28); pet.jellySy = clamp(1 - 0.24 * sp, 0.76, 1.22);
+      pet.jellySkew = dir * 5 * exp(-5 * p) * sin(p * PI * 2); pet.rot = dir * 6 * (1 - p);
     }
-
     if (t >= 1) {
-      pet.squeeze = null;
-      pet.jellySx = 1;
-      pet.jellySy = 1;
-      pet.jellySkew = 0;
-      pet.rot = 0;
-      physics.landPetOnLedge(pet, sq.targetLedge, sq.targetX, now, {
-        pose: 'happy',
-        sym: 'spark',
-        dur: 680,
-        recall: sq.recall,
-        terrain,
-      });
+      pet.squeeze = null; pet.jellySx = pet.jellySy = 1; pet.jellySkew = pet.rot = 0;
+      if (sq.glide || !sq.targetLedge) {
+        pet.paneId = sq.otherPane;
+        if (phy.startGentleFall) phy.startGentleFall(pet, now, { vx: dir * 52, vy: 20, pose: 'balance' });
+        else pet.state = phy.STATES.IDLE;
+        return;
+      }
+      phy.landPetOnLedge(pet, sq.targetLedge, sq.targetX, now, { pose: 'happy', sym: 'spark', dur: 680, recall: sq.recall, terrain });
     }
   }
 
@@ -643,54 +579,24 @@
         }
       }
 
-      // Step 2: Re-classify which column the pet physically occupies now (keeping exact screen x, y!)
-      const newPaneId = paneIdAtX(nextPanes, p.x);
-      p.paneId = newPaneId;
+      const np = paneIdAtX(nextPanes, p.x);
+      p.paneId = np;
+      if (p.state === physics.STATES.FALL_GLIDE || p.state === physics.STATES.TOSS_BALLISTIC || p.state === physics.STATES.JUMP_ARC) continue;
 
-      if (p.state === physics.STATES.FALL_GLIDE || p.state === physics.STATES.TOSS_BALLISTIC || p.state === physics.STATES.JUMP_ARC) {
-        continue;
-      }
-
-      // Step 3: Pure gravity & ground check right beneath (p.x, p.y)
-      let supported = false;
-      if (p.ledge && p.ledge.kind === 'floor') {
-        // Standing on bottom floor stays on bottom floor right at p.x!
-        supported = true;
-      } else if (p.ledge && p.ledge.anchorEl && p.ledge.anchorEl.isConnected !== false) {
+      let sup = Boolean(p.ledge?.kind === 'floor');
+      if (!sup && p.ledge?.anchorEl && p.ledge.anchorEl.isConnected !== false) {
         const r = safeRect(p.ledge.anchorEl);
-        if (r && r.width > 16 && (p.ledge.paneId || 'chat') === newPaneId) {
-          const offX = p.ledge.offsetXInAnchor || 0;
-          const isBox = Boolean(p.ledge.isBlockBox || p.ledge.kind === 'composer' || p.ledge.kind === 'bubble' || p.ledge.kind === 'imageTop' || p.ledge.kind === 'imageFloor');
-          const lx1 = round1(r.left + offX);
-          const ly = round1(r.top + (p.ledge.offsetYInAnchor || 0));
-          const lx2 = isBox ? max(lx1 + 24, round1(r.right - max(0, offX))) : max(lx1 + 24, min(round1(lx1 + (p.ledge.spanWidth || r.width)), round1(r.right)));
-          if (p.x >= lx1 - 6 && p.x <= lx2 + 6 && abs(ly - p.y) <= 24) {
-            p.ledge.x1 = lx1; p.ledge.x2 = lx2; p.ledge.y = ly;
-            p.y = ly;
-            supported = true;
-          }
+        if (r && r.width > 16 && (p.ledge.paneId || 'chat') === np) {
+          const ox = p.ledge.offsetXInAnchor || 0, lx1 = round1(r.left + ox), ly = round1(r.top + (p.ledge.offsetYInAnchor || 0));
+          const isB = Boolean(p.ledge.isBlockBox || /^(?:composer|bubble|imageTop|imageFloor)$/.test(p.ledge.kind));
+          const lx2 = isB ? max(lx1 + 24, round1(r.right - max(0, ox))) : max(lx1 + 24, min(round1(lx1 + (p.ledge.spanWidth || r.width)), round1(r.right)));
+          if (p.x >= lx1 - 6 && p.x <= lx2 + 6 && abs(ly - p.y) <= 24) { p.ledge.x1 = lx1; p.ledge.x2 = lx2; p.ledge.y = p.y = ly; sup = true; }
         }
       }
-
-      if (!supported) {
-        // Check if a newly revealed text/box ledge in this column sits directly under (p.x, p.y)
-        const directUnder = (terrain.ledges || []).find((l) =>
-          l &&
-          l.kind !== 'floor' &&
-          (l.paneId || 'chat') === newPaneId &&
-          p.x >= l.x1 - 4 && p.x <= l.x2 + 4 &&
-          abs(l.y - p.y) <= 18
-        );
-        if (directUnder) {
-          physics.landPetOnLedge(p, directUnder, p.x, now, { terrain });
-        } else {
-          // Ground vanished underneath -> pure vertical gravity fall right inside this pane!
-          p.routeQueue = [];
-          p.stackedOn = null;
-          p.stackUntil = 0;
-          p.recalled = false;
-          physics.startGentleFall(p, now, { vx: 0, vy: 28, pose: 'balance' });
-        }
+      if (!sup) {
+        const du = (terrain.ledges || []).find((l) => l && l.kind !== 'floor' && (l.paneId || 'chat') === np && p.x >= l.x1 - 4 && p.x <= l.x2 + 4 && abs(l.y - p.y) <= 18);
+        if (du) physics.landPetOnLedge(p, du, p.x, now, { terrain });
+        else { p.routeQueue = []; p.stackedOn = null; p.stackUntil = 0; p.recalled = false; physics.startGentleFall(p, now, { vx: 0, vy: 28, pose: 'balance' }); }
         adjusted = true;
       }
     }
@@ -699,97 +605,102 @@
 
   function createPaneScrollLayerPool(doc, onPaneScroll) {
     const layers = new Map();
-    function syncPanes(panes, occluded, viewHidden) {
+    const drop = (e) => { if (e.cleanup) e.cleanup(); try { e.hostEl?.removeAttribute?.('data-ag-roam-scroll-host'); e.layerEl.remove(); } catch {} };
+    function syncPanes(panes, occ, vh) {
       const seen = new Set();
       for (let i = 0; i < (panes || []).length; i++) {
-        const pane = panes[i], host = pane?.scrollEl;
-        if (!pane || !host || host.isConnected === false) continue;
-        seen.add(pane.id);
-        let entry = layers.get(pane.id);
-        if (!entry) {
-          const layerEl = doc.createElement('div');
-          layerEl.className = 'ag-roam-scroll-layer';
-          layerEl.setAttribute('data-ag-prism-mascot-roam-owned', '1');
-          layerEl.setAttribute('data-roam-pane-layer', pane.id);
-          layerEl.setAttribute('data-ag-no-i18n', '');
-          layerEl.setAttribute('aria-hidden', 'true');
-          entry = { layerEl, hostEl: null, lastTop: 0, lastAt: 0, lastActiveAt: 0, cleanup: null };
-          layers.set(pane.id, entry);
+        const pn = panes[i], host = pn?.scrollEl;
+        if (!pn || !host || host.isConnected === false) continue;
+        seen.add(pn.id);
+        let e = layers.get(pn.id);
+        if (!e) {
+          const el = doc.createElement('div');
+          el.className = 'ag-roam-scroll-layer';
+          el.setAttribute('data-ag-prism-mascot-roam-owned', '1'); el.setAttribute('data-roam-pane-layer', pn.id);
+          el.setAttribute('data-ag-no-i18n', ''); el.setAttribute('aria-hidden', 'true');
+          e = { layerEl: el, hostEl: null, lastTop: 0, lastAt: 0, lastActiveAt: 0, cleanup: null };
+          layers.set(pn.id, e);
         }
-        if (entry.hostEl !== host) {
-          if (entry.cleanup) { entry.cleanup(); entry.cleanup = null; }
-          if (entry.hostEl) try { entry.hostEl.removeAttribute?.('data-ag-roam-scroll-host'); } catch {}
-          entry.hostEl = host;
-          entry.lastTop = Number(host.scrollTop) || 0;
-          entry.lastAt = Date.now();
-          try { host.setAttribute('data-ag-roam-scroll-host', '1'); host.appendChild(entry.layerEl); } catch {}
+        if (e.hostEl !== host) {
+          if (e.cleanup) { e.cleanup(); e.cleanup = null; }
+          try { e.hostEl?.removeAttribute?.('data-ag-roam-scroll-host'); } catch {}
+          e.hostEl = host; e.lastTop = Number(host.scrollTop) || 0; e.lastAt = Date.now();
+          try { host.setAttribute('data-ag-roam-scroll-host', '1'); host.appendChild(e.layerEl); } catch {}
           if (typeof host.addEventListener === 'function') {
-            const onScroll = () => {
-              const now = Date.now(), cur = Number(host.scrollTop) || 0, dy = cur - entry.lastTop;
-              const dt = max(0.016, (now - entry.lastAt) / 1000);
-              entry.lastTop = cur; entry.lastAt = now; entry.lastActiveAt = now;
-              try { onPaneScroll(pane.id, host, dy, dy / dt, now); } catch {}
+            const onS = () => {
+              const t = Date.now(), c = Number(host.scrollTop) || 0, dy = c - e.lastTop, dt = max(0.016, (t - e.lastAt) / 1000);
+              e.lastTop = c; e.lastAt = e.lastActiveAt = t;
+              try { onPaneScroll(pn.id, host, dy, dy / dt, t); } catch {}
             };
-            host.addEventListener('scroll', onScroll, { passive: true });
-            entry.cleanup = () => { try { host.removeEventListener('scroll', onScroll); } catch {} };
+            host.addEventListener('scroll', onS, { passive: true });
+            e.cleanup = () => { try { host.removeEventListener('scroll', onS); } catch {} };
           }
         }
-        if (occluded) entry.layerEl.setAttribute('data-occluded', '1'); else entry.layerEl.removeAttribute('data-occluded');
-        if (viewHidden) entry.layerEl.setAttribute('data-view-hidden', '1'); else entry.layerEl.removeAttribute('data-view-hidden');
+        if (occ) e.layerEl.setAttribute('data-occluded', '1'); else e.layerEl.removeAttribute('data-occluded');
+        if (vh) e.layerEl.setAttribute('data-view-hidden', '1'); else e.layerEl.removeAttribute('data-view-hidden');
       }
-      for (const [paneId, entry] of layers) {
-        if (seen.has(paneId)) continue;
-        if (entry.cleanup) entry.cleanup();
-        if (entry.hostEl) try { entry.hostEl.removeAttribute?.('data-ag-roam-scroll-host'); } catch {}
-        try { entry.layerEl.remove(); } catch {}
-        layers.delete(paneId);
-      }
+      for (const [id, e] of layers) if (!seen.has(id)) { drop(e); layers.delete(id); }
     }
     const getLayer = (id) => { const e = layers.get(id || 'chat'); return e && e.hostEl && e.layerEl.parentElement === e.hostEl ? e.layerEl : null; };
     const isPaneScrolling = (id, now) => { const e = layers.get(id || 'chat'); return Boolean(e && now - e.lastActiveAt < 180); };
-    const setFlag = (attr, on) => { for (const [, e] of layers) { if (on) e.layerEl.setAttribute(attr, '1'); else e.layerEl.removeAttribute(attr); } };
-    const dispose = () => {
-      for (const [, e] of layers) {
-        if (e.cleanup) e.cleanup();
-        if (e.hostEl) try { e.hostEl.removeAttribute?.('data-ag-roam-scroll-host'); } catch {}
-        try { e.layerEl.remove(); } catch {}
-      }
-      layers.clear();
-    };
+    const setFlag = (a, on) => { for (const [, e] of layers) { if (on) e.layerEl.setAttribute(a, '1'); else e.layerEl.removeAttribute(a); } };
+    const dispose = () => { for (const [, e] of layers) drop(e); layers.clear(); };
     return { syncPanes, getLayer, isPaneScrolling, setFlag, dispose };
   }
 
-  // Cross-pane divider squeeze (adapts to wide-screen centered chat margin <= 168px while blocking cross-screen leaps)
-  function tryCrossPaneSqueeze(pet, terrain, physics, now) {
-    if (!pet || !terrain || !Array.isArray(terrain.dividers) || !terrain.dividers.length || !physics) return false;
-    const curPane = pet.ledge?.paneId || pet.paneId || paneIdAtX(terrain.panes, pet.x);
-    const adjDivs = terrain.dividers.filter((d) => d.leftPane === curPane || d.rightPane === curPane);
-    if (!adjDivs.length) return false;
+  function measurePaneEdgeGap(t, div, pid) {
+    let best = Infinity;
+    const list = t?.textLedges || [];
+    for (let i = 0; i < list.length; i++) {
+      const l = list[i];
+      if (!l || (l.paneId || 'chat') !== pid) continue;
+      const g = l.x1 > div.x ? l.x1 - div.x : l.x2 < div.x ? div.x - l.x2 : 0;
+      if (g < best) best = g;
+    }
+    if (pid === 'chat' && t?.composerLedge) {
+      const c = t.composerLedge, cg = c.x1 > div.x ? c.x1 - div.x : c.x2 < div.x ? div.x - c.x2 : 0;
+      if (cg < best) best = cg;
+    }
+    return best;
+  }
 
-    const wantCross = curPane === 'chat' ? Math.random() < 0.34 : Math.random() < 0.50;
-    if (!wantCross) return false;
+  function tryCrossPaneSqueeze(pet, t, phy, now) {
+    if (!pet || !t || !Array.isArray(t.dividers) || !t.dividers.length || !phy) return false;
+    const curPane = pet.ledge?.kind === 'floor' ? paneIdAtX(t.panes, pet.x) : (pet.ledge?.paneId || pet.paneId || paneIdAtX(t.panes, pet.x));
+    const adj = t.dividers.filter((d) => d.leftPane === curPane || d.rightPane === curPane);
+    if (!adj.length || Math.random() >= (curPane === 'chat' ? 0.34 : 0.50)) return false;
 
-    const ordered = adjDivs.slice().sort((a, b) => abs(a.x - pet.x) - abs(b.x - pet.x));
+    const ordered = adj.slice().sort((a, b) => abs(a.x - pet.x) - abs(b.x - pet.x));
     for (let i = 0; i < ordered.length; i++) {
-      const div = ordered[i];
-      if (abs(div.x - pet.x) > 168) continue;
-      const otherPane = div.leftPane === curPane ? div.rightPane : div.leftPane;
-      const cands = (terrain.textLedges || []).filter((l) =>
-        (l.paneId || 'chat') === otherPane && abs(l.y - pet.y) <= 120 &&
-        (l.x1 > div.x ? l.x1 - div.x : l.x2 < div.x ? div.x - l.x2 : 0) <= 155
-      );
-      let target = cands.length ? cands[Math.floor(Math.random() * cands.length)] : null;
-      if (!target && otherPane === 'chat' && terrain.composerLedge && abs(terrain.composerLedge.y - pet.y) <= 145) {
-        const compGap = terrain.composerLedge.x1 > div.x ? terrain.composerLedge.x1 - div.x : terrain.composerLedge.x2 < div.x ? div.x - terrain.composerLedge.x2 : 0;
-        if (compGap <= 155) target = terrain.composerLedge;
+      const div = ordered[i], curGap = measurePaneEdgeGap(t, div, curPane);
+      if (abs(div.x - pet.x) > max(168, (Number.isFinite(curGap) ? curGap : 0) + 125)) continue;
+      const other = div.leftPane === curPane ? div.rightPane : div.leftPane;
+      const otherGap = measurePaneEdgeGap(t, div, other);
+      const gap = max(Number.isFinite(curGap) ? curGap : 0, Number.isFinite(otherGap) ? otherGap : 0);
+
+      if (pet.ledge?.kind === 'floor' && abs(div.x - pet.x) <= 64 && t.floorLedge) {
+        return startDividerSqueeze(pet, div, t.floorLedge, div.x + (div.rightPane === other ? 24 : -24), now, { dur: 460, otherPane: other });
       }
-      if (!target) continue;
-      const tx = physics.pickRestX(target, div.x, target.scale || 1, 155);
-      if (abs(tx - pet.x) > 220) continue;
-      return startDividerSqueeze(pet, div, target, tx, now);
+      if (gap <= 230) {
+        const isMed = gap > 135, lim = isMed ? 235 : 145;
+        const cands = (t.textLedges || []).filter((l) => (l.paneId || 'chat') === other && abs(l.y - pet.y) <= 125 && (l.x1 > div.x ? l.x1 - div.x : l.x2 < div.x ? div.x - l.x2 : 0) <= lim);
+        let tgt = cands.length ? cands[Math.floor(Math.random() * cands.length)] : null;
+        if (!tgt && other === 'chat' && t.composerLedge && abs(t.composerLedge.y - pet.y) <= 145) {
+          const c = t.composerLedge;
+          if ((c.x1 > div.x ? c.x1 - div.x : c.x2 < div.x ? div.x - c.x2 : 0) <= lim) tgt = c;
+        }
+        if (tgt) {
+          const tx = phy.pickRestX(tgt, div.x, tgt.scale || 1, lim);
+          if (abs(tx - pet.x) <= (isMed ? 300 : 210)) return startDividerSqueeze(pet, div, tgt, tx, now, { slingshot: isMed, otherPane: other });
+        }
+      }
+      if (t.floorLedge) {
+        pet.crossPlan = { targetPane: other, divId: div.id, divX: div.x, mode: curPane === 'chat' ? 'floor' : (Math.random() < 0.5 ? 'floor' : 'glide'), startedAt: now, until: now + 15000 };
+        return true;
+      }
     }
     return false;
   }
 
-  return { detectPanesAndDividers, collectPaneTextLedges, collectBoundaries, findDividerBetween, paneIdAtX, startDividerSqueeze, stepDividerSqueeze, evalUniversalBoundaryJelly, evalDragDividerJelly, evalJellyPop, handlePaneLayoutChange, createPaneScrollLayerPool, tryCrossPaneSqueeze };
+  return { detectPanesAndDividers, collectPaneTextLedges, collectBoundaries, findDividerBetween, paneIdAtX, measurePaneEdgeGap, startDividerSqueeze, stepDividerSqueeze, evalUniversalBoundaryJelly, evalDragDividerJelly, evalJellyPop, handlePaneLayoutChange, createPaneScrollLayerPool, tryCrossPaneSqueeze };
 });

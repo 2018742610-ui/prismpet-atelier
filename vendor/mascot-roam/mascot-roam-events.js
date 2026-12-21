@@ -417,6 +417,7 @@
       p.recallSaluted = false;
       p.recallGapTries = 0;
       p.recallWallPlan = null;
+      p.crossPlan = null;
       p.recallReactUntil = now + 90 + i * 85;
       p.routeQueue = [];
       p.stackedOn = null;
@@ -486,50 +487,55 @@
       return true;
     }
 
-    // 2) In left sidebar or right aux pane -> descend inside pane until a chat line or composer is right across divider,
-    // then walk to divider and jelly-cross at matching height (NEVER 600px diagonal flight to composer!)
-    const curPane = pet.ledge?.paneId || pet.paneId || panesMod?.paneIdAtX?.(terrain.panes, pet.x) || 'chat';
+    // 2) Strategy 2B: In left sidebar or right aux pane -> if chat text/composer is within <=135px across divider,
+    // jelly-cross at matching height; on wide screens (>135px blank margin), descend cleanly to bottom floor,
+    // squeeze across divider at floor level (0px air gap!), then trot across floor to composer!
+    const curPane = pet.ledge?.kind === 'floor'
+      ? (panesMod?.paneIdAtX?.(terrain.panes, pet.x) || pet.paneId || 'chat')
+      : (pet.ledge?.paneId || pet.paneId || panesMod?.paneIdAtX?.(terrain.panes, pet.x) || 'chat');
     if (curPane !== 'chat' && panesMod) {
       const div = panesMod.findDividerBetween?.(terrain.dividers, curPane, 'chat');
       if (div) {
-        if (pet.ledge) {
-          const { lo, hi } = physics.ledgeBoundsX(pet.ledge, pet.scale);
-          const nearEdgeX = div.x > pet.x ? hi : lo;
-          if (abs(div.x - pet.x) > 42 && abs(nearEdgeX - pet.x) > 14) {
-            pet.state = S.WALK_LEDGE; pet.walkTargetX = nearEdgeX; pet.mirror = nearEdgeX < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now;
-            return true;
-          }
+        const go = (x) => { pet.state = S.WALK_LEDGE; pet.walkTargetX = x; pet.mirror = x < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; };
+        if (pet.ledge?.kind === 'floor') {
+          const dir = div.rightPane === 'chat' ? 1 : -1, wx = div.x - dir * 16;
+          if (abs(pet.x - wx) > 12) return go(wx);
+          panesMod.startDividerSqueeze(pet, div, terrain.floorLedge, div.x + dir * 24, now, { recall: true, dur: 340, otherPane: 'chat' });
+          pet.recallReactUntil = now + 375;
+          return true;
         }
+        if (pet.ledge) {
+          const { lo, hi } = physics.ledgeBoundsX(pet.ledge, pet.scale), nx = div.x > pet.x ? hi : lo;
+          if (abs(div.x - pet.x) > 42 && abs(nx - pet.x) > 14) return go(nx);
+        }
+        const compGap = comp.x1 > div.x ? comp.x1 - div.x : comp.x2 < div.x ? div.x - comp.x2 : 0;
         const chatLines = (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat');
         let entry = null, bestScore = Infinity;
         for (let i = 0; i < chatLines.length; i++) {
-          const l = chatLines[i];
-          const dy = l.y - pet.y;
+          const l = chatLines[i], dy = l.y - pet.y;
           if (dy < -42 || dy > 86) continue;
-          const gapToDiv = l.x1 > div.x ? l.x1 - div.x : l.x2 < div.x ? div.x - l.x2 : 0;
-          if (gapToDiv > 135) continue;
-          const sc = abs(dy) + gapToDiv * 0.4;
+          const gd = l.x1 > div.x ? l.x1 - div.x : l.x2 < div.x ? div.x - l.x2 : 0;
+          if (gd > 135) continue;
+          const sc = abs(dy) + gd * 0.4;
           if (sc < bestScore) { bestScore = sc; entry = l; }
         }
-        const compNearY = abs(comp.y - pet.y) <= 95;
-        const destLedge = compNearY ? comp : entry;
+        const destLedge = (compGap <= 135 && abs(comp.y - pet.y) <= 95) ? comp : entry;
         if (!destLedge) {
-          const samePaneLines = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && (l.paneId || 'chat') === curPane && l.y - pet.y >= 16 && l.y - pet.y <= 80);
-          if (samePaneLines.length) {
-            const nextSb = samePaneLines[samePaneLines.length - 1];
-            const { lo: sLo, hi: sHi } = physics.ledgeBoundsX(nextSb, nextSb.scale || 1);
-            physics.startJumpToLedge(pet, nextSb, clamp(div.x > pet.x ? sHi : sLo, sLo, sHi), now, { durationMs: 275, recall: true });
-            pet.recallReactUntil = now + 340;
+          const sb = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && (l.paneId || 'chat') === curPane && l.y - pet.y >= 16 && l.y - pet.y <= 84);
+          if (sb.length) {
+            const nxt = sb[sb.length - 1], { lo: sLo, hi: sHi } = physics.ledgeBoundsX(nxt, nxt.scale || 1);
+            physics.startJumpToLedge(pet, nxt, clamp(div.x > pet.x ? sHi : sLo, sLo, sHi), now, { durationMs: 265, recall: true });
+            pet.recallReactUntil = now + 330;
             return true;
           }
-          physics.startGentleFall(pet, now, { vx: 0, vy: -70, pose: 'balance' });
+          physics.startGentleFall(pet, now, { vx: 0, vy: -70, pose: 'balance', ignoreLedge: pet.ledge });
           pet.recallReactUntil = now + 250;
           return true;
         }
         const { lo: dLo, hi: dHi } = physics.ledgeBoundsX(destLedge, destLedge.scale || 1);
-        const rawEntryX = destLedge === comp ? clamp(div.x > comp.x1 + (comp.x2 - comp.x1) * 0.5 ? dHi - 16 : dLo + 16, dLo, dHi) : clamp(div.x, dLo, dHi);
-        const entryX = destLedge === comp && stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(rawEntryX, comp, terrain, destLedge.scale || 1) : rawEntryX;
-        panesMod.startDividerSqueeze(pet, div, destLedge, entryX, now, { recall: true, dur: 340 });
+        const rawX = destLedge === comp ? clamp(div.x > (comp.x1 + comp.x2) * 0.5 ? dHi - 16 : dLo + 16, dLo, dHi) : clamp(div.x, dLo, dHi);
+        const entryX = destLedge === comp && stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(rawX, comp, terrain, destLedge.scale || 1) : rawX;
+        panesMod.startDividerSqueeze(pet, div, destLedge, entryX, now, { recall: true, dur: 340, otherPane: 'chat' });
         pet.recallReactUntil = now + 375;
         return true;
       }
@@ -568,6 +574,19 @@
           physics.startWallClimb(pet, climbWall, pet.y, now, { dir: -1 });
           pet.climbUntil = now + 8000;
           pet.sym = 'spark'; pet.symUntil = now + 800;
+          return true;
+        }
+        const chatPane = (terrain.panes || []).find((pn) => pn && pn.id === 'chat');
+        const sideGap = inLeftGap ? ((cr ? cr.left : comp.x1) - (chatPane?.rect ? chatPane.rect.left : 0)) : ((chatPane?.rect ? chatPane.rect.right : (terrain.winW || 1200)) - (cr ? cr.right : comp.x2));
+        if (sideGap > 125) {
+          const launchX = inLeftGap ? (cr ? cr.left : comp.x1) - 26 : (cr ? cr.right : comp.x2) + 26;
+          if (abs(pet.x - launchX) > 10) {
+            pet.state = S.WALK_LEDGE; pet.walkTargetX = launchX; pet.mirror = launchX < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now;
+            return true;
+          }
+          const landX = stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(inLeftGap ? comp.x1 + 20 : comp.x2 - 20, comp, terrain, 1) : (inLeftGap ? comp.x1 + 20 : comp.x2 - 20);
+          physics.startJumpToLedge(pet, comp, landX, now, { durationMs: 360, chargeMs: 220, minApex: max(88, round((pet.y - comp.y) * 0.86)), recall: true });
+          pet.recallReactUntil = now + 620;
           return true;
         }
         const leftLim = (cr ? cr.left : comp.x1) - 28, rightLim = (cr ? cr.right : comp.x2) + 28;

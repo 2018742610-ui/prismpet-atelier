@@ -2046,3 +2046,130 @@ test('Windows compatibility: OS-aware shortcut formatting, 0-AV Antigravity.exe 
   assert.equal(crossed, true, 'crossing Home Studio card right border triggers jelly-squeeze effect');
   assert.ok(dragon.jellyPop && dragon.jellyPop.axis === 'v', 'jellyPop springs horizontally across card border');
 });
+
+test('Adaptive 1C cross-pane roaming & 2B floor-corridor recall on wide Windows screens (0 long air teleports)', () => {
+  const now = 320000;
+  // Simulate Windows 1920px wide screen: sidebar [0..298], chat [298..1920], centered chat text/composer at [620..1580] (gap = 322px!)
+  const sbLine1 = { id: 'sb-1', kind: 'sidebar', paneId: 'sidebar', x1: 30, x2: 260, y: 760, scale: 0.78 };
+  const sbLine2 = { id: 'sb-2', kind: 'sidebar', paneId: 'sidebar', x1: 30, x2: 260, y: 820, scale: 0.78 };
+  const chatLine = { id: 'ch-1', kind: 'textLine', paneId: 'chat', x1: 620, x2: 1480, y: 720, scale: 0.8 };
+  const compLedge = { id: 'composer-roof', kind: 'composer', paneId: 'chat', x1: 620, x2: 1580, y: 803, scale: 1 };
+  const floorLedge = { id: 'window-floor', kind: 'floor', paneId: 'chat', x1: 16, x2: 1904, y: 915, scale: 1 };
+  const div = { id: 'div-sb-chat', x: 298, y1: 0, y2: 919, leftPane: 'sidebar', rightPane: 'chat' };
+  const wideTerrain = {
+    winW: 1920, winH: 919,
+    panes: [
+      { id: 'sidebar', rect: { left: 0, top: 0, right: 298, bottom: 919, width: 298, height: 919 } },
+      { id: 'chat', rect: { left: 298, top: 0, right: 1920, bottom: 919, width: 1622, height: 919 } },
+    ],
+    dividers: [div],
+    composerRect: { left: 610, top: 804, right: 1590, bottom: 902, radius: 12 },
+    composerLedge: compLedge,
+    floorLedge,
+    textLedges: [sbLine1, sbLine2, chatLine],
+    ledges: [compLedge, floorLedge, sbLine1, sbLine2, chatLine],
+    walls: [],
+  };
+
+  // 1) Hard redline in startDividerSqueeze: non-slingshot target 350px away auto-converts to glide-drop (<=30px emerge!)
+  const guardPet = physicsMod.createPetEntity('roam-cat', 'cat', 260, 760, { ledge: sbLine1, now });
+  panesMod.startDividerSqueeze(guardPet, div, compLedge, 640, now, { recall: true });
+  assert.equal(guardPet.squeeze.glide, true, '350px non-slingshot squeeze must auto-convert to glide-drop instead of air-teleport');
+  assert.ok(Math.abs(guardPet.squeeze.targetX - guardPet.squeeze.emergeX) <= 30, 'glide emergence stays strictly near divider');
+
+  // 2) Strategy 2B recall from sidebar at composer height on 322px-gap Windows screen:
+  //    MUST descend inside sidebar -> floor -> floor-level squeeze across divider -> walk floor -> charged high-arc hop onto composer!
+  const recPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 240, 760, { ledge: sbLine1, now });
+  recPet.recalled = true; recPet.recallTargetX = 1480; recPet.paneId = 'sidebar';
+  eventsMod.stepRecallHoming(recPet, wideTerrain, physicsMod, panesMod, stackMod, now + 50);
+  assert.equal(recPet.state, physicsMod.STATES.RECALL_COMPOSER, '2B recall descends inside sidebar instead of air-leaping 322px across gap');
+  assert.equal(recPet.jump.targetLedge, sbLine2);
+
+  // Place pet on bottom floor inside sidebar -> walks to divider -> squeezes at floor level (0px air gap!)
+  physicsMod.landPetOnLedge(recPet, floorLedge, 282, now + 400, { terrain: wideTerrain });
+  recPet.recalled = true; recPet.recallTargetX = 1480; recPet.recallReactUntil = 0;
+  eventsMod.stepRecallHoming(recPet, wideTerrain, physicsMod, panesMod, stackMod, now + 420);
+  assert.equal(recPet.state, 'SQUEEZE_DIVIDER', '2B recall squeezes across divider right along bottom floor');
+  assert.equal(recPet.squeeze.targetLedge, floorLedge);
+  assert.ok(recPet.squeeze.targetX <= div.x + 48, 'floor squeeze lands right past divider without teleporting');
+
+  // After landing on chat floor at x=322 -> walks across 322px margin to composer launchX -> charged high-arc hop onto composer!
+  physicsMod.landPetOnLedge(recPet, floorLedge, 322, now + 900, { terrain: wideTerrain });
+  recPet.recalled = true; recPet.recallTargetX = 1480; recPet.recallReactUntil = 0;
+  eventsMod.stepRecallHoming(recPet, wideTerrain, physicsMod, panesMod, stackMod, now + 920);
+  assert.equal(recPet.state, physicsMod.STATES.WALK_LEDGE, 'trots across wide blank margin along bottom floor toward composer');
+  assert.ok(recPet.walkTargetX >= 580 && recPet.walkTargetX <= 590);
+  recPet.x = 584; recPet.state = physicsMod.STATES.IDLE;
+  eventsMod.stepRecallHoming(recPet, wideTerrain, physicsMod, panesMod, stackMod, now + 1500);
+  assert.equal(recPet.state, physicsMod.STATES.RECALL_COMPOSER, 'performs charged high-arc hop onto composer roof');
+  assert.equal(recPet.jump.targetLedge, compLedge);
+  assert.ok(recPet.jump.chargeMs >= 200 && recPet.jump.apex >= 88, 'high-arc hop cleanly clears composer corner');
+
+  // 3) Strategy 1C autonomous roaming: pet at left side of wide-margin chat (x=650, gap=322px) STILL initiates crossPlan!
+  const origRandom = Math.random;
+  try {
+    Math.random = () => 0.1; // ensures wantCross triggers
+    const roamPet = physicsMod.createPetEntity('roam-whale', 'whale', 650, 720, { ledge: chatLine, now });
+    const started = panesMod.tryCrossPaneSqueeze(roamPet, wideTerrain, physicsMod, now + 1600);
+    assert.equal(started, true, 'wide-screen chat pet retains crossing willingness via relative margin threshold');
+    assert.equal(roamPet.crossPlan?.targetPane, 'sidebar');
+    assert.equal(roamPet.crossPlan?.mode, 'floor', 'wide-screen chat->sidebar uses 1A floor corridor plan');
+
+    // 1B high-air squeeze-glide from sidebar -> chat when mode='glide'
+    Math.random = () => 0.75; // wantCross(0.50) false? test stepCrossPanePlan directly for 1B glide
+    const glidePet = physicsMod.createPetEntity('roam-dragon', 'dragon', 248, 760, { ledge: sbLine1, now });
+    glidePet.paneId = 'sidebar';
+    glidePet.crossPlan = { targetPane: 'chat', divId: div.id, divX: div.x, mode: 'glide', startedAt: now, until: now + 15000 };
+    assert.equal(stylesMod.stepCrossPanePlan(glidePet, wideTerrain, physicsMod, panesMod, stackMod, now + 1700), true);
+    assert.equal(glidePet.state, 'SQUEEZE_DIVIDER');
+    assert.equal(glidePet.squeeze.glide, true, '1B high-air squeeze-glide pops out near divider and glides to floor');
+    panesMod.stepDividerSqueeze(glidePet, now + 2300, physicsMod, wideTerrain);
+    assert.equal(glidePet.state, physicsMod.STATES.FALL_GLIDE, 'after 1B squeeze-out, pet glides down gently to bottom floor');
+  } finally {
+    Math.random = origRandom;
+  }
+
+  // 4) Medium-distance (180px gap) slingshot crossing scales duration proportionally!
+  const medChat = { id: 'ch-med', kind: 'textLine', paneId: 'chat', x1: 478, x2: 1100, y: 760, scale: 0.8 };
+  const medTerrain = { ...wideTerrain, textLedges: [sbLine1, medChat], ledges: [compLedge, floorLedge, sbLine1, medChat] };
+  const medPet = physicsMod.createPetEntity('roam-cat', 'cat', 250, 760, { ledge: sbLine1, now });
+  medPet.paneId = 'sidebar';
+  const origR2 = Math.random;
+  try {
+    Math.random = () => 0.1;
+    assert.equal(panesMod.tryCrossPaneSqueeze(medPet, medTerrain, physicsMod, now + 2500), true);
+    assert.equal(medPet.state, 'SQUEEZE_DIVIDER');
+    assert.equal(medPet.squeeze.slingshot, true, '180px medium gap triggers slingshot jelly squeeze');
+    assert.ok(medPet.squeeze.dur >= 640, `slingshot duration scales with distance (${medPet.squeeze.dur}ms)`);
+  } finally {
+    Math.random = origR2;
+  }
+
+  // 5) Option C: Returning from composer-less page (or composer re-appearing over floor pets) launches staggered popcorn bounce instead of 1-frame teleport!
+  const fPet1 = physicsMod.createPetEntity('roam-dragon', 'dragon', 920, 915, { ledge: floorLedge, now });
+  const fPet2 = physicsMod.createPetEntity('roam-cat', 'cat', 980, 915, { ledge: floorLedge, now });
+  viewClipMod.handleConversationSwitch([fPet1, fPet2], wideTerrain, physicsMod, now + 3000);
+  assert.equal(fPet1.state, physicsMod.STATES.JUMP_ARC, 'floor pet inside re-appeared composer launches upward popcorn bounce');
+  assert.equal(fPet2.state, physicsMod.STATES.JUMP_ARC);
+  assert.equal(fPet1.jump.targetLedge, compLedge);
+  assert.ok(fPet2.jump.chargeMs > fPet1.jump.chargeMs, `popcorn bounce staggers pets (${fPet1.jump.chargeMs}ms vs ${fPet2.jump.chargeMs}ms)`);
+  assert.equal(fPet1.recoilSettle, 1, 'landing triggers soft jelly settle');
+  // Active upward popcorn jump must NOT be cancelled by enforceComposerKeepOut mid-flight!
+  assert.equal(stackMod.enforceComposerKeepOut(fPet1, wideTerrain, physicsMod, now + 3100, 920, 880), false);
+  // Direct fallback in enforceComposerKeepOut also launches popcorn bounce instead of teleporting y=roofY!
+  const fPet3 = physicsMod.createPetEntity('roam-clawd', 'clawd', 1040, 915, { ledge: floorLedge, now });
+  assert.equal(stackMod.enforceComposerKeepOut(fPet3, wideTerrain, physicsMod, now + 3200, 1040, 915), true);
+  assert.equal(fPet3.state, physicsMod.STATES.JUMP_ARC, 'enforceComposerKeepOut fallback bounces pet out smoothly instead of teleporting');
+
+  // 6) Partial Settings overlap on composer: covered pets fall smoothly to bottom floor, exposed right-side pet stays standing,
+  //    and closing Settings triggers staggered Option A popcorn bounce back onto composer roof!
+  const trimmedComp = { id: 'composer-roof', kind: 'composer', paneId: 'chat', x1: 1251, x2: 1352, y: 803, scale: 1 };
+  const settingsOpenTerrain = { ...wideTerrain, composerLedge: trimmedComp, composerRect: null, textLedges: [], ledges: [trimmedComp, floorLedge] };
+  const coveredPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 980, 803, { ledge: compLedge, now });
+  const exposedPet = physicsMod.createPetEntity('roam-whale', 'whale', 1295, 803, { ledge: compLedge, now });
+  viewClipMod.handleConversationSwitch([coveredPet, exposedPet], settingsOpenTerrain, physicsMod, now + 3400);
+  assert.equal(coveredPet.state, physicsMod.STATES.FALL_GLIDE, 'pet on Settings-covered composer section falls smoothly downward');
+  assert.equal(coveredPet.x, 980, 'covered pet keeps its exact screen x instead of snapping sideways');
+  assert.equal(exposedPet.state, physicsMod.STATES.IDLE, 'pet on uncovered right composer section stays standing');
+  assert.equal(exposedPet.ledge, trimmedComp);
+});

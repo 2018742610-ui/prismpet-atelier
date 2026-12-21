@@ -684,31 +684,23 @@
     return { sync, dispose };
   }
 
-  /**
-   * Pure-physics conversation switch (chat -> chat or New Empty Chat):
-   * - Pets in Left Sidebar ('sidebar') or Right Aux Pane ('aux') stay 100% undisturbed!
-   * - Pets on the composer roof or bottom floor stay right where they are.
-   * - Pets on old chat text lines keep their exact screen (x, y): if a new chat text line sits right
-   *   under their feet they re-anchor seamlessly; otherwise they fall straight down under gravity (vx = 0)!
-   */
   function handleConversationSwitch(pets, terrain, physics, now) {
     if (!Array.isArray(pets) || !pets.length || !physics || !terrain) return false;
-    const S = physics.STATES;
-    const chatLedges = (terrain.ledges || []).filter((l) => l && (l.paneId || 'chat') === 'chat');
+    const S = physics.STATES, chatLedges = (terrain.ledges || []).filter((l) => l && (l.paneId || 'chat') === 'chat');
+    const cr = terrain.composerRect, comp = terrain.composerLedge;
+    const sm = (typeof window !== 'undefined' && window.__agPrismMascotRoamStack) || globalThis.__agPrismMascotRoamStack;
+    let popIdx = 0;
     for (let i = 0; i < pets.length; i++) {
       const p = pets[i];
       if (!p || p.state === S.DRAG || p.state === 'WEDGE_GAP' || p.state === 'SQUEEZE_DIVIDER') continue;
       p.viewDocked = false;
       const paneId = p.ledge?.paneId || p.paneId || 'chat';
-      const paneStillLive = !Array.isArray(terrain.panes) || !terrain.panes.length || terrain.panes.some((pn) => pn && pn.id === paneId);
-      if ((paneId === 'sidebar' || paneId === 'aux') && paneStillLive) continue;
-      if (p.ledge?.kind === 'composer' && terrain.composerLedge) {
-        p.ledge = terrain.composerLedge;
-        p.x = physics.clampOnLedge(terrain.composerLedge, p.x, p.scale);
-        p.y = terrain.composerLedge.y;
-        continue;
-      }
+      if ((paneId === 'sidebar' || paneId === 'aux') && (!terrain.panes?.length || terrain.panes.some((pn) => pn?.id === paneId))) continue;
+      if (p.ledge?.kind === 'composer' && comp && p.x >= comp.x1 - 6 && p.x <= comp.x2 + 6) { p.ledge = comp; p.x = physics.clampOnLedge(comp, p.x, p.scale); p.y = comp.y; continue; }
       if (p.ledge?.kind === 'floor' && terrain.floorLedge) {
+        if (comp && cr && p.x >= cr.left - 14 && p.x <= cr.right + 14 && p.y > cr.top + 6) {
+          if (sm?.popPetOntoComposer?.(p, terrain, physics, now, 40 + popIdx++ * 55)) continue;
+        }
         p.ledge = terrain.floorLedge;
         continue;
       }
@@ -773,23 +765,5 @@
     return { hidden: false, changed: false };
   }
 
-  return {
-    OVERVIEW_SEL,
-    findVisibleSettingsModal,
-    findVisibleOverviewPanel,
-    findActiveComposer,
-    detectViewContext,
-    dockPetsOnComposer,
-    handleConversationSwitch,
-    parseVerticalMaskFade,
-    collectClipAncestors,
-    collectStickyOccluders,
-    computeEffectiveClipInfo,
-    sampleAlphaAtY,
-    computePetClipAndFade,
-    applyPetClipVisuals,
-    maybeEvacuateClippedPet,
-    createNestedScrollWatcher,
-    applyViewTransition,
-  };
+  return { OVERVIEW_SEL, findVisibleSettingsModal, findVisibleOverviewPanel, findActiveComposer, detectViewContext, dockPetsOnComposer, handleConversationSwitch, parseVerticalMaskFade, collectClipAncestors, collectStickyOccluders, computeEffectiveClipInfo, sampleAlphaAtY, computePetClipAndFade, applyPetClipVisuals, maybeEvacuateClippedPet, createNestedScrollWatcher, applyViewTransition };
 });

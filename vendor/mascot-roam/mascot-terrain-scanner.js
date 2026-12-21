@@ -332,18 +332,16 @@
       ? panesMod.detectPanesAndDividers(d, w)
       : { panes: [], dividers: [] };
 
-    // Composer roof (home base) & hard keep-out zone so pets NEVER enter inside the typing input box
+    // Keep composer roof & habitat active even while Settings modal is open (composer stays mounted below!)
     let composerLedge = null;
     let composerRect = null;
-    const activeComp = settingsEl ? null : viewClipMod?.findActiveComposer?.(d, w, overviewEl);
-    const compEl = settingsEl
-      ? null
-      : (activeComp
-        ? activeComp.el
-        : (safeQ(d, '[data-testid="agent-input-box"] .surface-composer-card') || safeQ(d, '.surface-composer-card') || safeQ(d, '[data-testid="agent-input-box"]')));
+    const activeComp = viewClipMod?.findActiveComposer?.(d, w, overviewEl);
+    const compEl = activeComp
+      ? activeComp.el
+      : (safeQ(d, '[data-testid="agent-input-box"] .surface-composer-card') || safeQ(d, '.surface-composer-card') || safeQ(d, '[data-testid="agent-input-box"]'));
     const compRect = activeComp ? activeComp.rect : safeRect(compEl);
     let habitatRect = null;
-    const habEl = settingsEl ? null : d.querySelector?.('.ag-v2-habitat-prop');
+    const habEl = d.querySelector?.('.ag-v2-habitat-prop');
     if (habEl && !habEl.hidden) {
       const hr = safeRect(habEl);
       if (hr && hr.width >= 8 && hr.height >= 8 && hr.right > 0 && hr.left < winW) {
@@ -369,34 +367,32 @@
         }
         if (rVal >= 4) compRadius = clamp(rVal, 4, Math.min(32, Math.floor(Math.min(compRect.width, compRect.height) * 0.48)));
       }
-      composerRect = {
-        left: round1(compRect.left),
-        top: round1(compRect.top),
-        right: round1(compRect.right),
-        bottom: round1(compRect.bottom),
-        radius: round1(compRadius),
-      };
       const insetX = Math.min(12, Math.max(6, compRect.width * 0.05));
-      composerLedge = {
-        id: 'composer-roof',
-        kind: 'composer',
-        role: 'ui',
-        paneId: 'chat',
-        inViewport: false,
-        x1: round1(compRect.left + insetX),
-        x2: round1(compRect.right - insetX),
-        y: round1(compRect.top - 1),
-        fontSize: 14,
-        lineHeight: 30,
-        anchorEl: compEl,
-        offsetXInAnchor: round1(insetX),
-        offsetYInAnchor: -1,
-        spanWidth: round1(compRect.width - insetX * 2),
-        textSnippet: '',
-        restZones: buildRestZones(compRect.left + insetX, compRect.right - insetX, 'composer')
-          .filter((z) => !habitatRect || z.x < habitatRect.left - 18 || z.x > habitatRect.right + 18),
-      };
-      ledges.push(composerLedge);
+      let cx1 = round1(compRect.left + insetX), cx2 = round1(compRect.right - insetX), cy = round1(compRect.top - 1);
+      const setR = settingsEl ? safeRect(settingsEl) : null;
+      const setCoversCompY = Boolean(setR && setR.top <= cy + 6 && setR.bottom >= cy - 6);
+      let clippedBySettings = false;
+      if (setCoversCompY) {
+        clippedBySettings = true;
+        const rSpan = cx2 - Math.max(cx1, setR.right + 4);
+        const lSpan = Math.min(cx2, setR.left - 4) - cx1;
+        if (rSpan >= 34 && rSpan >= lSpan) { cx1 = round1(Math.max(cx1, setR.right + 4)); }
+        else if (lSpan >= 34) { cx2 = round1(Math.min(cx2, setR.left - 4)); }
+        else { cx1 = cx2 = 0; }
+      }
+      if (!setCoversCompY) {
+        composerRect = { left: round1(compRect.left), top: round1(compRect.top), right: round1(compRect.right), bottom: round1(compRect.bottom), radius: round1(compRadius) };
+      }
+      if (cx2 - cx1 >= 34) {
+        composerLedge = {
+          id: 'composer-roof', kind: 'composer', role: 'ui', paneId: 'chat', inViewport: false,
+          x1: cx1, x2: cx2, y: cy, fontSize: 14, lineHeight: 30,
+          anchorEl: clippedBySettings ? null : compEl,
+          offsetXInAnchor: round1(cx1 - compRect.left), offsetYInAnchor: -1, spanWidth: round1(cx2 - cx1), textSnippet: '',
+          restZones: buildRestZones(cx1, cx2, 'composer').filter((z) => !habitatRect || z.x < habitatRect.left - 18 || z.x > habitatRect.right + 18),
+        };
+        ledges.push(composerLedge);
+      }
     }
 
     // Chat scroll viewport (only when not covered by fullscreen Overview Panel or Settings Modal)
@@ -581,53 +577,31 @@
       }
     }
 
-    // 2) Generic fullscreen fixed backdrop / image viewer overlay (must have visible scrim, blur, or media!)
-    const bodyKids = d.body && d.body.children ? Array.from(d.body.children) : [];
-    for (let i = 0; i < bodyKids.length; i++) {
-      const el = bodyKids[i];
-      if (!el || el.hidden) continue;
-      if (
-        el.classList?.contains?.('agy-shell') ||
-        el.classList?.contains?.('ag-roam-stage') ||
-        el.classList?.contains?.('ag-pp-drag-ghost') ||
-        el.classList?.contains?.('ag-pp-drop-line') ||
-        el.classList?.contains?.('settings-modal-backdrop') ||
+    const skipBk = (el) => {
+      const c = el.classList;
+      return Boolean(
+        c?.contains?.('agy-shell') || c?.contains?.('ag-roam-stage') || c?.contains?.('ag-pp-drag-ghost') ||
+        c?.contains?.('ag-pp-drop-line') || c?.contains?.('settings-modal-backdrop') ||
+        el.id === 'ag-prism-overlay-portal' || el.id === 'root' ||
         (hasSettingsModal && el.getAttribute?.('data-testid') === 'modal-backdrop') ||
-        el.id === 'ag-prism-overlay-portal' ||
-        el.id === 'root' ||
-        el.getAttribute?.('data-ag-prism-mascot-roam-owned') === '1' ||
-        el.getAttribute?.('data-ag-prism-wallpaper-owned') === '1'
-      ) continue;
-      const r = safeRect(el);
-      if (!r || r.width < winW * 0.55 || r.height < winH * 0.55) continue;
-      const cs = w && typeof w.getComputedStyle === 'function' ? w.getComputedStyle(el) : null;
-      if (cs && cs.position === 'fixed' && cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05 && cs.pointerEvents !== 'none' && isRealFullscreenBackdrop(el, cs)) {
-        return true;
-      }
-    }
-
-    // 3) Also detect fixed fullscreen overlays nested inside #root / .agy-shell (must have visible scrim, blur, or media!)
-    const fixedOverlays = safeQa(d, '.fixed.inset-0, [style*="position: fixed"][style*="inset: 0"]');
-    for (let i = 0; i < fixedOverlays.length; i++) {
-      const el = fixedOverlays[i];
-      if (!el || el.hidden) continue;
-      if (
-        el.classList?.contains?.('ag-roam-stage') ||
-        el.classList?.contains?.('settings-modal-backdrop') ||
-        (hasSettingsModal && el.getAttribute?.('data-testid') === 'modal-backdrop') ||
-        el.id === 'ag-prism-overlay-portal' ||
         el.getAttribute?.('data-ag-prism-mascot-roam-owned') === '1' ||
         el.getAttribute?.('data-ag-prism-wallpaper-owned') === '1' ||
         el.getAttribute?.('data-testid') === 'holiday-snow-overlay'
-      ) continue;
-      const r = safeRect(el);
-      if (!r || r.width < winW * 0.55 || r.height < winH * 0.55) continue;
-      const cs = w && typeof w.getComputedStyle === 'function' ? w.getComputedStyle(el) : null;
-      if (cs && cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05 && cs.pointerEvents !== 'none' && isRealFullscreenBackdrop(el, cs)) {
-        return true;
+      );
+    };
+    const scanBk = (list, reqFixed) => {
+      for (let i = 0; i < list.length; i++) {
+        const el = list[i];
+        if (!el || el.hidden || skipBk(el)) continue;
+        const r = safeRect(el);
+        if (!r || r.width < winW * 0.55 || r.height < winH * 0.55) continue;
+        const cs = w && typeof w.getComputedStyle === 'function' ? w.getComputedStyle(el) : null;
+        if (cs && (!reqFixed || cs.position === 'fixed') && cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05 && cs.pointerEvents !== 'none' && isRealFullscreenBackdrop(el, cs)) return true;
       }
-    }
-    return false;
+      return false;
+    };
+    if (scanBk(d.body?.children ? Array.from(d.body.children) : [], true)) return true;
+    return scanBk(safeQa(d, '.fixed.inset-0, [style*="position: fixed"][style*="inset: 0"]'), false);
   }
 
   /**

@@ -565,11 +565,19 @@
    *   - Wide gap (>= pet width + 12px, e.g. 106px in 2-col mode): flat-face jelly bonk + elastic bounce -> drops naturally to floor!
    *   - Narrow gap (< pet width + 12px, e.g. 16px in 3-col mode): comedy jelly wedge (sweat & wiggle ~0.54s) -> "boing!" pops up onto composer roof!
    */
+  function popPetOntoComposer(pet, t, phy, now, chargeMs = 35) {
+    const c = t?.composerLedge;
+    if (!pet || !c || !phy?.startJumpToLedge) return false;
+    const lx = avoidHabitatX(clamp(pet.x, c.x1 + 18, c.x2 - 18), c, t, clamp(Number(pet.scale) || 1, 0.55, 1.15));
+    pet.recoilSettle = 1; pet.sym = 'bang'; pet.symUntil = now + 480; pet.popUpUntil = now + chargeMs + 340;
+    return phy.startJumpToLedge(pet, c, lx, now, { durationMs: 320, chargeMs, minApex: 28, onLandPose: 'wow', onLandSym: 'spark', onLandDur: 720, recall: pet.recalled });
+  }
+
   function enforceComposerKeepOut(pet, terrain, physics, now, prevX, prevY) {
     if (!pet || !terrain || !terrain.composerRect || !physics) return false;
     if (enforceHabitatObstacle(pet, terrain, physics, now, prevX, prevY)) return true;
-    const S = physics.STATES;
-    if (pet.state === S.DRAG || pet.state === 'WEDGE_GAP' || pet.state === 'SQUEEZE_DIVIDER') return false;
+    const S = physics.STATES, tNow = now || Date.now();
+    if (pet.state === S.DRAG || pet.state === 'WEDGE_GAP' || pet.state === 'SQUEEZE_DIVIDER' || (pet.popUpUntil || 0) > tNow) return false;
     const cr = terrain.composerRect;
     const sc = clamp(Number(pet.scale) || 1, 0.55, 1.15);
     const padX = round(14 * sc);
@@ -578,7 +586,6 @@
     const minFitGap = round(48 * sc);
     const leftGap = cr.left - chatBounds.left;
     const rightGap = chatBounds.right - cr.right;
-    const tNow = now || Date.now();
 
     // 1) Detect falling/flung pet entering a TOO-NARROW side gap right next to the composer (3-col 16px crack!)
     if ((pet.state === S.FALL_GLIDE || pet.state === S.TOSS_BALLISTIC) && pet.y >= cr.top + 14 && pet.y <= cr.bottom + 4) {
@@ -598,10 +605,11 @@
     const nearSideWall = pX <= cr.left + 8 || pX >= cr.right - 8 || abs(pet.x - cr.left) <= 36 || abs(pet.x - cr.right) <= 36;
     const fromAbove = (pY <= cr.top + 6 || !nearSideWall) && pet.x >= cr.left - 6 && pet.x <= cr.right + 6;
 
-    // 2a) Arriving from above -> multi-bounce recoil or clean roof landing
+    // 2a) Arriving from above -> roof landing; inside re-appeared composer -> popcorn bounce!
     if (fromAbove) {
       const evMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamEvents) || globalThis.__agPrismMascotRoamEvents;
       if (pet.recoilBounces > 0 && evMod?.handleRecoilBounce?.(pet, roofY, tNow)) return true;
+      if ((pet.state === S.IDLE || pet.state === S.SLEEP_ON_LINE || pet.state === S.WALK_LEDGE) && pY > cr.top + 10 && popPetOntoComposer(pet, terrain, physics, tNow, 35)) return true;
       pet.y = roofY;
       if (pet.state === S.FALL_GLIDE || pet.state === S.TOSS_BALLISTIC) {
         if (terrain.composerLedge) physics.landPetOnLedge(pet, terrain.composerLedge, pet.x, tNow, { terrain });
@@ -774,18 +782,5 @@
     }
   }
 
-  return {
-    syncPetScrollCoords,
-    screenFromScrollCoords,
-    clampDragOutsideComposer,
-    releaseCompressedDrag,
-    buildActorTransform,
-    avoidHabitatX,
-    enforceHabitatObstacle,
-    startGapWedge,
-    stepGapWedge,
-    enforceComposerKeepOut,
-    dismountRidersOf,
-    resolvePetOverlapAndStacking,
-  };
+  return { syncPetScrollCoords, screenFromScrollCoords, clampDragOutsideComposer, releaseCompressedDrag, buildActorTransform, avoidHabitatX, enforceHabitatObstacle, startGapWedge, stepGapWedge, popPetOntoComposer, enforceComposerKeepOut, dismountRidersOf, resolvePetOverlapAndStacking };
 });

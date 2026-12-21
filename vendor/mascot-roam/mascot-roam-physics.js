@@ -122,7 +122,7 @@
     const dist = Math.hypot(dx, dy);
     const chargeMs = Number.isFinite(opts.chargeMs) ? opts.chargeMs : (pet.ledge?.kind === 'composer' && dy <= -115 && !opts.recall ? 280 : 0);
     const dur = clamp(opts.durationMs || round(240 + dist * 0.72), 230, 560);
-    const apex = clamp(max(opts.minApex || (chargeMs ? 34 : 0), abs(dy) * 0.34 + dist * 0.1 + 14), 14, 84);
+    const apex = clamp(max(opts.minApex || (chargeMs ? 34 : 0), abs(dy) * 0.34 + dist * 0.1 + 14), 14, 110);
     pet.state = opts.recall ? STATES.RECALL_COMPOSER : STATES.JUMP_ARC;
     pet.ledge = null; pet.wall = null; pet.stackedOn = null; pet.stackUntil = 0; pet.inViewport = false; pet.offscreenAt = 0;
     pet.mirror = dx < -4; pet.rot = 0; pet.targetScale = targetScale;
@@ -451,13 +451,13 @@
       }
     }
 
-    // 2.5) Cross-pane jelly-squeeze exploration ONLY when already near a vertical divider
+    // 2.5) Cross-pane jelly-squeeze exploration (1C adaptive across narrow/medium/wide screens)
     const panesMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamPanes) || globalThis.__agPrismMascotRoamPanes;
-    if (panesMod?.tryCrossPaneSqueeze?.(pet, terrain, { pickRestX, landPetOnLedge }, now)) { pet.nextDecisionAt = now + randRange(preset.roamIntervalMs[0], preset.roamIntervalMs[1]); return; }
+    if (panesMod?.tryCrossPaneSqueeze?.(pet, terrain, { pickRestX, landPetOnLedge, startGentleFall, startJumpToLedge, ledgeBoundsX, STATES }, now)) { pet.nextDecisionAt = now + randRange(preset.roamIntervalMs[0], preset.roamIntervalMs[1]); return; }
 
     // 3) Hop STRICTLY 1-2 lines vertically & <= MAX_SINGLE_HOP_DX horizontally (composer first-leap allows charged 230px launch!)
     if (terrain.textLedges.length && random() < preset.textHopChance) {
-      const curPane = pet.ledge?.paneId || pet.paneId || 'chat';
+      const curPane = pet.ledge?.kind === 'floor' ? (panesMod?.paneIdAtX?.(terrain.panes, pet.x) || pet.paneId || 'chat') : (pet.ledge?.paneId || pet.paneId || 'chat');
       const maxDy = pet.ledge && pet.ledge.kind === 'composer' ? COMPOSER_LAUNCH_DY : MAX_SINGLE_HOP_DY;
       const nearby = terrain.textLedges.filter((l) => l !== pet.ledge && (l.paneId || 'chat') === curPane && abs(l.y - pet.y) <= maxDy && abs(l.y - pet.y) >= 10 && horizGapToLedge(pet.x, l) <= MAX_SINGLE_HOP_DX);
       const free = nearby.filter((l) => !isCrowded(l));
@@ -538,7 +538,7 @@
     if (pet.state === STATES.DRAG) { pet.pose = 'dangle'; return; }
     if (pet.state === STATES.SQUEEZE_DIVIDER) {
       const panesMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamPanes) || globalThis.__agPrismMascotRoamPanes;
-      if (panesMod?.stepDividerSqueeze) panesMod.stepDividerSqueeze(pet, now, { STATES, landPetOnLedge }, terrain);
+      if (panesMod?.stepDividerSqueeze) panesMod.stepDividerSqueeze(pet, now, { STATES, landPetOnLedge, startGentleFall }, terrain);
       else pet.state = STATES.IDLE;
       return;
     }
@@ -720,7 +720,7 @@
     }
 
     // Autonomous decision tick for IDLE / SLEEP_ON_LINE
-    if (!pet.recalled && !pet.viewDocked && !opts.paused && now >= pet.nextDecisionAt) {
+    if (!pet.recalled && !pet.crossPlan && !pet.viewDocked && !opts.paused && now >= pet.nextDecisionAt) {
       if (pet.state === STATES.SLEEP_ON_LINE) {
         pet.state = STATES.IDLE;
         const spoutWake = pet.kind === 'whale' && random() < 0.45;
