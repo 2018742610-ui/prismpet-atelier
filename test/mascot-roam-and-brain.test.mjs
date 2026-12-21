@@ -2173,3 +2173,76 @@ test('Adaptive 1C cross-pane roaming & 2B floor-corridor recall on wide Windows 
   assert.equal(exposedPet.state, physicsMod.STATES.IDLE, 'pet on uncovered right composer section stays standing');
   assert.equal(exposedPet.ledge, trimmedComp);
 });
+
+test('Point 3 height-adaptive 3-tier composer ascent (right-side candle wall-kick, medium-tall wall-kick, tall wall-climb, 1-bonk anti-loop)', () => {
+  const now = 600000;
+  const makeTerrain = (compTop, withCandle = true) => {
+    const winW = 1600, winH = 920;
+    const cr = { left: 560, right: 1260, top: compTop, bottom: winH - 4, width: 700, height: winH - 4 - compTop };
+    const compLedge = { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: cr.left, x2: cr.right, y: compTop - 1, scale: 1 };
+    const floorLedge = { id: 'window-floor', kind: 'floor', paneId: 'chat', inViewport: false, x1: 16, x2: winW - 16, y: winH - 4, scale: 1 };
+    const habitatRect = withCandle ? { left: cr.right - 38, right: cr.right - 10, top: compTop - 24, bottom: compTop + 2, width: 28, height: 26 } : null;
+    return {
+      winW, winH, composerRect: cr, composerLedge: compLedge, floorLedge, habitatRect,
+      panes: [
+        { id: 'sidebar', rect: { left: 0, right: 260, top: 0, bottom: winH } },
+        { id: 'chat', rect: { left: 260, right: winW, top: 0, bottom: winH } },
+      ],
+      dividers: [{ id: 'div-sb-chat', x: 260, leftPane: 'sidebar', rightPane: 'chat', y1: 0, y2: winH }],
+      textLedges: [], ledges: [compLedge, floorLedge], walls: [],
+    };
+  };
+
+  const simRecall = (terrain, startX, preTries = 0) => {
+    const pet = physicsMod.createPetEntity('roam-whale', 'whale', startX, terrain.floorLedge.y, { ledge: terrain.floorLedge, now });
+    pet.paneId = 'chat';
+    eventsMod.startActiveRecall([pet], terrain, physicsMod, panesMod, stackMod, now + 100);
+    if (preTries > 0) pet.recallGapTries = preTries;
+    let sawWallKick = false, sawCompClimb = false, sawIdeaBulb = false, bonks = 0;
+    for (let i = 0; i < 650; i++) {
+      const tSim = now + 120 + i * 20;
+      const px = pet.x, py = pet.y;
+      physicsMod.stepPet(pet, 0.02, terrain, () => null, [pet], { now: tSim });
+      eventsMod.stepRecallHoming(pet, terrain, physicsMod, panesMod, stackMod, tSim);
+      if (stackMod.enforceComposerKeepOut(pet, terrain, physicsMod, tSim, px, py)) bonks += 1;
+      if (pet.jump?.wallKick) sawWallKick = true;
+      if (pet.state === physicsMod.STATES.CLIMB_WALL && pet.wall?.compClimb) sawCompClimb = true;
+      if (pet.recallWallPlan && pet.sym === 'q') sawIdeaBulb = true;
+      if (pet.recallSaluted) break;
+    }
+    return { pet, sawWallKick, sawCompClimb, sawIdeaBulb, bonks };
+  };
+
+  // 1) Right side with Habitat Candle on standard-height Windows composer (H=112px, wide gap):
+  //    Parkour Wall-Kick clears right corner & candle cleanly with ZERO infinite bounce loop!
+  const tRightCandle = makeTerrain(805, true);
+  const r1 = simRecall(tRightCandle, 1380);
+  assert.equal(r1.sawWallKick, true, 'right side w/ candle must trigger Parkour Wall-Kick instead of bonking infinitely');
+  assert.equal(r1.pet.ledge?.kind, 'composer', 'must land cleanly on composer roof');
+  assert.equal(r1.pet.recallSaluted, true, 'must complete right-side huddle and salute');
+  assert.equal(r1.bonks, 0, `wall-kick must clear composer corner & candle cleanly with 0 bonks (got ${r1.bonks})`);
+
+  // 2) Medium-tall composer (H=150px, left side): triggers Parkour Wall-Kick and lands cleanly!
+  const tMedTall = makeTerrain(767, true);
+  const r2 = simRecall(tMedTall, 420);
+  assert.equal(r2.sawWallKick, true, 'medium-tall composer (H=150px) must trigger Parkour Wall-Kick');
+  assert.equal(r2.pet.ledge?.kind, 'composer');
+  assert.equal(r2.pet.recallSaluted, true);
+  assert.equal(r2.bonks, 0, `left-side medium-tall wall-kick must have 0 bonks (got ${r2.bonks})`);
+
+  // 3) Very tall multi-line composer (H=230px, right side w/ candle):
+  //    Flashes lightbulb & climbs composer's OWN outer right wall, leaping cleanly over candle!
+  const tVeryTall = makeTerrain(687, true);
+  const r3 = simRecall(tVeryTall, 1380);
+  assert.equal(r3.sawIdeaBulb, true, 'tall composer (H=230px) triggers lightbulb moment');
+  assert.equal(r3.sawCompClimb, true, 'tall composer climbs composer own outer right wall (compClimb)');
+  assert.equal(r3.pet.ledge?.kind, 'composer');
+  assert.equal(r3.pet.recallSaluted, true);
+
+  // 4) 1-Bonk Anti-Loop safety belt on wide gap: after 1 failed jump (recallGapTries=1), immediately switches to composer wall climb!
+  const r4 = simRecall(tRightCandle, 1380, 1);
+  assert.equal(r4.sawIdeaBulb, true, 'wide-gap 1-bonk anti-loop flashes lightbulb');
+  assert.equal(r4.sawCompClimb, true, 'wide-gap 1-bonk anti-loop switches immediately to composer outer wall climb');
+  assert.equal(r4.pet.ledge?.kind, 'composer');
+  assert.equal(r4.pet.recallSaluted, true);
+});

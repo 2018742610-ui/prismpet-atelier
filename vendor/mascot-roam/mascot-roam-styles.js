@@ -262,6 +262,65 @@
     ctx.fillRect(54, 54, 4, 6);
   }
 
+  // Point 3 smart 3-tier floor-to-composer ascent: H<=115 high-arc hop | 115<H<=175 (or candle-blocked) parkour wall-kick | H>175 or bonked -> climb composer wall!
+  function stepFloorComposerAscent(pet, t, phy, sm, now, opts = {}) {
+    const c = t?.composerLedge;
+    if (!pet || !c || !phy) return false;
+    const S = phy.STATES, abs = Math.abs, max = Math.max, min = Math.min, rnd = Math.round, cl = (v, a, b) => (v < a ? a : v > b ? b : v);
+    const rec = Boolean(opts.recall), cr = t.composerRect, L = cr ? cr.left : c.x1, R = cr ? cr.right : c.x2, inL = pet.x < L, inR = pet.x > R;
+    const walk = (x) => { pet.state = S.WALK_LEDGE; pet.walkTargetX = x; pet.mirror = x < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; };
+    const safeX = (x) => (sm?.avoidHabitatX ? sm.avoidHabitatX(x, c, t, 1) : x);
+    if (inL || inR) {
+      const side = inL ? 'left' : 'right', H = max(0, pet.y - c.y);
+      const cp = (t.panes || []).find((pn) => pn?.id === 'chat');
+      const divX = inL ? (cp?.rect ? cp.rect.left : 0) : (cp?.rect ? cp.rect.right : (t.winW || 1200));
+      const sideGap = inL ? (L - divX) : (divX - R), useDivWall = rec && sideGap <= 125 && H <= 115, tries = pet.recallGapTries || 0;
+      if (H > 175 || (useDivWall ? tries >= 2 : tries >= 1)) {
+        const wX = useDivWall ? divX : (inL ? L - 2 : R + 2), wSide = useDivWall ? side : (inL ? 'right' : 'left'), attX = wSide === 'left' ? wX + 14 : wX - 14;
+        if (rec && !pet.recallWallPlan) {
+          const am = (typeof window !== 'undefined' && window.__agPrismMascotRoamActs) || globalThis.__agPrismMascotRoamActs;
+          pet.recallWallPlan = { stage: 'walk_wall', side, wallX: wX };
+          pet.mirror = inL; pet.pose = 'gaze'; pet.poseUntil = now + 420; pet.sym = 'q'; pet.symUntil = now + 400;
+          am?.triggerIdeaBulb?.(pet, now, 1100); pet.sqW = -1; pet.sqH = 1; pet.sqUntil = now + 120; pet.recallReactUntil = now + 420;
+          return true;
+        }
+        if (abs(pet.x - attX) > 16) { pet.sym = 'spark'; pet.symUntil = now + 700; return walk(attX); }
+        const w = { id: `comp-wall-${side}`, side: wSide, x: wX, y1: 40, y2: (t.winH || 900) - 4, compClimb: !useDivWall, fromRight: inR };
+        if (pet.recallWallPlan) pet.recallWallPlan.stage = 'climb_wall';
+        pet.crossPlan = null; phy.startWallClimb(pet, w, pet.y, now, { dir: -1 });
+        pet.climbUntil = now + 8000; pet.sym = 'spark'; pet.symUntil = now + 800;
+        return true;
+      }
+      if (useDivWall) {
+        if (inL && pet.x < L - 28) return walk(L - 18);
+        if (inR && pet.x > R + 28) return walk(R + 18);
+        pet.recallGapTries = tries + 1;
+        phy.startJumpToLedge(pet, c, safeX(cl(pet.x, c.x1 + 22, c.x2 - 22)), now, { durationMs: 300, minApex: 34, recall: rec });
+        pet.recallReactUntil = now + 380;
+        return true;
+      }
+      const landX = safeX(inL ? c.x1 + 20 : c.x2 - 20), launchX = inL ? L - 26 : R + 26;
+      const useKick = H > 115 || abs(landX - launchX) > 62, startX = useKick ? (inL ? L - 36 : R + 36) : launchX;
+      if (abs(pet.x - startX) > 12) return walk(startX);
+      pet.recallGapTries = tries + 1; pet.crossPlan = null;
+      if (useKick) {
+        const kx = inL ? L - 16 : R + 16, ky = rnd(c.y + min(58, H * 0.44));
+        phy.startJumpToLedge(pet, { id: 'wk-pt', kind: 'wall', x1: kx - 4, x2: kx + 4, y: ky, scale: 1 }, kx, now, {
+          durationMs: 245, chargeMs: 140, minApex: 22, recall: rec, allowWide: true, wallKick: { side, targetLedge: c, landX },
+        });
+        if (rec) pet.recallReactUntil = now + 720;
+        return true;
+      }
+      phy.startJumpToLedge(pet, c, landX, now, { durationMs: 360, chargeMs: 220, minApex: max(88, rnd(H * 0.86)), recall: rec });
+      if (rec) pet.recallReactUntil = now + 620;
+      return true;
+    }
+    pet.crossPlan = null;
+    phy.startJumpToLedge(pet, c, safeX(cl(pet.x, c.x1 + 22, c.x2 - 22)), now, { durationMs: 300, minApex: 34, recall: rec });
+    if (rec) pet.recallReactUntil = now + 380;
+    return true;
+  }
+
   function stepCrossPanePlan(pet, t, phy, pm, sm, now) {
     const pl = pet?.crossPlan;
     if (!pl || !t || !phy || !pm || pet.recalled) return false;
@@ -274,16 +333,7 @@
     if (!div && cp !== pl.targetPane) { pet.crossPlan = null; return false; }
     if (cp === pl.targetPane) {
       if (pet.ledge?.kind !== 'floor') { pet.crossPlan = null; return false; }
-      if (pl.targetPane === 'chat' && t.composerLedge) {
-        const c = t.composerLedge, cr = t.composerRect, onL = pet.x < (cr ? cr.left : c.x1), onR = pet.x > (cr ? cr.right : c.x2);
-        const gx = onL ? (cr ? cr.left : c.x1) - 26 : onR ? (cr ? cr.right : c.x2) + 26 : pet.x;
-        if ((onL || onR) && abs(pet.x - gx) > 12) return walk(gx);
-        const raw = onL ? c.x1 + 22 : onR ? c.x2 - 22 : cl(pet.x, c.x1 + 22, c.x2 - 22);
-        const lx = sm?.avoidHabitatX ? sm.avoidHabitatX(raw, c, t, 1) : raw;
-        pet.crossPlan = null;
-        phy.startJumpToLedge(pet, c, lx, now, { durationMs: 370, chargeMs: 220, minApex: max(88, rnd((pet.y - c.y) * 0.86)) });
-        return true;
-      }
+      if (pl.targetPane === 'chat' && t.composerLedge) return stepFloorComposerAscent(pet, t, phy, sm, now, { recall: false });
       const low = (t.textLedges || []).filter((l) => (l.paneId || 'chat') === pl.targetPane && pet.y - l.y >= 14 && pet.y - l.y <= 180).sort((a, b) => b.y - a.y);
       if (low.length) {
         const d = low[0], tx = phy.pickRestX(d, pet.x, d.scale || 1, 130);
@@ -314,5 +364,5 @@
     return true;
   }
 
-  return { STYLE_ID, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepCrossPanePlan };
+  return { STYLE_ID, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepFloorComposerAscent, stepCrossPanePlan };
 });

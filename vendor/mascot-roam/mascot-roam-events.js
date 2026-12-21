@@ -454,13 +454,13 @@
       const isDownSlide = plan?.dir === 1;
       pet.climbDir = isDownSlide ? 1 : -1;
       pet.climbUntil = now + 4000;
-      const readyLeap = isDownSlide ? pet.y >= comp.y - 54 : pet.y <= comp.y - 46;
+      const fromRight = plan ? plan.side === 'right' : (pet.wall?.compClimb ? Boolean(pet.wall.fromRight) : (pet.wall?.side === 'right' || pet.x > comp.x2));
+      const readyLeap = isDownSlide ? pet.y >= comp.y - 54 : pet.y <= comp.y - (fromRight && terrain.habitatRect ? 56 : 46);
       if (readyLeap) {
-        const fromRight = plan ? plan.side === 'right' : (pet.wall?.side === 'right' || pet.x > comp.x2);
         const rawLand = fromRight ? comp.x2 - 28 : comp.x1 + 36;
         const landX = stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(rawLand, comp, terrain, pet.scale) : rawLand;
         pet.recallWallPlan = null; pet.recallGapTries = 0;
-        physics.startJumpToLedge(pet, comp, landX, now, { durationMs: 295, minApex: fromRight ? 46 : 36, recall: true });
+        physics.startJumpToLedge(pet, comp, landX, now, { durationMs: 295, minApex: fromRight ? 52 : 36, recall: true, allowWide: true });
         pet.sym = 'spark'; pet.symUntil = now + 800;
         pet.recallReactUntil = now + 355;
         return true;
@@ -541,63 +541,10 @@
       }
     }
 
-    // 3) On bottom floor beside composer: try hopping up twice adorably -> after 2 bonks, "Aha!"
-    // realizes it can trot to the side divider/edge wall, climb UP past composer top, and leap onto roof!
+    // 3) On bottom floor beside composer -> Point 3 smart 3-tier composer ascent (regular hop / wall-kick / side-wall climb)
     if (pet.ledge?.kind === 'floor') {
-      const cr = terrain.composerRect;
-      const inLeftGap = pet.x < (cr ? cr.left : comp.x1);
-      const inRightGap = pet.x > (cr ? cr.right : comp.x2);
-      if (inLeftGap || inRightGap) {
-        if ((pet.recallGapTries || 0) >= 2) {
-          const chatPane = (terrain.panes || []).find((pn) => pn && pn.id === 'chat');
-          const wallX = inLeftGap ? (chatPane?.rect ? chatPane.rect.left : 0) : (chatPane?.rect ? chatPane.rect.right : (terrain.winW || 1200));
-          const side = inLeftGap ? 'left' : 'right';
-          if (!pet.recallWallPlan) {
-            const actsMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamActs) || globalThis.__agPrismMascotRoamActs;
-            pet.recallWallPlan = { stage: 'walk_wall', side, wallX };
-            pet.mirror = inLeftGap;
-            pet.pose = 'gaze'; pet.poseUntil = now + 460;
-            pet.sym = 'q'; pet.symUntil = now + 440;
-            actsMod?.triggerIdeaBulb?.(pet, now, 1100);
-            pet.sqW = -1; pet.sqH = 1; pet.sqUntil = now + 120;
-            pet.recallReactUntil = now + 460;
-            return true;
-          }
-          const attachX = side === 'left' ? wallX + 14 : wallX - 14;
-          if (abs(pet.x - attachX) > 18) {
-            pet.sym = 'spark'; pet.symUntil = now + 700;
-            pet.state = S.WALK_LEDGE; pet.walkTargetX = attachX; pet.mirror = attachX < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now;
-            return true;
-          }
-          const climbWall = { id: `recall-gap-${side}`, side, x: wallX, y1: 40, y2: (terrain.winH || 900) - 4 };
-          pet.recallWallPlan.stage = 'climb_wall';
-          physics.startWallClimb(pet, climbWall, pet.y, now, { dir: -1 });
-          pet.climbUntil = now + 8000;
-          pet.sym = 'spark'; pet.symUntil = now + 800;
-          return true;
-        }
-        const chatPane = (terrain.panes || []).find((pn) => pn && pn.id === 'chat');
-        const sideGap = inLeftGap ? ((cr ? cr.left : comp.x1) - (chatPane?.rect ? chatPane.rect.left : 0)) : ((chatPane?.rect ? chatPane.rect.right : (terrain.winW || 1200)) - (cr ? cr.right : comp.x2));
-        if (sideGap > 125) {
-          const launchX = inLeftGap ? (cr ? cr.left : comp.x1) - 26 : (cr ? cr.right : comp.x2) + 26;
-          if (abs(pet.x - launchX) > 10) {
-            pet.state = S.WALK_LEDGE; pet.walkTargetX = launchX; pet.mirror = launchX < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now;
-            return true;
-          }
-          const landX = stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(inLeftGap ? comp.x1 + 20 : comp.x2 - 20, comp, terrain, 1) : (inLeftGap ? comp.x1 + 20 : comp.x2 - 20);
-          physics.startJumpToLedge(pet, comp, landX, now, { durationMs: 360, chargeMs: 220, minApex: max(88, round((pet.y - comp.y) * 0.86)), recall: true });
-          pet.recallReactUntil = now + 620;
-          return true;
-        }
-        const leftLim = (cr ? cr.left : comp.x1) - 28, rightLim = (cr ? cr.right : comp.x2) + 28;
-        if (inLeftGap && pet.x < leftLim) { pet.state = S.WALK_LEDGE; pet.walkTargetX = (cr ? cr.left : comp.x1) - 18; pet.mirror = false; pet.pose = 'walk'; pet.stateChangedAt = now; return true; }
-        if (inRightGap && pet.x > rightLim) { pet.state = S.WALK_LEDGE; pet.walkTargetX = (cr ? cr.right : comp.x2) + 18; pet.mirror = true; pet.pose = 'walk'; pet.stateChangedAt = now; return true; }
-        pet.recallGapTries = (pet.recallGapTries || 0) + 1;
-      }
-      const hopX = stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(clamp(pet.x, comp.x1 + 22, comp.x2 - 22), comp, terrain, 1) : clamp(pet.x, comp.x1 + 22, comp.x2 - 22);
-      physics.startJumpToLedge(pet, comp, hopX, now, { durationMs: 300, minApex: 34, recall: true });
-      pet.recallReactUntil = now + 380;
-      return true;
+      const stMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
+      if (stMod?.stepFloorComposerAscent?.(pet, terrain, physics, stackMod, now, { recall: true })) return true;
     }
 
     // 4) In main chat above composer -> briskly hop down text lines (1-2 lines & <= 125px horizontally);

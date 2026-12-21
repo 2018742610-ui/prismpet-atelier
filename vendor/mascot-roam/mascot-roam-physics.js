@@ -9,6 +9,7 @@
 
   const { max, min, abs, round, random, sin, PI } = Math;
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+  const getMod = (k) => (typeof window !== 'undefined' && window[k]) || globalThis[k];
 
   const STATES = Object.freeze({
     IDLE: 'IDLE', WALK_LEDGE: 'WALK_LEDGE', JUMP_ARC: 'JUMP_ARC', FALL_GLIDE: 'FALL_GLIDE',
@@ -34,54 +35,13 @@
   function createPetEntity(id, kind, startX, startY, opts = {}) {
     const now = Number(opts.now) || Date.now();
     return {
-      id,
-      kind,
-      state: STATES.IDLE,
-      x: startX,
-      y: startY,
-      vx: 0,
-      vy: 0,
-      rot: 0,
-      mirror: false,
-      scale: 1,
-      targetScale: 1,
-      ledge: opts.ledge || null,
-      wall: null,
-      stackedOn: null,
-      stackUntil: 0,
-      climbDir: -1,
-      climbUntil: 0,
-      inViewport: false,
-      scrollX: startX,
-      scrollY: startY,
-      pose: 'idle',
-      sym: null,
-      symUntil: 0,
-      poseUntil: 0,
-      // Jump arc data & multi-step route queue (max 1-2 lines per hop)
-      jump: null,
-      routeQueue: [],
-      routePauseUntil: 0,
-      // Walk target on current ledge
-      walkTargetX: startX,
-      // Scroll & offscreen grace state
-      offscreenAt: 0,
-      offscreenGraceMs: 2400,
-      wakeScrollSpeed: 0,
-      wakeUntil: 0,
-      // Idle & scheduling
-      stateChangedAt: now,
-      lastActivityAt: now,
-      nextDecisionAt: now + randRange(1800, 5200),
-      // Drag & toss
-      dragMoved: false,
-      dragOffsetX: 0,
-      dragOffsetY: 0,
-      // Visual squash
-      sqW: 0,
-      sqH: 0,
-      sqUntil: 0,
-      recalled: false,
+      id, kind, state: STATES.IDLE, x: startX, y: startY, vx: 0, vy: 0, rot: 0, mirror: false,
+      scale: 1, targetScale: 1, ledge: opts.ledge || null, wall: null, stackedOn: null, stackUntil: 0,
+      climbDir: -1, climbUntil: 0, inViewport: false, scrollX: startX, scrollY: startY,
+      pose: 'idle', sym: null, symUntil: 0, poseUntil: 0, jump: null, routeQueue: [], routePauseUntil: 0,
+      walkTargetX: startX, offscreenAt: 0, offscreenGraceMs: 2400, wakeScrollSpeed: 0, wakeUntil: 0,
+      stateChangedAt: now, lastActivityAt: now, nextDecisionAt: now + randRange(1800, 5200),
+      dragMoved: false, dragOffsetX: 0, dragOffsetY: 0, sqW: 0, sqH: 0, sqUntil: 0, recalled: false,
     };
   }
 
@@ -129,7 +89,7 @@
     pet.sqW = 1; pet.sqH = -1; pet.sqUntil = now + 90;
     pet.jump = {
       startAt: now, chargeMs, launched: !chargeMs, dur, x0: pet.x, y0: pet.y, x1: tx, y1: ty, apex, targetLedge,
-      onLandPose: opts.onLandPose || null, onLandSym: opts.onLandSym || null, onLandDur: opts.onLandDur || 2400, recall: Boolean(opts.recall),
+      onLandPose: opts.onLandPose || null, onLandSym: opts.onLandSym || null, onLandDur: opts.onLandDur || 2400, recall: Boolean(opts.recall), wallKick: opts.wallKick || null,
     };
     pet.pose = chargeMs ? 'idle' : 'spinHop'; pet.poseUntil = now + chargeMs + dur;
     if (chargeMs) { pet.sym = 'spark'; pet.symUntil = now + chargeMs + 140; }
@@ -219,84 +179,47 @@
 
   function startWallClimb(pet, wall, startY, now, opts = {}) {
     if (!pet || !wall) return false;
-    const clampedY = clamp(Number.isFinite(startY) ? startY : pet.y, wall.y1 + 24, wall.y2 - 24);
-    pet.state = STATES.CLIMB_WALL;
-    pet.ledge = null;
-    pet.wall = wall;
-    pet.stackedOn = null;
-    pet.stackUntil = 0;
-    pet.inViewport = false;
-    pet.offscreenAt = 0;
-    pet.x = wall.side === 'left' ? wall.x + 14 : wall.x - 14;
-    pet.y = clampedY;
-    pet.targetScale = 0.88;
-    pet.climbDir = opts.dir || (clampedY > (wall.y1 + wall.y2) * 0.5 ? -1 : 1);
+    const cy = clamp(Number.isFinite(startY) ? startY : pet.y, wall.y1 + 24, wall.y2 - 24);
+    pet.state = STATES.CLIMB_WALL; pet.ledge = null; pet.wall = wall; pet.stackedOn = null; pet.stackUntil = 0; pet.inViewport = false; pet.offscreenAt = 0;
+    pet.x = wall.side === 'left' ? wall.x + 14 : wall.x - 14; pet.y = cy; pet.targetScale = 0.88;
+    pet.climbDir = opts.dir || (cy > (wall.y1 + wall.y2) * 0.5 ? -1 : 1);
     pet.climbUntil = now + randRange(2400, 5600);
-    pet.mirror = wall.side === 'right';
-    pet.rot = wall.side === 'left' ? 78 : -78;
-    pet.pose = 'walk';
-    pet.poseUntil = pet.climbUntil;
-    pet.stateChangedAt = now;
-    pet.lastActivityAt = now;
+    pet.mirror = wall.side === 'right'; pet.rot = wall.side === 'left' ? 78 : -78;
+    pet.pose = 'walk'; pet.poseUntil = pet.climbUntil; pet.stateChangedAt = pet.lastActivityAt = now;
     return true;
   }
 
   function startGentleFall(pet, now, opts = {}) {
     if (!pet) return;
-    const prevLedge = opts.ignoreLedge !== undefined ? opts.ignoreLedge : pet.ledge;
-    pet.dropIgnoreLedge = prevLedge || null;
-    pet.dropIgnoreY = prevLedge ? prevLedge.y : -9999;
+    const prev = opts.ignoreLedge !== undefined ? opts.ignoreLedge : pet.ledge;
+    pet.dropIgnoreLedge = prev || null; pet.dropIgnoreY = prev ? prev.y : -9999;
     pet.state = STATES.FALL_GLIDE; pet.ledge = null; pet.wall = null; pet.stackedOn = null; pet.stackUntil = 0; pet.inViewport = false; pet.offscreenAt = 0;
-    pet.vx = Number.isFinite(opts.vx) ? opts.vx : randRange(-26, 26);
-    pet.vy = Number.isFinite(opts.vy) ? opts.vy : 28;
+    pet.vx = Number.isFinite(opts.vx) ? opts.vx : randRange(-26, 26); pet.vy = Number.isFinite(opts.vy) ? opts.vy : 28;
     pet.pose = opts.pose || 'balance'; pet.poseUntil = now + 2000;
     if (opts.sym) { pet.sym = opts.sym; pet.symUntil = now + 1500; }
-    pet.stateChangedAt = now; pet.lastActivityAt = now;
+    pet.stateChangedAt = pet.lastActivityAt = now;
   }
 
   function landPetOnLedge(pet, ledge, x, now, opts = {}) {
     pet.ledge = ledge; pet.wall = null; pet.jump = null; pet.dropIgnoreLedge = null; pet.dropIgnoreY = -9999;
     pet.vx = 0; pet.vy = 0; pet.rot = 0;
-    const scale = Number.isFinite(ledge.scale) ? ledge.scale : 1;
-    // STRICTLY keep pet feet inside actual rendered text/box bounds [x1 + pad, x2 - pad] & off solid habitat prop
-    const stackMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamStack) || globalThis.__agPrismMascotRoamStack;
-    pet.x = clampOnLedge(ledge, x, scale);
-    if (ledge.kind === 'composer' && stackMod?.avoidHabitatX) pet.x = stackMod.avoidHabitatX(pet.x, ledge, opts.terrain, scale);
+    const sc = Number.isFinite(ledge.scale) ? ledge.scale : 1;
+    const sm = getMod('__agPrismMascotRoamStack'), pm = getMod('__agPrismMascotRoamPanes');
+    pet.x = clampOnLedge(ledge, x, sc);
+    if (ledge.kind === 'composer' && sm?.avoidHabitatX) pet.x = sm.avoidHabitatX(pet.x, ledge, opts.terrain, sc);
     pet.y = ledge.y;
-    const panesMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamPanes) || globalThis.__agPrismMascotRoamPanes;
-    pet.paneId = ledge.kind === 'floor' && panesMod?.paneIdAtX && opts.terrain?.panes?.length
-      ? panesMod.paneIdAtX(opts.terrain.panes, pet.x)
-      : (ledge.paneId || 'chat');
-    pet.inViewport = Boolean(ledge.inViewport);
-    pet.stackedOn = null; pet.stackUntil = 0;
-    const sh = ledge.paneScrollEl || opts.terrain?.viewportEl;
-    const sr = ledge.paneScrollRect || opts.terrain?.vpRect;
-    if (pet.inViewport && sr && sh) {
-      pet.scrollX = pet.x - sr.left + (Number(sh.scrollLeft) || 0);
-      pet.scrollY = pet.y - sr.top + (Number(sh.scrollTop) || 0);
-    }
-    pet.targetScale = scale;
-    pet.state = STATES.IDLE;
-    pet.offscreenAt = 0;
+    pet.paneId = ledge.kind === 'floor' && pm?.paneIdAtX && opts.terrain?.panes?.length ? pm.paneIdAtX(opts.terrain.panes, pet.x) : (ledge.paneId || 'chat');
+    pet.inViewport = Boolean(ledge.inViewport); pet.stackedOn = null; pet.stackUntil = 0;
+    const sh = ledge.paneScrollEl || opts.terrain?.viewportEl, sr = ledge.paneScrollRect || opts.terrain?.vpRect;
+    if (pet.inViewport && sr && sh) { pet.scrollX = pet.x - sr.left + (Number(sh.scrollLeft) || 0); pet.scrollY = pet.y - sr.top + (Number(sh.scrollTop) || 0); }
+    pet.targetScale = sc; pet.state = STATES.IDLE; pet.offscreenAt = 0;
     pet.sqW = 1; pet.sqH = -1; pet.sqUntil = now + 120;
     if (pet.recoilSettle) { pet.recoilSettle = 0; pet.recoilBounces = 0; pet.jellyPop = { startAt: now, dur: 380, axis: 'h', dir: -1, strength: 0.32, mode: 'recoil', cycles: 2.8 }; }
-    pet.stateChangedAt = now;
-    pet.lastActivityAt = now;
-    if (opts.pose) {
-      pet.pose = opts.pose;
-      pet.poseUntil = now + (opts.dur || 2400);
-    } else {
-      pet.pose = 'idle';
-      pet.poseUntil = 0;
-    }
-    if (opts.sym) {
-      pet.sym = opts.sym;
-      pet.symUntil = now + (opts.dur || 2000);
-    }
+    pet.stateChangedAt = pet.lastActivityAt = now;
+    pet.pose = opts.pose || 'idle'; pet.poseUntil = opts.pose ? now + (opts.dur || 2400) : 0;
+    if (opts.sym) { pet.sym = opts.sym; pet.symUntil = now + (opts.dur || 2000); }
     if (opts.recall) pet.recalled = true;
-    if (Array.isArray(pet.routeQueue) && pet.routeQueue.length > 0) {
-      pet.routePauseUntil = now + round(randRange(240, 420));
-    }
+    if (Array.isArray(pet.routeQueue) && pet.routeQueue.length > 0) pet.routePauseUntil = now + round(randRange(240, 420));
   }
 
   /**
@@ -304,54 +227,30 @@
    * Uses pure arithmetic from scrollTop (0 getBoundingClientRect() during scroll) so Chromium's GPU
    * compositor keeps pets 100% locked to text at native 120Hz.
    */
-  function handleViewportScroll(pets, terrain, resolveAnchorPosition, deltaY, scrollVelPxPerSec, now, paneId = 'chat') {
+  function handleViewportScroll(pets, terrain, resolveAnchor, deltaY, scrollVel, now, paneId = 'chat') {
     if (!Array.isArray(pets) || !terrain) return;
     const pane = Array.isArray(terrain.panes) ? terrain.panes.find((pn) => pn.id === paneId) : null;
-    const vp = pane?.scrollRect || terrain.vpRect;
-    const vpEl = pane?.scrollEl || terrain.viewportEl;
+    const vp = pane?.scrollRect || terrain.vpRect, vpEl = pane?.scrollEl || terrain.viewportEl;
     if (!vp) return;
-    const speed = abs(scrollVelPxPerSec || 0);
-    const isFast = speed >= 220;
-
+    const speed = abs(scrollVel || 0), isFast = speed >= 220;
     for (let i = 0; i < pets.length; i++) {
       const pet = pets[i];
-      if (!pet || !pet.ledge || !pet.ledge.inViewport) continue;
-      if ((pet.paneId || pet.ledge.paneId || 'chat') !== paneId) continue;
+      if (!pet?.ledge?.inViewport || (pet.paneId || pet.ledge.paneId || 'chat') !== paneId) continue;
       if (pet.state === STATES.DRAG || pet.state === STATES.JUMP_ARC || pet.state === STATES.TOSS_BALLISTIC || pet.state === STATES.SQUEEZE_DIVIDER) continue;
-
-      if (vpEl && Number.isFinite(pet.scrollY)) {
-        pet.y = pet.scrollY - (Number(vpEl.scrollTop) || 0) + vp.top;
-      } else {
-        const resolved = typeof resolveAnchorPosition === 'function' ? resolveAnchorPosition(pet.ledge) : null;
-        pet.y = resolved && resolved.connected ? resolved.y : pet.y - deltaY;
-      }
-
-      const aboveTop = pet.y < vp.top + 12;
-      const farAbove = pet.y < vp.top - 10;
-      const belowBottom = pet.y > vp.bottom - 6;
-
+      if (vpEl && Number.isFinite(pet.scrollY)) pet.y = pet.scrollY - (Number(vpEl.scrollTop) || 0) + vp.top;
+      else { const r = typeof resolveAnchor === 'function' ? resolveAnchor(pet.ledge) : null; pet.y = r?.connected ? r.y : pet.y - deltaY; }
+      const aboveTop = pet.y < vp.top + 12, farAbove = pet.y < vp.top - 10, belowBottom = pet.y > vp.bottom - 6;
       if (pet.state === STATES.SLEEP_ON_LINE && (abs(deltaY) >= 4 || speed >= 24)) {
-        pet.state = STATES.WAKE_ON_SCROLL;
-        pet.wakeScrollSpeed = speed;
-        pet.wakeUntil = now + (isFast ? 320 : 620);
-        pet.pose = isFast ? 'wow' : 'yawn';
-        pet.poseUntil = pet.wakeUntil;
-        pet.sym = isFast ? 'bang' : 'q';
-        pet.symUntil = now + 1100;
-        pet.stateChangedAt = pet.lastActivityAt = now;
-        continue;
+        pet.state = STATES.WAKE_ON_SCROLL; pet.wakeScrollSpeed = speed; pet.wakeUntil = now + (isFast ? 320 : 620);
+        pet.pose = isFast ? 'wow' : 'yawn'; pet.poseUntil = pet.wakeUntil; pet.sym = isFast ? 'bang' : 'q'; pet.symUntil = now + 1100;
+        pet.stateChangedAt = pet.lastActivityAt = now; continue;
       }
-
-      // Only detach into gentle glide when fast scroll actually pushes the pet to/past the viewport edge
       if (isFast && (aboveTop || belowBottom)) {
         pet.y = clamp(pet.y, vp.top + 18, vp.bottom - 18);
-        startGentleFall(pet, now, { vx: randRange(-38, 38), vy: deltaY > 0 ? 18 : -16, pose: 'wow', sym: 'sweat' });
-        continue;
+        startGentleFall(pet, now, { vx: randRange(-38, 38), vy: deltaY > 0 ? 18 : -16, pose: 'wow', sym: 'sweat' }); continue;
       }
-
-      if (farAbove || belowBottom) {
-        if (!pet.offscreenAt) { pet.offscreenAt = now; pet.offscreenGraceMs = randRange(1600, 3200); }
-      } else {
+      if (farAbove || belowBottom) { if (!pet.offscreenAt) { pet.offscreenAt = now; pet.offscreenGraceMs = randRange(1600, 3200); } }
+      else {
         pet.offscreenAt = 0;
         if (aboveTop && pet.state !== STATES.WAKE_ON_SCROLL && random() < 0.22) {
           const lower = pickLowerVisibleLedge(terrain, vp.top + 56, vp.bottom - 24, pet.x, pet.ledge?.paneId || pet.paneId || 'chat');
@@ -399,9 +298,7 @@
     const preset = ACTIVITY_PRESETS[activityKey] || ACTIVITY_PRESETS.balanced;
 
     // Sleep on current line if quiet for a while (slightly more eager in sparse quiet spots, less eager in crowded clusters)
-    const evMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamEvents) || globalThis.__agPrismMascotRoamEvents;
-    const actsMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamActs) || globalThis.__agPrismMascotRoamActs;
-    const mediaMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamMedia) || globalThis.__agPrismMascotRoamMedia;
+    const evMod = getMod('__agPrismMascotRoamEvents'), actsMod = getMod('__agPrismMascotRoamActs'), mediaMod = getMod('__agPrismMascotRoamMedia');
     if (mediaMod?.tryAutonomousImageAction?.(pet, terrain, { STATES, startJumpToLedge }, actsMod, now)) return;
     const density = evMod?.measureLocalDensity ? evMod.measureLocalDensity(pet.x, pet.y, pet, allPets, terrain) : { textDensity: 2, petCrowd: 0 };
     const quietSpot = density.textDensity <= 2 && density.petCrowd === 0;
@@ -452,7 +349,7 @@
     }
 
     // 2.5) Cross-pane jelly-squeeze exploration (1C adaptive across narrow/medium/wide screens)
-    const panesMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamPanes) || globalThis.__agPrismMascotRoamPanes;
+    const panesMod = getMod('__agPrismMascotRoamPanes');
     if (panesMod?.tryCrossPaneSqueeze?.(pet, terrain, { pickRestX, landPetOnLedge, startGentleFall, startJumpToLedge, ledgeBoundsX, STATES }, now)) { pet.nextDecisionAt = now + randRange(preset.roamIntervalMs[0], preset.roamIntervalMs[1]); return; }
 
     // 3) Hop STRICTLY 1-2 lines vertically & <= MAX_SINGLE_HOP_DX horizontally (composer first-leap allows charged 230px launch!)
@@ -494,33 +391,22 @@
     if (pet.symUntil && now >= pet.symUntil) { pet.sym = null; pet.symUntil = 0; }
     if (pet.poseUntil && now >= pet.poseUntil && pet.state === STATES.IDLE) { pet.pose = 'idle'; pet.poseUntil = 0; pet.rot = 0; }
 
-    // Universal ground-support invariant: IDLE / SLEEP_ON_LINE / WALK_LEDGE pets MUST stand on live solid ground!
+    const dropOff = () => { pet.routeQueue = []; startGentleFall(pet, now, { vx: 0, vy: 26, pose: 'balance' }); };
     if ((pet.state === STATES.IDLE || pet.state === STATES.SLEEP_ON_LINE || pet.state === STATES.WALK_LEDGE) && !pet.stackedOn && !pet.imagePhoto && !pet.imageSwim) {
-      if (!pet.ledge) { pet.routeQueue = []; startGentleFall(pet, now, { vx: 0, vy: 26, pose: 'balance' }); return; }
-      const paneRect = pet.ledge.paneScrollRect || terrain?.vpRect;
-      if (pet.ledge.inViewport && (!paneRect || paneRect.width < 80 || paneRect.height < 60)) {
-        pet.routeQueue = []; startGentleFall(pet, now, { vx: 0, vy: 26, pose: 'balance' }); return;
-      }
+      if (!pet.ledge) { dropOff(); return; }
+      const pr = pet.ledge.paneScrollRect || terrain?.vpRect;
+      if (pet.ledge.inViewport && (!pr || pr.width < 80 || pr.height < 60)) { dropOff(); return; }
       if (pet.ledge.anchorEl) {
         const res = resolveAnchorPosition(pet.ledge);
-        if (!res || !res.connected) { pet.routeQueue = []; startGentleFall(pet, now, { vx: 0, vy: 26, pose: 'balance' }); return; }
-        pet.y = res.y; pet.ledge.y = res.y; pet.ledge.x1 = res.x1; pet.ledge.x2 = res.x2;
-        const lPane = Array.isArray(terrain?.panes) ? terrain.panes.find((pn) => pn && pn.id === (pet.ledge.paneId || 'chat')) : null;
-        const outsidePane = Boolean(lPane?.rect && (pet.x < lPane.rect.left - 4 || pet.x > lPane.rect.right + 4));
-        const outsideLedge = pet.x < res.x1 - 4 || pet.x > res.x2 + 4;
-        if (outsidePane || (outsideLedge && (pet.state === STATES.IDLE || pet.state === STATES.SLEEP_ON_LINE))) {
-          pet.routeQueue = []; startGentleFall(pet, now, { vx: 0, vy: 26, pose: 'balance' }); return;
-        }
+        if (!res?.connected) { dropOff(); return; }
+        pet.y = pet.ledge.y = res.y; pet.ledge.x1 = res.x1; pet.ledge.x2 = res.x2;
+        const lp = Array.isArray(terrain?.panes) ? terrain.panes.find((pn) => pn?.id === (pet.ledge.paneId || 'chat')) : null;
+        const outP = Boolean(lp?.rect && (pet.x < lp.rect.left - 4 || pet.x > lp.rect.right + 4));
+        if (outP || ((pet.x < res.x1 - 4 || pet.x > res.x2 + 4) && pet.state !== STATES.WALK_LEDGE)) { dropOff(); return; }
         pet.x = clampOnLedge(pet.ledge, pet.x, pet.scale);
-        const sh = pet.ledge.paneScrollEl || terrain?.viewportEl;
-        const sr = pet.ledge.paneScrollRect || terrain?.vpRect;
-        if (pet.inViewport && sr && sh) {
-          pet.scrollX = pet.x - sr.left + (Number(sh.scrollLeft) || 0);
-          pet.scrollY = pet.y - sr.top + (Number(sh.scrollTop) || 0);
-        }
-      } else if (pet.ledge.kind === 'floor' && terrain?.winH && abs(pet.y - (terrain.winH - 4)) > 6) {
-        pet.routeQueue = []; startGentleFall(pet, now, { vx: 0, vy: 26, pose: 'balance' }); return;
-      }
+        const sh = pet.ledge.paneScrollEl || terrain?.viewportEl, sr = pet.ledge.paneScrollRect || terrain?.vpRect;
+        if (pet.inViewport && sr && sh) { pet.scrollX = pet.x - sr.left + (Number(sh.scrollLeft) || 0); pet.scrollY = pet.y - sr.top + (Number(sh.scrollTop) || 0); }
+      } else if (pet.ledge.kind === 'floor' && terrain?.winH && abs(pet.y - (terrain.winH - 4)) > 6) { dropOff(); return; }
     }
 
     // Organic offscreen re-entry after brief grace period
@@ -537,14 +423,14 @@
 
     if (pet.state === STATES.DRAG) { pet.pose = 'dangle'; return; }
     if (pet.state === STATES.SQUEEZE_DIVIDER) {
-      const panesMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamPanes) || globalThis.__agPrismMascotRoamPanes;
-      if (panesMod?.stepDividerSqueeze) panesMod.stepDividerSqueeze(pet, now, { STATES, landPetOnLedge, startGentleFall }, terrain);
+      const pm = getMod('__agPrismMascotRoamPanes');
+      if (pm?.stepDividerSqueeze) pm.stepDividerSqueeze(pet, now, { STATES, landPetOnLedge, startGentleFall }, terrain);
       else pet.state = STATES.IDLE;
       return;
     }
     if (pet.state === STATES.WEDGE_GAP) {
-      const stackMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamStack) || globalThis.__agPrismMascotRoamStack;
-      if (stackMod?.stepGapWedge) stackMod.stepGapWedge(pet, now, { STATES, ledgeBoundsX, startJumpToLedge }, terrain);
+      const sm = getMod('__agPrismMascotRoamStack');
+      if (sm?.stepGapWedge) sm.stepGapWedge(pet, now, { STATES, ledgeBoundsX, startJumpToLedge }, terrain);
       else pet.state = STATES.IDLE;
       return;
     }
@@ -592,16 +478,17 @@
       pet.y = baseY - sin(t * PI) * j.apex;
       pet.rot = (j.x1 >= j.x0 ? 1 : -1) * sin(t * PI) * 10;
       if (t >= 1) {
+        if (j.wallKick) {
+          const wk = j.wallKick;
+          pet.jellyPop = { startAt: now, dur: 280, axis: 'v', dir: wk.side === 'left' ? -1 : 1, strength: 1 };
+          pet.sym = 'spark'; pet.symUntil = now + 760; pet.popUpUntil = now + 340;
+          startJumpToLedge(pet, wk.targetLedge, wk.landX, now, { durationMs: 320, minApex: max(54, round((pet.y - wk.targetLedge.y) + 28)), recall: j.recall, allowWide: true, onLandPose: 'happy', onLandSym: 'spark', onLandDur: 720 });
+          return;
+        }
         if (j.targetLedge && j.targetLedge._attachWall) {
           startWallClimb(pet, j.targetLedge._attachWall, j.y1, now, pet.recallWallPlan?.dir ? { dir: pet.recallWallPlan.dir } : undefined);
         } else {
-          landPetOnLedge(pet, j.targetLedge, j.x1, now, {
-            pose: j.onLandPose,
-            sym: j.onLandSym,
-            dur: j.onLandDur,
-            recall: j.recall,
-            terrain,
-          });
+          landPetOnLedge(pet, j.targetLedge, j.x1, now, { pose: j.onLandPose, sym: j.onLandSym, dur: j.onLandDur, recall: j.recall, terrain });
         }
       }
       return;
@@ -620,16 +507,14 @@
 
       // Bounce off window horizontal edges or cling to wall when falling gently
       if (terrain) {
-        const actsMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamActs) || globalThis.__agPrismMascotRoamActs;
+        const actsMod = getMod('__agPrismMascotRoamActs'), evMod = getMod('__agPrismMascotRoamEvents');
         if (pet.x < 16) { if (abs(pet.vx) >= 480) actsMod?.triggerImpactDizzy?.(pet, abs(pet.vx), now); pet.x = 16; pet.vx = abs(pet.vx) * 0.55; }
         else if (pet.x > terrain.winW - 16) { if (abs(pet.vx) >= 480) actsMod?.triggerImpactDizzy?.(pet, abs(pet.vx), now); pet.x = terrain.winW - 16; pet.vx = -abs(pet.vx) * 0.55; }
 
-        const evMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamEvents) || globalThis.__agPrismMascotRoamEvents;
         const hitVy = pet.vy;
         if (pet.vy > 0) {
           if (pet.inImageFrameId) {
-            const mMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamMedia) || globalThis.__agPrismMascotRoamMedia;
-            const imgF = mMod?.findImageFrameById?.(terrain, pet.inImageFrameId)?.floorLedge;
+            const imgF = getMod('__agPrismMascotRoamMedia')?.findImageFrameById?.(terrain, pet.inImageFrameId)?.floorLedge;
             if (imgF && pet.x >= imgF.x1 - 6 && pet.x <= imgF.x2 + 6 && prevY <= imgF.y + 4 && pet.y >= imgF.y - 2) {
               landPetOnLedge(pet, imgF, pet.x, now, { terrain }); return;
             }
@@ -672,6 +557,12 @@
       pet.pose = 'walk';
       if (pet.y <= wall.y1 + 24) { pet.y = wall.y1 + 24; pet.climbDir = 1; }
       if (pet.y >= wall.y2 - 24) { pet.y = wall.y2 - 24; pet.climbDir = -1; }
+      if (wall.compClimb && !pet.recalled && terrain?.composerLedge && pet.y <= terrain.composerLedge.y - (wall.fromRight && terrain.habitatRect ? 56 : 44)) {
+        const c = terrain.composerLedge, sm = getMod('__agPrismMascotRoamStack');
+        const raw = wall.fromRight ? c.x2 - 28 : c.x1 + 32, lx = sm?.avoidHabitatX ? sm.avoidHabitatX(raw, c, terrain, pet.scale) : raw;
+        startJumpToLedge(pet, c, lx, now, { durationMs: 310, minApex: wall.fromRight ? 52 : 36, allowWide: true, onLandPose: 'happy', onLandSym: 'spark', onLandDur: 700 });
+        return;
+      }
       if (now >= pet.climbUntil) {
         const target = pickLowerVisibleLedge(terrain, max(60, pet.y - 120), min(terrain.winH - 40, pet.y + 180), pet.x, pet.paneId || 'chat');
         if (target && startJumpToLedge(pet, target, pickRestX(target, pet.x, target.scale || 1, MAX_SINGLE_HOP_DX), now)) return;
@@ -753,37 +644,14 @@
       startGentleFall(pet, now, { vx: vx * 0.25, vy: 24, pose: 'balance' });
       return;
     }
-    pet.state = STATES.TOSS_BALLISTIC;
-    pet.ledge = null;
-    pet.wall = null;
-    pet.inViewport = false;
-    pet.vx = clamp(vx, -560, 560);
-    pet.vy = clamp(vy, -620, 420);
-    pet.pose = 'dangle';
-    pet.sym = 'bang';
-    pet.symUntil = now + 900;
-    pet.stateChangedAt = now;
-    pet.lastActivityAt = now;
+    pet.state = STATES.TOSS_BALLISTIC; pet.ledge = null; pet.wall = null; pet.inViewport = false;
+    pet.vx = clamp(vx, -560, 560); pet.vy = clamp(vy, -620, 420);
+    pet.pose = 'dangle'; pet.sym = 'bang'; pet.symUntil = now + 900; pet.stateChangedAt = pet.lastActivityAt = now;
   }
 
   return {
-    STATES,
-    ACTIVITY_PRESETS,
-    MAX_SINGLE_HOP_DY,
-    MAX_SINGLE_HOP_DX,
-    ledgeBoundsX,
-    clampOnLedge,
-    createPetEntity,
-    pickRestX,
-    startJumpToLedge,
-    navigateToLedge,
-    startWallClimb,
-    startGentleFall,
-    landPetOnLedge,
-    handleViewportScroll,
-    findDropTarget,
-    findNearWall,
-    stepPet,
-    releaseDrag,
+    STATES, ACTIVITY_PRESETS, MAX_SINGLE_HOP_DY, MAX_SINGLE_HOP_DX, ledgeBoundsX, clampOnLedge,
+    createPetEntity, pickRestX, startJumpToLedge, navigateToLedge, startWallClimb, startGentleFall,
+    landPetOnLedge, handleViewportScroll, findDropTarget, findNearWall, stepPet, releaseDrag,
   };
 });

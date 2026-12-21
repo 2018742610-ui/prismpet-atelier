@@ -577,7 +577,7 @@
     if (!pet || !terrain || !terrain.composerRect || !physics) return false;
     if (enforceHabitatObstacle(pet, terrain, physics, now, prevX, prevY)) return true;
     const S = physics.STATES, tNow = now || Date.now();
-    if (pet.state === S.DRAG || pet.state === 'WEDGE_GAP' || pet.state === 'SQUEEZE_DIVIDER' || (pet.popUpUntil || 0) > tNow) return false;
+    if (pet.state === S.DRAG || pet.state === S.CLIMB_WALL || pet.state === 'WEDGE_GAP' || pet.state === 'SQUEEZE_DIVIDER' || (pet.popUpUntil || 0) > tNow || pet.jump?.wallKick) return false;
     const cr = terrain.composerRect;
     const sc = clamp(Number(pet.scale) || 1, 0.55, 1.15);
     const padX = round(14 * sc);
