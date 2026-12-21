@@ -2028,4 +2028,21 @@ test('Windows compatibility: OS-aware shortcut formatting, 0-AV Antigravity.exe 
   assert.equal(parsed.action, 'install');
   const sidecarJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'sidecars', 'daemon', 'sidecar.json'), 'utf8'));
   assert.deepEqual(sidecarJson.args, ['main.mjs']);
+
+  // 4) New Chat Home Studio card (.ag-cs-home-panel / .ag-cs-home-stat) registers all 4 jelly boundaries
+  const homePanel = {
+    hidden: false,
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 420, top: 140, right: 1080, bottom: 680, width: 660, height: 540 }),
+  };
+  const homeDoc = {
+    querySelectorAll: (sel) => (sel.includes('.ag-cs-home-panel') ? [homePanel] : []),
+  };
+  const bounds = panesMod.collectBoundaries(homeDoc, { innerHeight: 919 }, []);
+  assert.equal(bounds.length, 4, 'Home Studio card registers left/right/top/bottom jelly boundaries');
+  const dragon = physicsMod.createPetEntity('roam-dragon', 'dragon', 1072, 340, { now: 50000 });
+  dragon.state = physicsMod.STATES.DRAG;
+  const crossed = panesMod.evalUniversalBoundaryJelly(dragon, 1088, 340, bounds, 50016);
+  assert.equal(crossed, true, 'crossing Home Studio card right border triggers jelly-squeeze effect');
+  assert.ok(dragon.jellyPop && dragon.jellyPop.axis === 'v', 'jellyPop springs horizontally across card border');
 });

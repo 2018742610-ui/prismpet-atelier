@@ -16,7 +16,7 @@
   const CHAT_VP_SEL = '[data-testid="autoscroll-viewport"], [data-ag-autoscroll="true"], .agy-scroll-viewport';
   const PANE_IGNORE_SEL = '.sr-only, [aria-hidden="true"], [hidden], [data-testid="agent-input-box"], .surface-composer-card, input, textarea, [contenteditable="true"], .xterm, .xterm-screen, canvas, svg, .ag-roam-stage, .ag-roam-scroll-layer, .ag-cs-crab, #ag-prism-overlay-portal, [role="dialog"], [role="menu"]';
   const AUX_BOX_SEL = 'pre, [data-testid="user-message-bubble"], .agy-user-bubble, [data-testid*="search" i], input[type="search"], input[type="text"], input:not([type]), [role="searchbox"]';
-  const BOUNDARY_BOX_SEL = '[data-testid="step-plan"], [data-testid="user-message-bubble"], .agy-user-bubble, [data-testid="changed-files-card"], [data-testid="interaction-takeover-card"], [data-testid="input-box-notification-card"], pre';
+  const BOUNDARY_BOX_SEL = '[data-testid="step-plan"], [data-testid="user-message-bubble"], .agy-user-bubble, [data-testid="changed-files-card"], [data-testid="interaction-takeover-card"], [data-testid="input-box-notification-card"], .ag-cs-home-panel, .ag-cs-home-stat, .ag-cs-quota-card, .ag-cs-hs-side, .settings-modal-container, pre';
 
   function safeRect(el) {
     try {
