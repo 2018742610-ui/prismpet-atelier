@@ -411,11 +411,11 @@ enum CdpHelper {
     ("chatFont","default","default,system-sans,noto-sans,inter,harmony,custom"),("uiFontSize","default","default,12px,14px,16px"),("codeFont","default","default,jetbrains,cascadia,sfmono,custom"),("ambientIntensity","100","0,35,70,100"),
     ("darkAura","subtle","subtle,balanced,vivid"),("thoughtView","immersive","immersive,bilingual"),("omniModule","on","O"),("linkTarget","builtin","builtin,external"),("sidebarStudio","off","O"),("hostLocalization","auto","A"),
     ("autoUpdate","off","O"),("updateChannel","stable","stable,beta"),("sidePanelVerticalTabs","off","O"),("customCss","off","O"),("uiFont","default","default,system-sans,noto-sans,inter,harmony,custom"),
-    ("terminalFont","default","default,jetbrains,cascadia,sfmono,nerd-mono,custom"),("promptEnhancer","off","O"),("contextGuard","off","O"),("compactThreshold","80","off,75,80,85,90"),("storageGuard","on","O"),("hostPerf","on","O"),("composerDrafts","off","O"),("inlineDiff","on","O"),("strictInputFocus","on","O"),("batterySaver","off","O"),("codexFlow","on","O"),("sideStage","on","O"),("sideStageMiniPod","off","O"),("nativeSkin","on","O"),
+    ("terminalFont","default","default,jetbrains,cascadia,sfmono,nerd-mono,custom"),("promptEnhancer","off","O"),("contextGuard","off","O"),("compactThreshold","80","off,75,80,85,90"),("storageGuard","on","O"),("hostPerf","on","O"),("composerDrafts","off","O"),("inlineDiff","on","O"),("strictInputFocus","on","O"),("batterySaver","off","O"),("codexFlow","on","O"),("sideStage","on","O"),("sideStageMiniPod","off","O"),("nativeSkin","on","O"),("mascotRoam","on","O"),("mascotRoamActivity","balanced","calm,balanced,lively"),("mascotBrain","auto","auto,local,off"),
     ]
     private static let boolSchemaDefaultTrueKeys = ["homeRipple","homeGlow","composerRestyle","sidebarRestyle","smoothCaret","contextMenu","showDownloadableContent"]
     private static let boolSchemaDefaultFalseKeys = ["ignoreReducedMotion","sidebarCompact","codeLigatures","autoArchiveOnExit","prismDockPinned","telemetrySpeedCard","telemetryPassiveQuotaOnly"]
-    private static let stringSchemaKeys = ["chatFontCustom","codeFontCustom","themeId","hiddenDockTabs","uiFontCustom","terminalFontCustom","telemetryMetrics","telemetryCardOrder"]
+    private static let stringSchemaKeys = ["chatFontCustom","codeFontCustom","themeId","hiddenDockTabs","uiFontCustom","terminalFontCustom","telemetryMetrics","telemetryCardOrder","mascotBrainEndpoint","mascotBrainModel","mascotRoamShortcut"]
 
     private static func expandEnumSpec(_ spec: String) -> JsonValue {
         let items = spec == "L" ? canonicalLangValues : (spec == "A" ? autoOnOffValues : (spec == "O" ? onOffValues : spec.split(separator: ",", omittingEmptySubsequences: false).map(String.init)))
@@ -424,31 +424,22 @@ enum CdpHelper {
 
     static func createDefaultConfig() -> [String: JsonValue] {
         var d: [String: JsonValue] = [:]
-        for (k, def, _) in enumSchemaSpecs { d[k] = .string(def) }
-        for k in boolSchemaDefaultTrueKeys { d[k] = .bool(true) }
-        for k in boolSchemaDefaultFalseKeys { d[k] = .bool(false) }
-        for k in stringSchemaKeys { d[k] = .string("") }
+        for (k, def, _) in enumSchemaSpecs { d[k] = .string(def) }; for k in boolSchemaDefaultTrueKeys { d[k] = .bool(true) }
+        for k in boolSchemaDefaultFalseKeys { d[k] = .bool(false) }; for k in stringSchemaKeys { d[k] = .string("") }
         d["themeId"] = .string("classic")
-        d["pollIntervalMs"] = .int(2500)
-        d["configVersion"] = .int(1)
-        return d
+        d["pollIntervalMs"] = .int(2500); d["configVersion"] = .int(1); return d
     }
 
     static func createFreshInstallConfig() -> [String: JsonValue] {
         var d = createDefaultConfig()
         d["configVersion"] = .int(2); d["compatSeeded"] = .bool(false); d["mascot"] = .string("off"); d["homeGlow"] = .bool(false); d["homeRipple"] = .bool(false); d["ripple"] = .string("off")
-        d["convRipple"] = .string("off"); d["hiddenDockTabs"] = .string("wallpaper,mascot,ai")
-        d["features"] = .object(["wallpaper": .bool(false), "mascot": .bool(false), "ai": .bool(false)])
-        return d
+        d["convRipple"] = .string("off"); d["hiddenDockTabs"] = .string("wallpaper,mascot,ai"); d["features"] = .object(["wallpaper": .bool(false), "mascot": .bool(false), "ai": .bool(false)]); return d
     }
 
     static func createDefaultValidators() -> [String: JsonValue] {
         var v: [String: JsonValue] = [:]
-        for (k, _, spec) in enumSchemaSpecs { v[k] = expandEnumSpec(spec) }
-        for k in boolSchemaDefaultTrueKeys { v[k] = .string("boolean") }
-        for k in boolSchemaDefaultFalseKeys { v[k] = .string("boolean") }
-        for k in stringSchemaKeys { v[k] = .string("string") }
-        return v
+        for (k, _, spec) in enumSchemaSpecs { v[k] = expandEnumSpec(spec) }; for k in boolSchemaDefaultTrueKeys { v[k] = .string("boolean") }
+        for k in boolSchemaDefaultFalseKeys { v[k] = .string("boolean") }; for k in stringSchemaKeys { v[k] = .string("string") }; return v
     }
 
     private static let builtinValidators: [String: JsonValue] = createDefaultValidators()
@@ -458,13 +449,8 @@ enum CdpHelper {
         if s == "dual" { return "crab" }
         if s == "off" || s == "crab" || s == "minis" || s == "quad" || s == "quad-minis" { return s }
         guard s.hasPrefix("r:"), s.count > 2 else { return nil }
-        var body = String(s.dropFirst(2))
-        let minis = body.hasSuffix("+m")
-        if minis { body = String(body.dropLast(2)) }
-        var counts = [0, 0, 0, 0]
-        var seen = [false, false, false, false]
-        var rawTotal = 0
-        var total = 0
+        var body = String(s.dropFirst(2)); let minis = body.hasSuffix("+m"); if minis { body = String(body.dropLast(2)) }
+        var counts = [0, 0, 0, 0]; var seen = [false, false, false, false]; var rawTotal = 0; var total = 0
         if !body.isEmpty {
             for tok in body.split(separator: ",", omittingEmptySubsequences: false) {
                 let chars = Array(tok.unicodeScalars)
@@ -611,7 +597,7 @@ enum CdpHelper {
         }
         for k in strictOnBoolKeys { if let v = out[k], v.boolValue != nil || v.stringValue != nil { out[k] = .bool(toStrictOnBool(v)) } }
         for k in notOffBoolKeys { if let v = out[k], v.boolValue != nil || v.stringValue != nil { out[k] = .bool(toBoolOnOff(v)) } }
-        for k in ["telemetryModule","effortSliderModule","effortMemory","omniModule","sidebarStudio","autoUpdate","sidebarNavFold","projectPartitions","sidePanelVerticalTabs","customCss","promptEnhancer","contextGuard","storageGuard","hostPerf","composerDrafts","inlineDiff","strictInputFocus","batterySaver","codexFlow","sideStage","sideStageMiniPod","nativeSkin"] {
+        for k in ["telemetryModule","effortSliderModule","effortMemory","omniModule","sidebarStudio","autoUpdate","sidebarNavFold","projectPartitions","sidePanelVerticalTabs","customCss","promptEnhancer","contextGuard","storageGuard","hostPerf","composerDrafts","inlineDiff","strictInputFocus","batterySaver","codexFlow","sideStage","sideStageMiniPod","nativeSkin","mascotRoam"] {
             if let v = out[k], case .bool(let b) = v { out[k] = .string(b ? "on" : "off") }
         }
         if out["palette"]?.stringValue == "claude" { out["palette"] = .string("warm") }

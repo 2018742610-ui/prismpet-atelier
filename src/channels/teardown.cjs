@@ -94,6 +94,7 @@ ${Object.values(channelTeardowns.CHANNEL_TEARDOWN_MAP).map((expr) => `  try { ${
       'data-ag-cs-side-panel-vertical-tabs', 'data-ag-cs-ui-font', 'data-ag-cs-terminal-font', 'data-ag-prism-custom-css',
       'data-ag-prism-prompt-enhancer', 'data-ag-cs-telemetry-speed-card', 'data-ag-cs-telemetry-card-order', 'data-ag-cs-telemetry-metrics', 'data-ag-cs-telemetry-vial-mode',
       'data-ag-prism-side-stage', 'data-ag-prism-native-skin',
+      'data-ag-prism-mascot-roam', 'data-ag-roam-active',
       'data-ag-hp-blur', 'data-ag-hp-hidden', 'data-ag-cs-codex-flow', 'data-ag-prism-codex-flow',
     ].forEach((attr) => root.removeAttribute(attr));
     if (root.attributes && typeof root.attributes.length === 'number') {

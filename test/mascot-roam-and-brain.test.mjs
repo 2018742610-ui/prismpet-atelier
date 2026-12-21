@@ -1,0 +1,2031 @@
+// Ch30 Full-Window Text-Platforming & Semantic Mascot Brain Unit Tests
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import {
+  BEHAVIOR_JSON_SCHEMA,
+  createMascotBrainService,
+  detectProtocol,
+  extractJsonFromLlmText,
+  normalizeLlmPlan,
+  redactTextSnippet,
+} from '../src/daemon/mascot-brain-service.mjs';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+const cdp = require(path.join(ROOT, 'cdp.js'));
+const terrainMod = require(path.join(ROOT, 'vendor/mascot-roam/mascot-terrain-scanner.js'));
+const stackMod = require(path.join(ROOT, 'vendor/mascot-roam/mascot-roam-stack.js'));
+const physicsMod = require(path.join(ROOT, 'vendor/mascot-roam/mascot-roam-physics.js'));
+const brainMod = require(path.join(ROOT, 'vendor/mascot-roam/mascot-brain-director.js'));
+const eventsMod = require(path.join(ROOT, 'vendor/mascot-roam/mascot-roam-events.js'));
+const actsMod = require(path.join(ROOT, 'vendor/mascot-roam/mascot-roam-acts.js'));
+const viewClipMod = require(path.join(ROOT, 'vendor/mascot-roam/mascot-roam-view-clip.js'));
+const panesMod = require(path.join(ROOT, 'vendor/mascot-roam/mascot-roam-panes.js'));
+const mediaMod = require(path.join(ROOT, 'vendor/mascot-roam/mascot-roam-media.js'));
+const stylesMod = require(path.join(ROOT, 'vendor/mascot-roam/mascot-roam-styles.js'));
+const clientFactory = require(path.join(ROOT, 'vendor/mascot-roam/mascot-roam-client.js'));
+
+test('Ch30 mascotRoam channel compiles within budget when enabled and returns 0 B when disabled', () => {
+  const ch = cdp.findChannel('mascotRoam');
+  assert.ok(ch, 'mascotRoam channel must be registered in CHANNEL_REGISTRY');
+
+  const onCfg = { ...cdp.DEFAULT_CONFIG, mascot: 'quad', mascotRoam: 'on' };
+  assert.equal(ch.shouldEnable(onCfg), true);
+  const expr = ch.build(onCfg, { noDiskCache: true });
+  assert.ok(expr.length > 0 && Buffer.byteLength(expr, 'utf8') <= ch.budgetBytes);
+
+  for (const offCfg of [
+    { ...cdp.DEFAULT_CONFIG, mascot: 'quad', mascotRoam: 'off' },
+    { ...cdp.DEFAULT_CONFIG, mascot: 'off', mascotRoam: 'on' },
+    { ...cdp.DEFAULT_CONFIG, mascot: 'quad', mascotRoam: 'on', hiddenDockTabs: 'mascot', features: { mascot: false } },
+  ]) {
+    assert.equal(ch.shouldEnable(offCfg), false);
+    assert.equal(ch.build(offCfg, { noDiskCache: true }), '');
+  }
+});
+
+test('Dynamic typography-aware scaling adapts continuously to fontSize / lineHeight', () => {
+  const smallCode = terrainMod.computeScaleForLedge({ kind: 'code', fontSize: 12, lineHeight: 18 });
+  const bodyLine = terrainMod.computeScaleForLedge({ kind: 'textLine', fontSize: 14, lineHeight: 22 });
+  const largeBody = terrainMod.computeScaleForLedge({ kind: 'textLine', fontSize: 18, lineHeight: 28 });
+  const heading = terrainMod.computeScaleForLedge({ kind: 'heading', fontSize: 28, lineHeight: 36 });
+  const composer = terrainMod.computeScaleForLedge({ kind: 'composer', fontSize: 14, lineHeight: 30 });
+
+  assert.ok(smallCode >= terrainMod.MIN_SCALE && smallCode < bodyLine, `smallCode=${smallCode} < bodyLine=${bodyLine}`);
+  assert.ok(bodyLine < largeBody, `bodyLine=${bodyLine} < largeBody=${largeBody}`);
+  assert.ok(largeBody <= heading && heading <= terrainMod.MAX_SCALE, `heading=${heading}`);
+  assert.equal(composer, 1);
+});
+
+test('Velocity-aware scroll wakes sleeping pet mid-scroll and smoothly glides on fast scroll', () => {
+  const ledge = {
+    id: 'ln-0',
+    kind: 'textLine',
+    role: 'assistant',
+    inViewport: true,
+    x1: 120,
+    x2: 520,
+    y: 260,
+    lineHeight: 22,
+    scale: 0.67,
+    anchorEl: null,
+  };
+  const terrain = {
+    winW: 1200,
+    winH: 800,
+    vpRect: { left: 80, top: 60, right: 900, bottom: 640, width: 820, height: 580 },
+    composerLedge: { id: 'composer-roof', kind: 'composer', inViewport: false, x1: 140, x2: 860, y: 680, scale: 1 },
+    floorLedge: { id: 'window-floor', kind: 'floor', inViewport: false, x1: 16, x2: 1184, y: 796, scale: 1 },
+    textLedges: [ledge],
+    ledges: [ledge],
+    walls: [{ id: 'wall-left', side: 'left', x: 0, y1: 44, y2: 778 }],
+  };
+
+  const pet = physicsMod.createPetEntity('roam-cat', 'cat', 300, 260, { ledge, now: 1000 });
+  pet.state = physicsMod.STATES.SLEEP_ON_LINE;
+  pet.pose = 'sleep';
+
+  // 1) Gentle upward text push wakes the sleeping pet mid-scroll
+  physicsMod.handleViewportScroll([pet], terrain, () => ({ x1: 120, x2: 520, y: 248, connected: true }), 12, 80, 1100);
+  assert.equal(pet.state, physicsMod.STATES.WAKE_ON_SCROLL);
+  assert.equal(pet.pose, 'yawn');
+  assert.equal(pet.y, 248);
+
+  // 2) Rapid scroll transitions an awake pet near top into gentle FALL_GLIDE (no robotic snap)
+  pet.state = physicsMod.STATES.IDLE;
+  physicsMod.handleViewportScroll([pet], terrain, () => ({ x1: 120, x2: 520, y: 68, connected: true }), 180, 620, 1250);
+  assert.equal(pet.state, physicsMod.STATES.FALL_GLIDE);
+  assert.equal(pet.sym, 'sweat');
+
+  // 3) Wall climb attaches cleanly to side edge
+  const climbed = physicsMod.startWallClimb(pet, terrain.walls[0], 300, 1400);
+  assert.equal(climbed, true);
+  assert.equal(pet.state, physicsMod.STATES.CLIMB_WALL);
+  assert.equal(pet.x, 14);
+});
+
+test('Strict glyph bounds prevent floating past text end and navigateToLedge hops max 1-2 lines per step', () => {
+  const textLedges = [
+    { id: 'ln-0', kind: 'textLine', role: 'assistant', inViewport: true, x1: 120, x2: 340, y: 120, lineHeight: 24, scale: 0.7 },
+    { id: 'ln-1', kind: 'textLine', role: 'assistant', inViewport: true, x1: 120, x2: 360, y: 168, lineHeight: 24, scale: 0.7 },
+    { id: 'ln-2', kind: 'textLine', role: 'assistant', inViewport: true, x1: 120, x2: 320, y: 216, lineHeight: 24, scale: 0.7 },
+    { id: 'ln-3', kind: 'textLine', role: 'assistant', inViewport: true, x1: 120, x2: 380, y: 264, lineHeight: 24, scale: 0.7 },
+    { id: 'ln-4', kind: 'textLine', role: 'assistant', inViewport: true, x1: 120, x2: 350, y: 312, lineHeight: 24, scale: 0.7 },
+  ];
+  const terrain = { winW: 1200, winH: 800, textLedges, ledges: textLedges, walls: [] };
+
+  // 1) Never float outside rendered glyphs [x1, x2] even if given an out-of-bounds target X
+  const pet = physicsMod.createPetEntity('roam-whale', 'whale', 200, 312, { ledge: textLedges[4], now: 1000 });
+  physicsMod.landPetOnLedge(pet, textLedges[4], 520, 1050);
+  assert.ok(pet.x >= textLedges[4].x1 && pet.x <= textLedges[4].x2, `pet.x=${pet.x} must stay inside [${textLedges[4].x1}, ${textLedges[4].x2}]`);
+  const restX = physicsMod.pickRestX(textLedges[4], 999, 0.7);
+  assert.ok(restX >= textLedges[4].x1 && restX <= textLedges[4].x2, `restX=${restX} must stay inside rendered text`);
+
+  // 2) Navigating from y=312 to y=120 (192px / ~8 lines) must break into stepping-stone hops of <= MAX_SINGLE_HOP_DY
+  const ok = physicsMod.navigateToLedge(pet, textLedges[0], 220, 1100, { terrain });
+  assert.equal(ok, true);
+  assert.ok(pet.jump, 'first hop should start immediately');
+  assert.ok(Math.abs(pet.jump.y1 - pet.jump.y0) <= physicsMod.MAX_SINGLE_HOP_DY, `first hop dy=${Math.abs(pet.jump.y1 - pet.jump.y0)} must be <= ${physicsMod.MAX_SINGLE_HOP_DY}`);
+  assert.ok(pet.routeQueue.length >= 2, `multi-line climb should queue intermediate steps, got ${pet.routeQueue.length}`);
+});
+
+test('Non-overlap stacking (max 2, passing allowed), composer keep-out, and zero-lag compositor scroll coords', () => {
+  const narrowLedge = { id: 'ln-narrow', kind: 'textLine', role: 'assistant', inViewport: true, x1: 200, x2: 244, y: 300, lineHeight: 22, scale: 0.7 };
+  const vpEl = { scrollLeft: 0, scrollTop: 500 };
+  const terrain = {
+    winW: 1200,
+    winH: 800,
+    viewportEl: vpEl,
+    vpRect: { left: 100, top: 40, right: 900, bottom: 760, width: 800, height: 720 },
+    composerRect: { left: 300, top: 760, right: 900, bottom: 860 },
+    composerLedge: { id: 'composer-roof', kind: 'composer', inViewport: false, x1: 312, x2: 888, y: 759, scale: 1 },
+    textLedges: [narrowLedge],
+    ledges: [narrowLedge],
+    walls: [],
+  };
+
+  // 1) Two stationary pets on same narrow spot stack cleanly (B on top of A's head, ZERO body overlap)
+  const a = physicsMod.createPetEntity('roam-dragon', 'dragon', 222, 300, { ledge: narrowLedge, now: 1000 });
+  const b = physicsMod.createPetEntity('roam-whale', 'whale', 222, 300, { ledge: narrowLedge, now: 1000 });
+  a.inViewport = b.inViewport = true;
+  a.scale = a.targetScale = b.scale = b.targetScale = 0.7;
+  stackMod.syncPetScrollCoords(a, terrain);
+  stackMod.syncPetScrollCoords(b, terrain);
+  stackMod.resolvePetOverlapAndStacking([a, b], terrain, physicsMod, 1100);
+  assert.equal(b.stackedOn, a.id, 'second stationary pet at exact same spot should stack cleanly on head');
+  assert.ok(b.y < a.y - 12, `stacked rider y=${b.y} must sit cleanly above holder y=${a.y}`);
+
+  // 2) Walking pet passing by is transiently allowed (NOT forcibly stacked while WALK_LEDGE)
+  const walker = physicsMod.createPetEntity('roam-cat', 'cat', 222, 300, { ledge: narrowLedge, now: 1000 });
+  walker.state = physicsMod.STATES.WALK_LEDGE;
+  stackMod.resolvePetOverlapAndStacking([a, walker], terrain, physicsMod, 1150);
+  assert.equal(walker.stackedOn, null, 'passing walker should not be forcibly stacked');
+
+  // 3) Hard composer keep-out zone forbids pets from entering inside typing input box
+  const intruder = physicsMod.createPetEntity('roam-clawd', 'clawd', 520, 815, { now: 1000 });
+  intruder.state = physicsMod.STATES.FALL_GLIDE;
+  stackMod.enforceComposerKeepOut(intruder, terrain, physicsMod, 1200);
+  assert.ok(intruder.y <= terrain.composerRect.top - 1, `pet y=${intruder.y} must stay at/above composer roof ${terrain.composerRect.top - 1}`);
+
+  // 4) Compositor scroll coords remain invariant during rapid scroll (0ms GPU lock)
+  const savedScrollY = a.scrollY;
+  vpEl.scrollTop = 620;
+  stackMod.screenFromScrollCoords(a, terrain);
+  assert.equal(a.scrollY, savedScrollY, 'scrollY stays invariant in scroll-content coordinates');
+  assert.equal(a.y, 180, 'screen Y updates via pure arithmetic with zero layout reflow');
+});
+
+test('Tier 1 local semantic engine and 4-pet personality director output pure body language plans', () => {
+  const ledges = [
+    { id: 'ln-0', kind: 'textLine', role: 'user', textSnippet: '这里一直报错 TypeError 卡住了', x1: 100, x2: 420, y: 200, scale: 0.7 },
+    { id: 'ln-1', kind: 'code', role: 'code', textSnippet: 'TypeError: cannot read properties of undefined', x1: 100, x2: 560, y: 260, scale: 0.6 },
+  ];
+
+  const bugPlan = brainMod.analyzeLocalContext(
+    [{ role: 'user', text: '这里一直报错 TypeError 卡住了，怎么修呀' }],
+    ledges,
+    { petKinds: ['clawd', 'cat', 'dragon', 'whale'], hour: 15 }
+  );
+  assert.equal(bugPlan.mood, 'frustrated');
+  assert.equal(bugPlan.scene, 'inspect_bug');
+  assert.ok(bugPlan.actors.some((a) => a.pet === 'clawd'), 'clawd inspector should respond to errors');
+  assert.equal(bugPlan.targetLineIndex, 1);
+
+  const winPlan = brainMod.analyzeLocalContext(
+    [{ role: 'user', text: '太棒了！所有测试都通过搞定啦！' }],
+    [{ id: 'ln-0', kind: 'textLine', role: 'user', textSnippet: '太棒了！所有测试都通过搞定啦！', x1: 100, x2: 400, y: 200, scale: 0.7 }],
+    { petKinds: ['clawd', 'cat', 'dragon', 'whale'], hour: 15 }
+  );
+  assert.equal(winPlan.mood, 'excited');
+  assert.equal(winPlan.scene, 'celebrate');
+  assert.ok(winPlan.actors.length >= 2, 'high excitement should trigger multi-pet ensemble');
+  assert.ok(winPlan.actors.some((a) => a.pet === 'dragon' && a.pose === 'cheerSticks'));
+
+  // Strict validator strips unknown poses/speech fields and clamps indices
+  const validated = brainMod.validateBehaviorPlan(
+    {
+      mood: 'invalid_mood',
+      scene: 'celebrate',
+      intensity: 99,
+      targetLineIndex: 999,
+      speechBubble: 'should be stripped',
+      actors: [{ pet: 'cat', move: 'bad_move', pose: 'bad_pose', sym: 'bad_sym' }],
+    },
+    ['cat'],
+    ledges
+  );
+  assert.equal(validated.mood, 'neutral');
+  assert.equal(validated.intensity, 1);
+  assert.equal(validated.targetLineIndex, 1);
+  assert.equal('speechBubble' in validated, false);
+  assert.ok(brainMod.VALID_POSES.has(validated.actors[0].pose));
+});
+
+test('Daemon mascot-brain-service supports Ollama native Schema + think:false, OpenAI-compat MLX/Cloud, and security redlines', async () => {
+  assert.equal(detectProtocol('http://127.0.0.1:11434').protocol, 'ollama');
+  assert.equal(detectProtocol('http://127.0.0.1:1234/v1').protocol, 'openai-compat');
+  assert.equal(detectProtocol('https://api.example.com/v1').protocol, 'openai-compat');
+
+  const redacted = redactTextSnippet('Authorization: Bearer secret_token_1234567890abcdef and api_key=mySuperSecretKey123');
+  assert.ok(!redacted.includes('secret_token_1234567890abcdef'));
+  assert.ok(!redacted.includes('mySuperSecretKey123'));
+
+  const parsedThinking = extractJsonFromLlmText('<think>hmm</think>\n```json\n{"mood":"curious","scene":"read_together","intensity":0.7,"targetLineIndex":0,"actors":[{"pet":"cat","move":"hop_to_line","pose":"tilt","sym":"q"}]}\n```');
+  assert.equal(parsedThinking.mood, 'curious');
+
+  // Mock Ollama /api/chat + /api/tags
+  const calls = [];
+  const mockFetch = async (url, init) => {
+    calls.push({ url, body: init?.body ? JSON.parse(init.body) : null });
+    if (url.endsWith('/api/tags')) {
+      return { ok: true, json: async () => ({ models: [{ name: 'qwen3:4b' }, { name: 'qwen3:1.7b' }] }) };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        message: {
+          content: JSON.stringify({
+            mood: 'excited',
+            scene: 'celebrate',
+            intensity: 0.9,
+            targetLineIndex: 0,
+            actors: [{ pet: 'dragon', move: 'gather_line', pose: 'dragonFlame', sym: 'spark' }],
+          }),
+        },
+      }),
+    };
+  };
+
+  const svc = createMascotBrainService({ fetchImpl: mockFetch });
+  const probed = await svc.probeModels({ endpoint: 'http://127.0.0.1:11434' });
+  assert.equal(probed.ok, true);
+  assert.deepEqual(probed.models, ['qwen3:4b', 'qwen3:1.7b']);
+
+  const res = await svc.analyze({
+    trigger: 'user-send',
+    turns: [{ role: 'user', text: '搞定啦！' }],
+    lines: [{ i: 0, role: 'user', kind: 'textLine', text: '搞定啦！' }],
+    petKinds: ['clawd', 'cat', 'dragon', 'whale'],
+    endpoint: 'http://127.0.0.1:11434',
+    model: 'qwen3:4b',
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.provider, 'ollama');
+  assert.equal(res.plan.mood, 'excited');
+  assert.equal(res.plan.actors[0].pet, 'dragon');
+  const chatReq = calls.find((c) => c.url.endsWith('/api/chat'));
+  assert.equal(chatReq.body.think, false);
+  assert.equal(chatReq.body.keep_alive, '5m');
+  assert.deepEqual(chatReq.body.format, BEHAVIOR_JSON_SCHEMA);
+
+  // Remote non-loopback plaintext HTTP must be blocked
+  const blocked = await svc.analyze({ endpoint: 'http://example.com/v1', model: 'gpt-4o-mini' });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.error, 'insecure_http_blocked');
+
+  const norm = normalizeLlmPlan({ mood: 'tired', scene: 'comfort', intensity: 0.7, targetLineIndex: 0, actors: [{ pet: 'whale', move: 'nuzzle_line', pose: 'nightSip', sym: 'tilde' }] }, ['whale'], 1);
+  assert.equal(norm.actors[0].pose, 'nightSip');
+});
+
+test('Native host event bridge restores turn-complete celebrations, streaming poses, slash theaters, and typing reactions', () => {
+  const now = Date.now();
+  const pets = [
+    physicsMod.createPetEntity('roam-clawd', 'clawd', 200, 300, { now }),
+    physicsMod.createPetEntity('roam-cat', 'cat', 300, 300, { now }),
+    physicsMod.createPetEntity('roam-dragon', 'dragon', 400, 300, { now }),
+    physicsMod.createPetEntity('roam-whale', 'whale', 500, 300, { now }),
+  ];
+  const bonds = [];
+  const bridge = eventsMod.createHostEventBridge({
+    getPets: () => pets,
+    getCfg: () => ({ motionLevel: 'ultra' }),
+    getTick: () => 42,
+    isReducedMotion: () => false,
+    recordBond: (id, kind) => bonds.push({ id, kind }),
+    scheduleSemantic: () => {},
+  });
+
+  // 1) Streaming state drives working camp pet into 'write' pose and resets cleanly when idle
+  bridge.onHostState({ streaming: true, hasError: false, camp: 'gemini' });
+  bridge.syncStreamingIdlePoses(now);
+  assert.equal(pets[1].pose, 'write', 'gemini camp worker (cat) should display write pose while streaming');
+  bridge.onHostState({ streaming: false, hasError: false, camp: 'gemini' });
+  bridge.syncStreamingIdlePoses(now);
+  assert.equal(pets[1].pose, 'idle', 'write pose must clear back to idle once streaming stops');
+
+  // 2) Turn completion triggers all-pet signature celebration + in-place celebration hop
+  assert.equal(bridge.onHostEvent('complete', { durationMs: 4200 }), true);
+  assert.equal(pets[0].pose, 'salute');
+  assert.equal(pets[0].sym, 'heart');
+  assert.equal(pets[1].pose, 'happy');
+  assert.equal(pets[1].sym, 'spark');
+  assert.equal(pets[2].pose, 'dragonFlame');
+  assert.equal(pets[2].sym, 'spark');
+  assert.equal(pets[3].pose, 'whaleSpout');
+  assert.equal(pets[3].sym, 'spark');
+  assert.ok(pets.every((p) => Boolean(p.hop)), 'every pet should perform an in-place celebration hop');
+  const midHop = eventsMod.evalInPlaceHop(pets[0], pets[0].hop.startAt + pets[0].hop.dur * 0.5);
+  assert.ok(midHop.offsetY < -8, `expected negative upward hop offset, got ${midHop.offsetY}`);
+  assert.ok(bonds.some((b) => b.id === 'task_complete'));
+
+  // 3) Error streamDone sets worry + sweat across all pets
+  assert.equal(bridge.onHostEvent('streamDone', { error: true }), true);
+  assert.ok(pets.every((p) => p.pose === 'worry' && p.sym === 'sweat'));
+
+  // 4) Send salute & slash-cmd micro-theaters
+  assert.equal(bridge.onHostEvent('send', {}), true);
+  assert.equal(pets[1].pose, 'salute');
+  assert.equal(pets[1].sym, 'spark');
+  assert.equal(bridge.onHostEvent('slash-cmd', { cmd: '/boost' }), true);
+  assert.equal(pets[1].pose, 'slashBoost');
+  assert.equal(bridge.onHostEvent('code-copied', {}), true);
+  assert.equal(pets[1].sym, 'note');
+
+  // 5) Typing reactions (? -> tilt+q, ! -> wow+bang, normal -> write)
+  bridge.onUserType('is this working?');
+  assert.equal(pets[1].pose, 'tilt');
+  assert.equal(pets[1].sym, 'q');
+  bridge.onUserType('awesome!');
+  assert.equal(pets[1].pose, 'wow');
+  assert.equal(pets[1].sym, 'bang');
+
+  // 6) ui-runtime.js forwards notifyMascot, setState, and onUserType to __agPrismMascotRoam
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  assert.ok(uiSrc.includes('__agPrismMascotRoam?.onHostEvent?.'), 'ui-runtime.js must forward notifyMascot to roam');
+  assert.ok(uiSrc.includes('__agPrismMascotRoam?.onHostState?.'), 'ui-runtime.js must forward setState to roam');
+  assert.ok(uiSrc.includes('__agPrismMascotRoam?.onUserType'), 'ui-runtime.js must forward onUserType to roam');
+
+  bridge.dispose();
+});
+
+test('View context transitions dock cleanly on narrow Overview pills, hide on Settings, and reset on chat switch', () => {
+  const now = 50000;
+  const makeEl = () => {
+    const attrs = new Map();
+    return {
+      style: {},
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      removeAttribute: (k) => attrs.delete(k),
+      getAttribute: (k) => attrs.get(k) ?? null,
+    };
+  };
+  const stageEl = makeEl();
+  const scrollLayerEl = makeEl();
+  const pets = [
+    physicsMod.createPetEntity('roam-clawd', 'clawd', 300, 220, { now }),
+    physicsMod.createPetEntity('roam-cat', 'cat', 420, 310, { now }),
+    physicsMod.createPetEntity('roam-dragon', 'dragon', 510, 410, { now }),
+    physicsMod.createPetEntity('roam-whale', 'whale', 620, 500, { now }),
+  ];
+
+  // 1) Overview narrow pill (图一): 4 pets stack 2x2 cleanly inside [610, 810] and stay strictly above pill top
+  const narrowPill = { id: 'composer-roof', kind: 'composer', inViewport: false, x1: 610, x2: 810, y: 815, scale: 1 };
+  const overviewTerrain = { viewMode: 'composer-only', composerLedge: narrowPill, composerRect: { left: 600, top: 816, right: 820, bottom: 890 }, textLedges: [], ledges: [narrowPill] };
+  const chatCtx = { mode: 'chat', convKey: 'chat:/c/aaa:1', composerWidth: 960 };
+  const overviewCtx = { mode: 'composer-only', convKey: 'composer-only:/c/aaa:2', composerWidth: 220 };
+  const tr1 = viewClipMod.applyViewTransition(chatCtx, overviewCtx, pets, overviewTerrain, physicsMod, stageEl, scrollLayerEl, now);
+  assert.equal(tr1.hidden, false);
+  assert.equal(tr1.changed, true);
+  assert.equal(stageEl.getAttribute('data-view-hidden'), null);
+  assert.ok(pets.every((p) => p.viewDocked === true && p.inViewport === false));
+  assert.ok(pets.every((p) => p.x >= 610 && p.x <= 810 && p.y <= 815), 'all pets must sit strictly on top of narrow overview pill');
+  assert.equal(pets.filter((p) => Boolean(p.stackedOn)).length, 2, '4 pets on narrow 200px pill should stack neatly 2x2');
+
+  // 2) Switching from narrow Overview pill -> Automations / Plugins / Powertools page (no viewport, no composer):
+  // Pets stay 100% VISIBLE (NEVER hidden!), and switching between in-app pages keeps positions & applies natural gravity!
+  const pageFloor = { id: 'window-floor', kind: 'floor', paneId: 'chat', inViewport: false, x1: 16, x2: 1454, y: 916, scale: 1 };
+  const autoLine = { id: 'auto-1', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 880, y: 320, scale: 0.8 };
+  const sbItem = { id: 'sb-item', kind: 'sidebar', paneId: 'sidebar', inViewport: true, x1: 20, x2: 240, y: 260, scale: 0.78 };
+  const fullComp = { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 400, x2: 1200, y: 800, scale: 1 };
+  const newChatCtx = { mode: 'chat', convKey: 'chat:/c/bbb:3', composerWidth: 820 };
+  const tr3 = viewClipMod.applyViewTransition(overviewCtx, newChatCtx, pets, { viewMode: 'chat', composerLedge: fullComp, textLedges: [], ledges: [fullComp] }, physicsMod, stageEl, scrollLayerEl, now + 500);
+  assert.equal(tr3.hidden, false);
+  assert.equal(stageEl.getAttribute('data-view-hidden'), null);
+  assert.ok(pets.every((p) => p.viewDocked === false && p.stackedOn === null && p.y === 800));
+
+  // 3) Chat -> Automations -> Plugins -> Chat (the 3 top-left tabs: 自动化 / 插件 / Powertools):
+  // ZERO hiding and ZERO forced reset! Sidebar pet stays still, chat pet over matching text stays, composer pet falls gently to floor!
+  pets[0].ledge = sbItem; pets[0].paneId = 'sidebar'; pets[0].x = 120; pets[0].y = 260; pets[0].inViewport = true; pets[0].state = physicsMod.STATES.IDLE;
+  pets[1].ledge = fullComp; pets[1].paneId = 'chat'; pets[1].x = 1140; pets[1].y = 800; pets[1].inViewport = false; pets[1].state = physicsMod.STATES.IDLE;
+  pets[2].ledge = { id: 'ch-ln', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 880, y: 320, scale: 0.8 };
+  pets[2].paneId = 'chat'; pets[2].x = 560; pets[2].y = 320; pets[2].inViewport = true; pets[2].state = physicsMod.STATES.IDLE;
+  const autoCtx = { mode: 'page', convKey: 'page:/automations:10', composerWidth: 0 };
+  const autoTerrain = { viewMode: 'page', panes: [{ id: 'sidebar' }, { id: 'chat' }], composerLedge: null, floorLedge: pageFloor, textLedges: [sbItem, autoLine], ledges: [pageFloor, sbItem, autoLine] };
+  const trAuto = viewClipMod.applyViewTransition(newChatCtx, autoCtx, pets, autoTerrain, physicsMod, stageEl, scrollLayerEl, now + 1000);
+  assert.equal(trAuto.hidden, false, 'Automations/Plugins/Powertools page must NEVER hide pets');
+  assert.equal(stageEl.getAttribute('data-view-hidden'), null);
+  assert.equal(pets[0].x, 120, 'sidebar pet stays still when switching to Automations');
+  assert.equal(pets[0].state, physicsMod.STATES.IDLE);
+  assert.equal(pets[1].state, physicsMod.STATES.FALL_GLIDE, 'composer pet falls smoothly from exact (1140, 800) when composer disappears on Automations page');
+  assert.equal(pets[1].x, 1140);
+  assert.equal(pets[2].ledge.id, 'auto-1', 'chat pet re-anchors onto Automations page text at matching height');
+  // Returning from Automations back to Chat -> ZERO forced reset onto composer!
+  pets[1].state = physicsMod.STATES.IDLE; pets[1].ledge = pageFloor; pets[1].y = 916;
+  const trBack = viewClipMod.applyViewTransition(autoCtx, newChatCtx, pets, { viewMode: 'chat', panes: [{ id: 'sidebar' }, { id: 'chat' }], composerLedge: fullComp, floorLedge: pageFloor, textLedges: [sbItem, autoLine], ledges: [fullComp, pageFloor, sbItem, autoLine] }, physicsMod, stageEl, scrollLayerEl, now + 1200);
+  assert.equal(trBack.hidden, false);
+  assert.equal(pets[0].x, 120, 'sidebar pet does NOT reset when returning from Automations to Chat');
+  assert.equal(pets[2].y, 320, 'page pet stays at exact height when returning to Chat instead of teleport-resetting to composer');
+
+  // 4) Switching conversations (chat -> chat): ZERO forced reset!
+  // Sidebar pets stay 100% still, composer pets stay put, supported chat pets re-anchor, unsupported chat pets fall vertically!
+  const sbLedge = { id: 'sb-item', kind: 'textLine', paneId: 'sidebar', inViewport: true, x1: 20, x2: 240, y: 260, scale: 0.8 };
+  const oldChatLine1 = { id: 'old-1', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 880, y: 320, scale: 0.8 };
+  const oldChatLine2 = { id: 'old-2', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 880, y: 480, scale: 0.8 };
+  const newChatLine1 = { id: 'new-1', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 880, y: 322, scale: 0.8 };
+  pets[0].ledge = sbLedge; pets[0].paneId = 'sidebar'; pets[0].x = 120; pets[0].y = 260; pets[0].inViewport = true; pets[0].state = physicsMod.STATES.IDLE;
+  pets[1].ledge = fullComp; pets[1].paneId = 'chat'; pets[1].x = 1140; pets[1].y = 800; pets[1].inViewport = false; pets[1].state = physicsMod.STATES.IDLE;
+  pets[2].ledge = oldChatLine1; pets[2].paneId = 'chat'; pets[2].x = 560; pets[2].y = 320; pets[2].inViewport = true; pets[2].state = physicsMod.STATES.IDLE;
+  pets[3].ledge = oldChatLine2; pets[3].paneId = 'chat'; pets[3].x = 760; pets[3].y = 480; pets[3].inViewport = true; pets[3].state = physicsMod.STATES.IDLE;
+  const switchedCtx = { mode: 'chat', convKey: 'chat:/c/ccc:4', composerWidth: 820 };
+  const switchedTerrain = { viewMode: 'chat', composerLedge: fullComp, textLedges: [sbLedge, newChatLine1], ledges: [fullComp, sbLedge, newChatLine1] };
+  const tr4 = viewClipMod.applyViewTransition(newChatCtx, switchedCtx, pets, switchedTerrain, physicsMod, stageEl, scrollLayerEl, now + 1500);
+  assert.equal(tr4.hidden, false);
+  assert.equal(tr4.changed, true);
+  assert.equal(pets[0].x, 120, 'sidebar pet must NOT move when switching chat conversation');
+  assert.equal(pets[0].y, 260);
+  assert.equal(pets[0].state, physicsMod.STATES.IDLE);
+  assert.equal(pets[1].x, 1140, 'composer pet must NOT reset position when switching chat conversation');
+  assert.equal(pets[1].y, 800);
+  assert.equal(pets[2].state, physicsMod.STATES.IDLE, 'chat pet with new text directly under feet stays put');
+  assert.equal(pets[2].ledge.id, 'new-1');
+  assert.equal(pets[3].state, physicsMod.STATES.FALL_GLIDE, 'chat pet with empty space under feet after switch enters pure gravity fall');
+  assert.equal(pets[3].x, 760, 'falling pet starts from exact original x (no teleport)');
+  assert.equal(pets[3].y, 480, 'falling pet starts from exact original y (no teleport)');
+  assert.equal(pets[3].vx, 0, 'pure vertical gravity fall');
+});
+
+test('Ancestor clip-chain clips pets below sticky/nested headers, syncs pixel-level fade masks, and auto-evacuates', () => {
+  const now = 80000;
+  // Parse vertical mask gradients while ignoring horizontal shimmer masks
+  const vertMask = viewClipMod.parseVerticalMaskFade('linear-gradient(to bottom, transparent 0%, black 24px, black calc(100% - 38px), transparent 100%)', 200);
+  assert.equal(vertMask.fadeTopPx, 24);
+  assert.equal(vertMask.fadeBottomPx, 38);
+  const horizMask = viewClipMod.parseVerticalMaskFade('linear-gradient(90deg, transparent 0%, black 50%, transparent 100%)', 200);
+  assert.equal(horizMask.fadeTopPx, 0);
+  assert.equal(horizMask.fadeBottomPx, 0);
+
+  // Nested scrollable detailed-process container (top=260 directly under stationary steps header, bottom=420, overflowing!)
+  const nestedBox = {
+    isConnected: true,
+    className: 'overflow-y-auto bleed-contain',
+    scrollHeight: 360,
+    clientHeight: 160,
+    scrollTop: 80,
+    getBoundingClientRect: () => ({ left: 320, top: 260, right: 1100, bottom: 420, width: 780, height: 160 }),
+  };
+  const mockWin = {
+    getComputedStyle: (el) => el === nestedBox
+      ? { overflowY: 'auto', overflowX: 'hidden', opacity: '1', maskImage: 'none', webkitMaskImage: 'none' }
+      : { opacity: '1', maskImage: 'none', webkitMaskImage: 'none' },
+  };
+  const terrain = {
+    vpRect: { left: 280, top: 40, right: 1400, bottom: 800, width: 1120, height: 760 },
+    stickyOccluders: [],
+    composerLedge: { id: 'composer-roof', kind: 'composer', inViewport: false, x1: 400, x2: 1100, y: 800, scale: 1 },
+    textLedges: [
+      { id: 'ln-clear', kind: 'textLine', inViewport: true, x1: 350, x2: 880, y: 470, scale: 0.72, nestedScrollEl: null },
+    ],
+  };
+  const nestedLedge = {
+    id: 'ln-nested',
+    kind: 'textLine',
+    inViewport: true,
+    x1: 340,
+    x2: 860,
+    y: 410,
+    scale: 0.8,
+    anchorEl: { isConnected: true },
+    clipAncestors: [{ el: nestedBox, clipsY: true, clipsX: false, scrollableY: true, hasMask: false, isBleedBox: true }],
+    nestedScrollEl: nestedBox,
+  };
+
+  const clip = viewClipMod.computeEffectiveClipInfo(nestedLedge, terrain, mockWin);
+  assert.equal(clip.top, 260);
+  assert.equal(clip.bottom, 420);
+  assert.ok(clip.fadeTopPx >= 30, 'scrolled nested box must expose top fade band');
+  assert.ok(clip.fadeBottomPx >= 40, 'overflowing nested box must expose bottom fade band (图二)');
+
+  // 1) 图二: Dragon standing near bottom fade edge (y=410, bottom=420) gets smooth feet-fade mask where feet < head
+  const dragon = physicsMod.createPetEntity('roam-dragon', 'dragon', 500, 410, { ledge: nestedLedge, now });
+  dragon.scale = 0.8;
+  dragon.inViewport = true;
+  const fadeFx = viewClipMod.computePetClipAndFade(dragon, clip, 0);
+  assert.ok(fadeFx.maskImage.includes('linear-gradient(to bottom'), 'pet in fade zone must receive vertical pixel mask');
+  assert.ok(fadeFx.footAlpha < 0.3, `expected faded footAlpha near bottom edge, got ${fadeFx.footAlpha}`);
+
+  // 2) 问题三: Detailed log scrolls UP so pet approaches/crosses clip.top=260 (under stationary "总流程" header!)
+  dragon.y = 266; // feet 6px below header bottom, head extends 24px above header bottom -> must be hard-clipped!
+  const topClipFx = viewClipMod.computePetClipAndFade(dragon, clip, 0);
+  assert.ok(topClipFx.clipPath.startsWith('inset('), `expected hard top clipPath below sticky header, got ${topClipFx.clipPath}`);
+  assert.equal(topClipFx.nearTopClip, true);
+
+  // First check arms evacuation timer; 160ms later pet gracefully hops away from covered line!
+  assert.equal(viewClipMod.maybeEvacuateClippedPet(dragon, topClipFx, terrain, physicsMod, now), false);
+  assert.equal(viewClipMod.maybeEvacuateClippedPet(dragon, topClipFx, terrain, physicsMod, now + 160), true);
+  assert.equal(dragon.state, physicsMod.STATES.JUMP_ARC, 'pet pushed under sticky header must hop away cleanly');
+
+  // 3) Regression (step-plan non-overflowing wrapper bug): an overflow-y:auto wrapper with sh===ch && st===0
+  // sitting 8px above [data-testid="step-plan"] MUST NOT clip the pet's head or trigger immediate evacuation drop!
+  const stepPlanWrap = {
+    isConnected: true,
+    scrollHeight: 680,
+    clientHeight: 680,
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ left: 404, top: 136, right: 1354, bottom: 816, width: 950, height: 680 }),
+  };
+  const spWin = {
+    getComputedStyle: (el) => el === stepPlanWrap
+      ? { overflowY: 'auto', overflowX: 'auto', opacity: '1', maskImage: 'none', webkitMaskImage: 'none' }
+      : { opacity: '1', maskImage: 'none', webkitMaskImage: 'none' },
+  };
+  const stepPlanLedge = {
+    id: 'blk-step-plan', kind: 'bubble', inViewport: true,
+    x1: 410, x2: 1342, y: 144, scale: 0.68,
+    anchorEl: { isConnected: true },
+    clipAncestors: [{ el: stepPlanWrap, clipsY: true, clipsX: true, scrollableY: true, hasMask: false, isBleedBox: true }],
+    nestedScrollEl: null,
+  };
+  const spClip = viewClipMod.computeEffectiveClipInfo(stepPlanLedge, terrain, spWin);
+  assert.equal(spClip.top, 40, 'non-overflowing step-plan wrapper must NOT clamp clip.top to 136');
+  const spClawd = physicsMod.createPetEntity('roam-clawd', 'clawd', 840, 144, { ledge: stepPlanLedge, now });
+  spClawd.scale = 0.68; spClawd.inViewport = true;
+  const spFx = viewClipMod.computePetClipAndFade(spClawd, spClip, 0);
+  assert.equal(spFx.clipPath, '', 'pet standing on step-plan top border must have ZERO top clip mask');
+  assert.equal(spFx.maskImage, '', 'pet standing on step-plan top border must have ZERO false fade mask');
+  assert.equal(spFx.nearTopClip, false);
+  assert.equal(viewClipMod.maybeEvacuateClippedPet(spClawd, spFx, terrain, physicsMod, now + 500), false, 'pet standing on step-plan must NEVER be falsely evacuated/dropped');
+});
+
+test('createMascotRoamClient boots cleanly without TDZ errors and exposes host-event & debug APIs', () => {
+  const mkNode = (tag) => {
+    const attrs = new Map();
+    const children = [];
+    return {
+      tagName: tag.toUpperCase(),
+      className: '',
+      style: {},
+      children,
+      parentElement: null,
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild(c) { c.parentElement = this; children.push(c); return c; },
+      remove() { this.parentElement = null; },
+      addEventListener() {},
+      removeEventListener() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 1200, bottom: 800, width: 1200, height: 800 }),
+    };
+  };
+  const body = mkNode('body');
+  const docEl = mkNode('html');
+  const mockDoc = {
+    documentElement: docEl,
+    body,
+    head: mkNode('head'),
+    hidden: false,
+    createElement: mkNode,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const mockWin = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    location: { pathname: '/c/test-boot' },
+    document: mockDoc,
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    addEventListener() {},
+    removeEventListener() {},
+    __agPrismMascotRoamStyles: stylesMod,
+    __agPrismMascotRoamViewClip: viewClipMod,
+    __agPrismMascotRoamPanes: panesMod,
+    __agPrismMascotTerrain: terrainMod,
+    __agPrismMascotRoamStack: stackMod,
+    __agPrismMascotRoamPhysics: physicsMod,
+    __agPrismMascotBrainDirector: brainMod,
+    __agPrismMascotRoamEvents: eventsMod,
+    __agPrismMascotRoamActs: actsMod,
+  };
+  const inst = clientFactory({ window: mockWin, document: mockDoc, mascot: 'quad', mascotRoam: 'on' });
+  assert.ok(inst && typeof inst.onHostEvent === 'function' && typeof inst.onHostState === 'function');
+  const st = inst.getDebugState();
+  assert.equal(st.destroyed, false);
+  assert.equal(st.pets.length, 4);
+  inst.destroy();
+  assert.equal(inst.getDebugState().destroyed, true);
+
+  // Ask-question / grill-me takeover card must NEVER disable pet clicking/dragging,
+  // and findActiveComposer lifts the roof to the takeover card top rim.
+  assert.equal(stylesMod.ROAM_CSS.includes('data-ag-cs-takeover-open'), false, 'ROAM_CSS must keep pets clickable during ask_question takeover cards');
+  const fakeTk = {
+    hidden: false,
+    isConnected: true,
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 400, top: 560, right: 1100, bottom: 860, width: 700, height: 300 }),
+  };
+  const tkDoc = {
+    querySelectorAll: (sel) => (sel.includes('interaction-takeover-card') ? [fakeTk] : []),
+  };
+  const active = viewClipMod.findActiveComposer(tkDoc, mockWin, null);
+  assert.equal(active?.isTakeover, true);
+  assert.equal(active?.rect?.top, 560);
+});
+
+test('3-column pane engine detects sidebar|chat|aux dividers, keeps chat active with side overview, and animates jelly-squeeze crossings', () => {
+  const now = 90000;
+  const mkBox = (l, t, w, h, extras = {}) => ({
+    hidden: false,
+    isConnected: true,
+    children: extras.children || [],
+    getBoundingClientRect: () => ({ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h }),
+    querySelector: extras.querySelector || (() => null),
+    querySelectorAll: extras.querySelectorAll || (() => []),
+    closest: () => null,
+    ...extras,
+  });
+  const mockWin = {
+    innerWidth: 1470,
+    innerHeight: 920,
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', overflowY: 'auto' }),
+  };
+  const sbPane = mkBox(0, 0, 278, 920);
+  const chatVp = mkBox(279, 40, 380, 740);
+  const chatPane = mkBox(279, 0, 380, 920, { querySelector: () => chatVp });
+  const auxOverview = mkBox(660, 40, 810, 880);
+  const auxPane = mkBox(660, 0, 810, 920);
+  const sbSplit = mkBox(0, 0, 1470, 920, { children: [sbPane, mkBox(278, 0, 1, 920), mkBox(279, 0, 1191, 920)] });
+  const auxSplit = mkBox(279, 0, 1191, 920, { children: [chatPane, mkBox(659, 0, 1, 920), auxPane] });
+  const mockDoc = {
+    querySelector: (sel) => {
+      if (sel.includes('sidebar-split')) return sbSplit;
+      if (sel.includes('aux-pane-split')) return auxSplit;
+      if (sel.includes('conversation-view')) return chatPane;
+      return null;
+    },
+    querySelectorAll: (sel) => (sel.includes('overview-panel') ? [auxOverview] : []),
+  };
+
+  // 1) Side-by-side overview in right aux pane must NOT hijack chat view as fullscreen overview!
+  assert.equal(viewClipMod.findVisibleOverviewPanel(mockDoc, mockWin), null, 'side overview in right aux pane must keep chat mode active');
+
+  // 2) Detect all 3 columns and both vertical dividers
+  const { panes, dividers } = panesMod.detectPanesAndDividers(mockDoc, mockWin);
+  assert.deepEqual(panes.map((p) => p.id), ['sidebar', 'chat', 'aux']);
+  assert.equal(dividers.length, 2);
+  assert.equal(dividers[0].id, 'div-sb-chat');
+  assert.equal(dividers[1].id, 'div-chat-aux');
+  assert.ok(Math.abs(dividers[1].x - 659.5) < 2);
+
+  // 3) 3-stage Pixar Jelly-Squish crossing across div-chat-aux into right aux text ledge!
+  const auxLedge = { id: 'aux-ln-0', kind: 'textLine', paneId: 'aux', inViewport: true, x1: 720, x2: 960, y: 310, scale: 0.78 };
+  const pet = physicsMod.createPetEntity('roam-cat', 'cat', 610, 320, { now });
+  pet.paneId = 'chat';
+  assert.equal(panesMod.startDividerSqueeze(pet, dividers[1], auxLedge, 750, now, { dur: 600 }), true);
+  assert.equal(pet.state, 'SQUEEZE_DIVIDER');
+
+  // Mid-phase 2 (t = 0.47): extreme jelly ribbon compression (skinny width, tall height)
+  panesMod.stepDividerSqueeze(pet, now + 282, physicsMod, { panes, dividers });
+  assert.ok(pet.jellySx < 0.45, `expected strong horizontal jelly compression (<0.45), got ${pet.jellySx}`);
+  assert.ok(pet.jellySy > 1.32, `expected vertical jelly elongation (>1.32), got ${pet.jellySy}`);
+
+  // Phase 3 peak pop-out (t = 0.71): elastic "boing!" overshoot with spark
+  panesMod.stepDividerSqueeze(pet, now + 426, physicsMod, { panes, dividers });
+  assert.equal(pet.sym, 'spark');
+  assert.equal(pet.pose, 'happy');
+  assert.ok(pet.jellySx > 1.15, `expected elastic overshoot pop-out (>1.15), got ${pet.jellySx}`);
+  assert.ok(pet.jellySy < 0.88, `expected vertical squash on pop-out (<0.88), got ${pet.jellySy}`);
+
+  // Complete (t = 1.0): cleanly landed on right aux pane ledge with reset deformation
+  panesMod.stepDividerSqueeze(pet, now + 620, physicsMod, { panes, dividers });
+  assert.equal(pet.state, physicsMod.STATES.IDLE);
+  assert.equal(pet.paneId, 'aux');
+  assert.equal(pet.jellySx, 1);
+  assert.equal(pet.jellySy, 1);
+
+  // 4) Manual drag proximity squish & cross-divider elastic pop
+  pet.state = physicsMod.STATES.DRAG;
+  pet.x = 656;
+  assert.equal(panesMod.evalDragDividerJelly(pet, 645, dividers, now + 700), false);
+  assert.ok(pet.jellySx < 0.6 && pet.jellySy > 1.25, 'dragging near divider must squish like jelly');
+  pet.x = 665;
+  assert.equal(panesMod.evalDragDividerJelly(pet, 656, dividers, now + 716), true);
+  assert.ok(pet.jellyPop && pet.sym === 'spark', 'crossing divider while dragging triggers elastic boing pop');
+
+  // 5) Closing right aux pane keeps pet at its screen x, fires divider-sweep jelly, and falls straight down under gravity!
+  pet.state = physicsMod.STATES.IDLE;
+  pet.ledge = auxLedge;
+  pet.paneId = 'aux';
+  pet.x = 760;
+  pet.y = 310;
+  pet.jellyPop = null;
+  const chatLedge = { id: 'ln-0', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 360, x2: 920, y: 520, scale: 0.75 };
+  const narrowedPanes = panes.filter((p) => p.id !== 'aux');
+  const changed = panesMod.handlePaneLayoutChange(panes, narrowedPanes, [dividers[0]], [pet], { panes: narrowedPanes, dividers: [dividers[0]], textLedges: [chatLedge], ledges: [chatLedge], winW: 1470 }, physicsMod, now + 900);
+  assert.equal(changed, true);
+  assert.equal(pet.x, 760, 'closing aux pane must keep pet at its original screen x (no artificial sideways yank)');
+  assert.ok(pet.jellyPop && pet.sym === 'spark', 'moving divider sweeping across x=760 must trigger in-place jelly effect');
+  assert.equal(pet.state, physicsMod.STATES.FALL_GLIDE, 'pet with empty space underneath must fall straight down under gravity');
+  assert.equal(pet.vx, 0, 'pure vertical gravity fall stays in place horizontally');
+  assert.equal(pet.paneId, 'chat');
+
+  // 6) Regression: sidebar pet scrollX/scrollY in stepPet MUST use sidebar's own scrollRect & scrollTop (NOT chat's!)
+  const sbScrollEl = { scrollLeft: 0, scrollTop: 582 };
+  const chatScrollEl = { scrollLeft: 0, scrollTop: 2735 };
+  const sbRowEl = { isConnected: true, getBoundingClientRect: () => ({ left: 38, top: 715, right: 230, bottom: 735, width: 192, height: 20 }) };
+  const sbLedge = {
+    id: 'sidebar-ln-3', kind: 'sidebar', paneId: 'sidebar', inViewport: true,
+    paneScrollEl: sbScrollEl,
+    paneScrollRect: { left: 0, top: 201, right: 278, bottom: 858, width: 278, height: 657 },
+    x1: 38, x2: 230, y: 715, scale: 0.78, anchorEl: sbRowEl, offsetXInAnchor: 0, offsetYInAnchor: 0, spanWidth: 192,
+  };
+  const sbPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 180, 715, { ledge: sbLedge, now });
+  sbPet.paneId = 'sidebar';
+  sbPet.inViewport = true;
+  sbPet.scale = 0.78;
+  physicsMod.stepPet(sbPet, 0.016, {
+    viewportEl: chatScrollEl,
+    vpRect: { left: 279, top: 40, right: 1470, bottom: 804, width: 1191, height: 764 },
+    ledges: [sbLedge], textLedges: [sbLedge], walls: [], dividers: [],
+  }, terrainMod.resolveAnchorPosition, [sbPet], { now: now + 1000, paused: true });
+  assert.equal(sbPet.scrollX, 180, 'sidebar pet scrollX must use sidebar left=0, NOT chat left=279');
+  assert.equal(sbPet.scrollY, 715 - 201 + 582, 'sidebar pet scrollY must use sidebar top=201 + scrollTop=582, NOT chat scrollTop=2735');
+
+  // 7) Regression: opening right aux pane keeps Whale at x=1240, fires divider-sweep jelly, falls inside aux onto bottom floor at x=1240!
+  const narrowedCompEl = { isConnected: true, getBoundingClientRect: () => ({ left: 290, top: 800, right: 650, bottom: 890, width: 360, height: 90 }) };
+  const oldCompLedge = { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 400, x2: 1340, y: 799, scale: 1, anchorEl: narrowedCompEl, offsetXInAnchor: 12, offsetYInAnchor: -1, spanWidth: 940 };
+  const liveCompPos = terrainMod.resolveAnchorPosition(oldCompLedge);
+  assert.ok(liveCompPos.x2 <= 650, `narrowed composer x2 must shrink live to <=650, got ${liveCompPos.x2}`);
+  const floorLedge = { id: 'window-floor', kind: 'floor', paneId: 'chat', inViewport: false, x1: 16, x2: 1454, y: 916, scale: 1 };
+  const whale = physicsMod.createPetEntity('roam-whale', 'whale', 1240, 799, { ledge: oldCompLedge, now });
+  whale.paneId = 'chat';
+  whale.jellyPop = null;
+  const openTerrain = { panes, dividers, composerLedge: { ...oldCompLedge, x1: 302, x2: 638 }, floorLedge, textLedges: [], ledges: [{ ...oldCompLedge, x1: 302, x2: 638 }, floorLedge], winW: 1470, winH: 920 };
+  const movedOnOpen = panesMod.handlePaneLayoutChange(narrowedPanes, panes, dividers, [whale], openTerrain, physicsMod, now + 1200);
+  assert.equal(movedOnOpen, true);
+  assert.equal(whale.x, 1240, 'opening aux pane must keep Whale at original screen x=1240');
+  assert.equal(whale.paneId, 'aux', 'Whale is now physically inside the right aux pane');
+  assert.ok(whale.jellyPop && whale.sym === 'spark', 'divider sweeping from 1470->660 across x=1240 must fire jelly effect');
+  assert.equal(whale.state, physicsMod.STATES.FALL_GLIDE, 'Whale with empty aux space below must fall straight down under gravity');
+  // Simulate Whale falling to bottom of right aux pane -> must land on aux floor at x=1240 (NOT teleport onto chat composer!)
+  for (let k = 0; k < 40 && whale.state === physicsMod.STATES.FALL_GLIDE; k++) {
+    physicsMod.stepPet(whale, 0.05, openTerrain, terrainMod.resolveAnchorPosition, [whale], { now: now + 1250 + k * 50 });
+  }
+  assert.equal(whale.state, physicsMod.STATES.IDLE);
+  assert.equal(whale.ledge.kind, 'floor', 'Whale in right aux pane must land on aux bottom floor, not chat composer');
+  assert.ok(Math.abs(whale.x - 1240) < 2, `Whale must land straight down at x=1240, got ${whale.x}`);
+
+  // 8) Universal boundary jelly: bottom-edge WALK, high-speed TOSS_BALLISTIC fling, and task-progress / bubble borders
+  const stepBox = { hidden: false, closest: () => null, getBoundingClientRect: () => ({ left: 406, top: 526, right: 1346, bottom: 632, width: 940, height: 106 }) };
+  const bubbleBox = { hidden: false, closest: () => null, getBoundingClientRect: () => ({ left: 596, top: 315, right: 1364, bottom: 459, width: 768, height: 144 }) };
+  const boundsDoc = { querySelectorAll: () => [stepBox, bubbleBox] };
+  const boundaries = panesMod.collectBoundaries(boundsDoc, mockWin, dividers);
+  assert.ok(boundaries.length >= 10, 'must include dividers + 4 edges each for task-progress box and user bubble');
+
+  // Bottom floor WALK_LEDGE crossing divider at y = 916
+  const walker = physicsMod.createPetEntity('roam-cat', 'cat', 280, 916, { now });
+  walker.state = physicsMod.STATES.WALK_LEDGE;
+  assert.equal(panesMod.evalUniversalBoundaryJelly(walker, 276, 916, boundaries, now + 1500), true, 'walking at bottom edge across divider must trigger jelly');
+  const walkSq = panesMod.evalJellyPop(walker, now + 1540);
+  assert.ok(walkSq.sx < 0.65 && walkSq.sy > 1.2, 'vertical boundary jellyPop starts with crisp squish');
+
+  // High-speed TOSS_BALLISTIC fling crossing task-progress box left edge (x = 406, y = 570)
+  const flung = physicsMod.createPetEntity('roam-dragon', 'dragon', 416, 570, { now });
+  flung.state = physicsMod.STATES.TOSS_BALLISTIC;
+  flung.vx = 520;
+  assert.equal(panesMod.evalUniversalBoundaryJelly(flung, 396, 570, boundaries, now + 1600), true, 'flinging pet across step-plan border must trigger jelly');
+  assert.ok(flung.vx < 520, 'ballistic fling gets subtle elastic cushion through membrane');
+  const flungRebound = panesMod.evalJellyPop(flung, now + 1705);
+  assert.ok(flungRebound.sx > 1.12, `expected elastic rebound (>1.12), got ${flungRebound.sx}`);
+
+  // Vertical crossing through user bubble top edge (y = 315, x = 800) triggers horizontal pancake squish
+  const jumper = physicsMod.createPetEntity('roam-clawd', 'clawd', 800, 322, { now });
+  jumper.state = physicsMod.STATES.JUMP_ARC;
+  assert.equal(panesMod.evalUniversalBoundaryJelly(jumper, 800, 308, boundaries, now + 1800), true, 'crossing user bubble top border must trigger horizontal jelly');
+  const hSq = panesMod.evalJellyPop(jumper, now + 1840);
+  assert.ok(hSq.sx > 1.15 && hSq.sy < 0.75, 'horizontal border crossing pancakes wide & flat');
+
+  // 9) Regression: full-width transparent worked-for-collapsible ("用时 30秒") must NEVER produce a wide invisible ledge!
+  const spanEl = {
+    tagName: 'SPAN',
+    getBoundingClientRect: () => ({ left: 404, top: 200, right: 472, bottom: 218, width: 68, height: 18 }),
+    closest: (sel) => (sel === 'button' ? workedBtn : null),
+  };
+  const workedBtn = {
+    tagName: 'BUTTON',
+    textContent: '用时 30秒',
+    matches: (sel) => sel.includes('worked-for-collapsible'),
+    closest: (sel) => (sel === 'button' ? workedBtn : null),
+    getBoundingClientRect: () => ({ left: 398, top: 196, right: 1350, bottom: 224, width: 952, height: 28 }),
+    querySelectorAll: () => [],
+  };
+  const textNode = { nodeValue: '用时 30秒', parentElement: spanEl };
+  let walked = false;
+  const fakeVp = {
+    hidden: false,
+    isConnected: true,
+    getBoundingClientRect: () => ({ left: 280, top: 40, right: 1400, bottom: 800, width: 1120, height: 760 }),
+    querySelectorAll: (sel) => (sel.includes('agent-response') ? [workedBtn] : []),
+  };
+  const fakeDoc = {
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel.includes('autoscroll-viewport') ? [fakeVp] : []),
+    createRange: () => ({
+      selectNodeContents() {},
+      getClientRects: () => [{ left: 404, top: 200, right: 472, bottom: 218, width: 68, height: 18 }],
+    }),
+    createTreeWalker: () => ({
+      nextNode: () => { if (!walked) { walked = true; return textNode; } return null; },
+    }),
+  };
+  const fakeWin = {
+    innerWidth: 1470,
+    innerHeight: 920,
+    getComputedStyle: (el) => el === workedBtn
+      ? { display: 'flex', visibility: 'visible', opacity: '1', borderTopWidth: '0px', borderTopColor: 'rgba(0, 0, 0, 0)', backgroundColor: 'rgba(0, 0, 0, 0)' }
+      : { display: 'block', visibility: 'visible', opacity: '1', fontSize: '14px', lineHeight: '20px' },
+  };
+  const scanned = terrainMod.scanTerrain(fakeDoc, fakeWin);
+  assert.equal(scanned.textLedges.length, 1);
+  assert.ok(scanned.textLedges[0].x2 <= 480, `worked-for-collapsible ledge must match visible glyph width (~472), not full 952px invisible button (got ${scanned.textLedges[0].x2})`);
+
+  // 10) Regression: releasing drag at ANY low height (e.g. 12px or 25px above text line) MUST enter FALL_GLIDE instead of snapping!
+  const lineLedge = { id: 'ln-low', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 400, x2: 700, y: 300, scale: 0.75 };
+  const dropTerrain = { winW: 1200, winH: 800, ledges: [lineLedge], textLedges: [lineLedge], walls: [], dividers: [] };
+  const lowDropPet = physicsMod.createPetEntity('roam-cat', 'cat', 520, 286, { now }); // 14px above line (smaller than pet height!)
+  lowDropPet.state = physicsMod.STATES.DRAG;
+  physicsMod.releaseDrag(lowDropPet, 0, 0, dropTerrain, now + 2000);
+  assert.equal(lowDropPet.state, physicsMod.STATES.FALL_GLIDE, 'releasing 14px above text line must fall smoothly instead of teleport-snapping');
+  assert.equal(lowDropPet.y, 286, 'must start falling from exact release y without instant snap');
+  for (let s = 0; s < 30 && lowDropPet.state === physicsMod.STATES.FALL_GLIDE; s++) {
+    physicsMod.stepPet(lowDropPet, 0.03, dropTerrain, () => ({ connected: true, x1: 400, x2: 700, y: 300 }), [lowDropPet], { now: now + 2030 + s * 30 });
+  }
+  assert.equal(lowDropPet.state, physicsMod.STATES.IDLE, 'after falling 14px pet must land cleanly on the text line');
+  assert.equal(lowDropPet.y, 300);
+
+  // 11) Option C Solid Elastic Composer Barrier + Wide-Gap Bounce + Narrow-Gap Comedy Wedge!
+  const wideChatTerrain = {
+    winW: 1470, winH: 920,
+    panes: [{ id: 'chat', rect: { left: 280, top: 0, right: 1470, bottom: 920 } }],
+    composerRect: { left: 390, top: 800, right: 1350, bottom: 900 }, // 110px wide left/right gaps
+    composerLedge: { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 402, x2: 1338, y: 799, scale: 1 },
+  };
+  // 11a) Manual DRAG barrier blocks cursor from entering typing box & squishes pet elastically on outer wall
+  const dragPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 360, 845, { now });
+  dragPet.state = physicsMod.STATES.DRAG;
+  const blockedSide = stackMod.clampDragOutsideComposer(dragPet, 396, 845, wideChatTerrain, now + 2100);
+  assert.equal(blockedSide.blocked, true);
+  assert.equal(blockedSide.side, 'left');
+  assert.ok(blockedSide.x <= 390 - 14, 'drag must be kept strictly outside left composer wall');
+  assert.ok(dragPet.jellySx < 0.9 && dragPet.jellySy > 1.05, 'cheek squishes against composer glass wall');
+
+  // 11b) Wide gap (110px >= 48px): flinging into composer side wall bonks & bounces back into gap (NO teleport to roof!)
+  const wideToss = physicsMod.createPetEntity('roam-whale', 'whale', 384, 850, { now });
+  wideToss.state = physicsMod.STATES.TOSS_BALLISTIC;
+  wideToss.vx = 360;
+  assert.equal(stackMod.enforceComposerKeepOut(wideToss, wideChatTerrain, physicsMod, now + 2200, 360, 850), true);
+  assert.equal(wideToss.state, physicsMod.STATES.FALL_GLIDE);
+  assert.ok(wideToss.vx < -60, `wide-gap impact must bounce left into gap, got vx=${wideToss.vx}`);
+  assert.ok(wideToss.x < 390, 'bounced pet stays outside composer left wall');
+  assert.equal(wideToss.sym, 'bang');
+
+  // 11c) Narrow gap (16px < 48px in 3-col mode): Option C comedy wedge -> wiggles with sweat -> "boing!" pops onto composer roof!
+  const narrowChatTerrain = {
+    winW: 1470, winH: 920,
+    panes: [{ id: 'chat', rect: { left: 280, top: 0, right: 660, bottom: 920 } }],
+    composerRect: { left: 296, top: 800, right: 644, bottom: 900 }, // 16px narrow side gaps!
+    composerLedge: { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 306, x2: 634, y: 799, scale: 1 },
+  };
+  const wedgePet = physicsMod.createPetEntity('roam-dragon', 'dragon', 292, 855, { now });
+  wedgePet.state = physicsMod.STATES.TOSS_BALLISTIC;
+  wedgePet.vx = 320;
+  assert.equal(stackMod.enforceComposerKeepOut(wedgePet, narrowChatTerrain, physicsMod, now + 2300, 270, 855), true);
+  assert.equal(wedgePet.state, physicsMod.STATES.WEDGE_GAP, 'narrow 16px gap must trigger Option C comedy wedge');
+  // Mid-wedge (250ms): squished skinny, sweating & wiggling!
+  stackMod.stepGapWedge(wedgePet, now + 2550, physicsMod, narrowChatTerrain);
+  assert.ok(wedgePet.jellySx < 0.6 && wedgePet.jellySy > 1.2, 'wedged pet must be squished skinny in the tight crack');
+  assert.equal(wedgePet.pose, 'worry');
+  assert.equal(wedgePet.sym, 'sweat');
+  // End of wedge (560ms): "boing!" pops out onto composer roof!
+  stackMod.stepGapWedge(wedgePet, now + 2860, physicsMod, narrowChatTerrain);
+  assert.equal(wedgePet.state, physicsMod.STATES.JUMP_ARC, 'after struggling 540ms pet must pop out onto composer roof');
+  assert.ok(wedgePet.jellyPop && wedgePet.sym === 'spark', 'pop-out fires elastic jellyPop + spark');
+
+  // 12) Solid rounded-rectangle face-locked drag + oblique rounded-corner squish + directional spring recoil!
+  const roundedTerrain = {
+    ...wideChatTerrain,
+    composerRect: { left: 390, top: 800, right: 1350, bottom: 900, radius: 12 },
+  };
+  const topPressPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 620, 770, { now });
+  topPressPet.state = physicsMod.STATES.DRAG;
+  // Press down onto top edge (y=800), then push mouse ALL the way below composer bottom (y=960) and slide horizontally!
+  const p1 = stackMod.clampDragOutsideComposer(topPressPet, 620, 825, roundedTerrain, now + 3000);
+  topPressPet.x = p1.x; topPressPet.y = p1.y;
+  assert.equal(p1.blocked, true);
+  assert.equal(p1.side, 'top');
+  assert.equal(p1.y, 800);
+  const p2 = stackMod.clampDragOutsideComposer(topPressPet, 780, 960, roundedTerrain, now + 3020);
+  topPressPet.x = p2.x; topPressPet.y = p2.y;
+  assert.equal(p2.blocked, true, 'dragging mouse past composer bottom MUST stay locked on top face (zero teleport!)');
+  assert.equal(p2.side, 'top');
+  assert.equal(p2.x, 780, 'horizontal cursor movement slides pet smoothly along top surface');
+  assert.equal(p2.y, 800, 'pet stays pinned on top edge even when cursor is below composer');
+  assert.ok(topPressPet.jellySx > 1.3 && topPressPet.jellySy < 0.65, 'deep downward press squishes pet flat on top');
+
+  // Release while deeply squished -> damped jelly-spring recoil + upward bounce hop!
+  const sprangTop = stackMod.releaseCompressedDrag(topPressPet, roundedTerrain, physicsMod, now + 3040);
+  assert.equal(sprangTop, true, 'releasing compressed pet must trigger spring recoil');
+  assert.equal(topPressPet.state, physicsMod.STATES.TOSS_BALLISTIC);
+  assert.ok(topPressPet.vy <= -220, `releasing compressed pet on top must spring upward, got vy=${topPressPet.vy}`);
+  assert.equal(topPressPet.jellyPop?.mode, 'recoil');
+  assert.ok(topPressPet.recoilBounces >= 2 && topPressPet.recoilBounces <= 3, `deep full squish must schedule 2-3 restrained multi-bounces (got ${topPressPet.recoilBounces})`);
+  const recoilStart = panesMod.evalJellyPop(topPressPet, now + 3040);
+  const firstPeakT = 1 / (topPressPet.jellyPop.cycles || 4);
+  const recoilStretch = panesMod.evalJellyPop(topPressPet, now + 3040 + Math.round(topPressPet.jellyPop.dur * firstPeakT));
+  assert.ok(recoilStart.sx < 0.78 && recoilStretch.sx > 1.08, `oblique recoil normal axis must spring from squished (${recoilStart.sx.toFixed(2)}) to stretch (${recoilStretch.sx.toFixed(2)})`);
+  // Simulate physical multi-bounce landings on composer roof -> bounces multiple diminishing times then settles with pudding wobble!
+  const multiTerrain = { ...roundedTerrain, ledges: [roundedTerrain.composerLedge] };
+  let bouncePeaks = 0, prevVySign = -1;
+  for (let s = 0; s < 140 && topPressPet.state === physicsMod.STATES.TOSS_BALLISTIC; s++) {
+    const tStep = now + 3060 + s * 20;
+    physicsMod.stepPet(topPressPet, 0.02, multiTerrain, () => ({ connected: true, x1: 402, x2: 1338, y: 799 }), [topPressPet], { now: tStep });
+    if (prevVySign > 0 && topPressPet.vy < 0) bouncePeaks += 1;
+    prevVySign = topPressPet.vy >= 0 ? 1 : -1;
+  }
+  assert.ok(bouncePeaks >= 3, `deep squish release must physically bounce >= 3 times on roof (got ${bouncePeaks})`);
+  assert.equal(topPressPet.state, physicsMod.STATES.IDLE, 'pet must cleanly settle after multi-bounces');
+  assert.equal(topPressPet.jellyPop?.mode, 'recoil', 'final touchdown triggers settling pudding jiggle');
+
+  // Light press -> fewer bounces (1 extra bounce) proportional to press force!
+  const lightPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 620, 770, { now });
+  lightPet.state = physicsMod.STATES.DRAG;
+  const lp = stackMod.clampDragOutsideComposer(lightPet, 620, 806, roundedTerrain, now + 3050);
+  lightPet.x = lp.x; lightPet.y = lp.y;
+  assert.equal(stackMod.releaseCompressedDrag(lightPet, roundedTerrain, physicsMod, now + 3060), true);
+  assert.equal(lightPet.recoilBounces, 1, 'light press schedules only 1 subtle extra bounce');
+
+  // Symmetric left-wall lock: pressing into left wall and dragging mouse all the way across past right edge MUST NOT teleport!
+  const sidePressPet = physicsMod.createPetEntity('roam-cat', 'cat', 350, 845, { now });
+  sidePressPet.state = physicsMod.STATES.DRAG;
+  const s1 = stackMod.clampDragOutsideComposer(sidePressPet, 420, 845, roundedTerrain, now + 3100);
+  sidePressPet.x = s1.x; sidePressPet.y = s1.y;
+  assert.equal(s1.side, 'left');
+  const s2 = stackMod.clampDragOutsideComposer(sidePressPet, 1420, 875, roundedTerrain, now + 3120);
+  sidePressPet.x = s2.x; sidePressPet.y = s2.y;
+  assert.equal(s2.blocked, true, 'dragging mouse all the way past right edge MUST stay locked on left wall');
+  assert.equal(s2.side, 'left');
+  assert.equal(s2.x, 376, 'x remains pinned on left wall');
+  assert.equal(s2.y, 875, 'vertical cursor movement slides pet along left wall');
+  // Release while pressed on left wall in wide gap -> springs outward to the left!
+  const sprangLeft = stackMod.releaseCompressedDrag(sidePressPet, roundedTerrain, physicsMod, now + 3140);
+  assert.equal(sprangLeft, true);
+  assert.ok(sidePressPet.vx <= -150 && sidePressPet.vy < -75, `left-wall release must spring left & up, got vx=${sidePressPet.vx} vy=${sidePressPet.vy}`);
+  assert.equal(sidePressPet.jellyPop?.mode, 'recoil');
+
+  // 13) Exact Rounded-Corner SDF: NO phantom float in empty corner cutout + 45° diagonal inward compression & recoil!
+  // coreL = 390+12=402, coreT = 800+12=812, rPet = 14, rEff = 26 -> (380, 804) has bodyCenter (380, 790), dist to (402,812) = 31.1 > 26 (empty cutout!)
+  const cutoutPet = physicsMod.createPetEntity('roam-cat', 'cat', 360, 804, { now });
+  cutoutPet.state = physicsMod.STATES.DRAG;
+  const inCutout = stackMod.clampDragOutsideComposer(cutoutPet, 380, 804, roundedTerrain, now + 3180);
+  assert.equal(inCutout.blocked, false, 'empty rounded-corner cutout must NOT falsely block or float the pet');
+
+  // Slide from left wall up into top-left rounded corner (cy = 794, 18px above coreT=812 -> ~44° diagonal inward squish!)
+  const curvePet = physicsMod.createPetEntity('roam-cat', 'cat', 350, 845, { now });
+  curvePet.state = physicsMod.STATES.DRAG;
+  const k1 = stackMod.clampDragOutsideComposer(curvePet, 420, 845, roundedTerrain, now + 3200);
+  curvePet.x = k1.x; curvePet.y = k1.y;
+  const k2 = stackMod.clampDragOutsideComposer(curvePet, 412, 808, roundedTerrain, now + 3220); // cy = 794 -> sinA = -18/26 = -0.692, cosA = -0.722!
+  curvePet.x = k2.x; curvePet.y = k2.y;
+  assert.equal(k2.blocked, true);
+  assert.ok(k2.nx < -0.55 && k2.ny < -0.55, `rounded top-left corner must compress obliquely inward (~45°), got n=(${k2.nx?.toFixed(2)}, ${k2.ny?.toFixed(2)})`);
+  assert.ok(k2.x > 376 && k2.x < 395, `pet body must hug the inward curve (x=${k2.x.toFixed(1)}), not stay floating on flat left wall x=376`);
+  const tfStr = stackMod.buildActorTransform(curvePet, k2.x - 48, k2.y - 78, { sx: 1, sy: 1, skew: 0 }, { sqW: 0, sqH: 0 });
+  assert.ok(tfStr.includes('translate(0px,-14px) rotate(') && tfStr.includes('translate(0px,14px)'), `oblique transform must squish around body center along corner normal: ${tfStr}`);
+  // Release on 45° rounded corner -> launches diagonally up-left along the exact outward normal!
+  const sprangCorner = stackMod.releaseCompressedDrag(curvePet, roundedTerrain, physicsMod, now + 3240);
+  assert.equal(sprangCorner, true);
+  assert.ok(curvePet.vx < -90 && curvePet.vy < -90, `45° corner release must launch diagonally up-left, got vx=${curvePet.vx} vy=${curvePet.vy}`);
+  assert.ok(Number.isFinite(curvePet.jellyPop?.angle), 'corner release must carry exact oblique angle for recoil oscillation');
+
+  // Rounding corner cleanly: pulling mouse above top edge unlocks smoothly at top-left tangent without teleporting
+  const cornerPet = physicsMod.createPetEntity('roam-whale', 'whale', 350, 845, { now });
+  cornerPet.state = physicsMod.STATES.DRAG;
+  const c1 = stackMod.clampDragOutsideComposer(cornerPet, 450, 845, roundedTerrain, now + 3260);
+  cornerPet.x = c1.x; cornerPet.y = c1.y;
+  assert.equal(c1.side, 'left');
+  const c2 = stackMod.clampDragOutsideComposer(cornerPet, 450, 770, roundedTerrain, now + 3280);
+  assert.equal(c2.blocked, false);
+  assert.equal(c2.cornerSlip, true, 'crossing above top edge rounds the top-left corner smoothly');
+  assert.equal(c2.x, 402);
+  assert.equal(c2.y, 800);
+
+  // 14) Habitat Prop (.ag-v2-habitat-prop) solid obstacle + hurdle jump-over + click-to-recall toggle!
+  const habTerrain = {
+    ...roundedTerrain,
+    habitatRect: { left: 900, top: 778, right: 924, bottom: 808, width: 24, height: 30 },
+  };
+  // 14a) Walking into prop with target on far side -> automatically hurdle-jumps cleanly OVER it!
+  const walkPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 892, 799, { now });
+  walkPet.ledge = habTerrain.composerLedge;
+  walkPet.state = physicsMod.STATES.WALK_LEDGE;
+  walkPet.walkTargetX = 980;
+  assert.equal(stackMod.enforceHabitatObstacle(walkPet, habTerrain, physicsMod, now + 3400, 882, 799), true);
+  assert.equal(walkPet.state, physicsMod.STATES.JUMP_ARC, 'walking into habitat prop must hurdle-jump over it');
+  assert.ok(walkPet.jump.apex >= 36, `hurdle jump apex must clear prop flame height (got ${walkPet.jump.apex})`);
+  assert.ok(walkPet.jump.x1 >= 924 + 14, `must land cleanly past right side of prop (got ${walkPet.jump.x1})`);
+
+  // 14b) Falling straight onto top of habitat prop -> bounces off to side instead of standing on it!
+  const fallOntoHab = physicsMod.createPetEntity('roam-cat', 'cat', 912, 784, { now });
+  fallOntoHab.state = physicsMod.STATES.FALL_GLIDE;
+  fallOntoHab.vy = 110;
+  assert.equal(stackMod.enforceHabitatObstacle(fallOntoHab, habTerrain, physicsMod, now + 3420, 912, 774), true);
+  assert.equal(fallOntoHab.state, physicsMod.STATES.TOSS_BALLISTIC);
+  assert.ok(fallOntoHab.x <= 900 - 14 || fallOntoHab.x >= 924 + 14, 'falling onto prop must deflect outside its hitbox');
+  assert.equal(fallOntoHab.sym, 'bang');
+
+  // 14c) Dragging pet into habitat prop -> smoothly blocked outside its solid capsule (side & top!)
+  const dragHabPet = physicsMod.createPetEntity('roam-dragon', 'dragon', 860, 804, { now });
+  dragHabPet.state = physicsMod.STATES.DRAG;
+  const habBlocked = stackMod.clampDragOutsideComposer(dragHabPet, 912, 804, habTerrain, now + 3440);
+  assert.equal(habBlocked.habitatBlocked, true, 'dragging pet onto habitat prop must be physically blocked');
+  assert.ok(habBlocked.x <= 900 - 14, `pet dragged into candle side must stay strictly outside left edge, got x=${habBlocked.x.toFixed(1)}`);
+  const habOverTop = stackMod.clampDragOutsideComposer(dragHabPet, 912, 788, habTerrain, now + 3450);
+  assert.equal(habOverTop.habitatBlocked, true);
+  assert.ok(habOverTop.y <= 778, `pet dragged over candle tip must clear above top, got y=${habOverTop.y.toFixed(1)}`);
+
+  // 14d) Clicking .ag-v2-habitat-prop invokes toggleRecall & syncs recalled attribute/tooltip
+  const stylesMod = require('../vendor/mascot-roam/mascot-roam-styles.js');
+  assert.ok(stylesMod.ROAM_CSS.includes('.ag-roam-scroll-layer{position:absolute;left:0;top:0;width:0;height:0;z-index:999;'), 'scroll-layer must outrank z-index:10/20/30+ sidebar section headers inside isolated scroll host');
+  assert.ok(stylesMod.ROAM_CSS.includes('html[data-ag-roam-active="1"] .ag-v2-habitat-prop{pointer-events:auto!important;cursor:pointer!important'));
+  let toggledCount = 0;
+  const listeners = new Map();
+  const fakeHabAttrs = new Map();
+  const fakeHabEl = {
+    closest: (s) => (s.includes('.ag-v2-habitat-prop') ? fakeHabEl : null),
+    setAttribute: (k, v) => fakeHabAttrs.set(k, v),
+    removeAttribute: (k) => fakeHabAttrs.delete(k),
+  };
+  const fakeClickDoc = {
+    querySelector: (s) => (s === '.ag-v2-habitat-prop' ? fakeHabEl : null),
+    addEventListener: (t, fn) => listeners.set(t, fn),
+    removeEventListener: (t) => listeners.delete(t),
+  };
+  const unbindHab = stylesMod.bindHabitatToggle(fakeClickDoc, () => { toggledCount += 1; }, () => false);
+  listeners.get('click')({ target: fakeHabEl, preventDefault() {}, stopPropagation() {} });
+  assert.equal(toggledCount, 1, 'clicking .ag-v2-habitat-prop must fire recall/release toggle');
+  stylesMod.syncHabitatToggleUi(fakeClickDoc, true, true);
+  assert.equal(fakeHabAttrs.get('data-ag-roam-recalled'), '1');
+  stylesMod.syncHabitatToggleUi(fakeClickDoc, null);
+  assert.equal(fakeHabAttrs.has('data-ag-roam-recalled'), false);
+  unbindHab();
+
+  // 15) Cozy right-side compact recall huddle + self-propelled active homing (walk/step-hop, NO magnetic suction!)
+  const recallTerrain = {
+    winW: 1470, winH: 920,
+    panes: [
+      { id: 'sidebar', rect: { left: 0, top: 0, right: 278, bottom: 920 } },
+      { id: 'chat', rect: { left: 280, top: 0, right: 1470, bottom: 920 } },
+    ],
+    dividers: [{ id: 'div-sb-chat', x: 279, y1: 0, y2: 920, leftPane: 'sidebar', rightPane: 'chat' }],
+    composerRect: { left: 404, top: 804, right: 1364, bottom: 903, radius: 10 },
+    habitatRect: { left: 1311, top: 782, right: 1335, bottom: 812, width: 24, height: 30 },
+    composerLedge: { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 416, x2: 1352, y: 803, scale: 1 },
+    textLedges: [
+      { id: 'sb-1', kind: 'textLine', paneId: 'sidebar', inViewport: true, x1: 20, x2: 248, y: 460, scale: 0.8 },
+      { id: 'ch-mid', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 920, y: 610, scale: 0.8 },
+      { id: 'ch-low', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 960, y: 710, scale: 0.8 },
+    ],
+  };
+  const rPetA = physicsMod.createPetEntity('roam-clawd', 'clawd', 470, 803, { ledge: recallTerrain.composerLedge, now });
+  const rPetB = physicsMod.createPetEntity('roam-cat', 'cat', 620, 610, { ledge: recallTerrain.textLedges[1], now });
+  const rPetC = physicsMod.createPetEntity('roam-dragon', 'dragon', 90, 460, { ledge: recallTerrain.textLedges[0], now });
+  rPetC.paneId = 'sidebar';
+  const rPetD = physicsMod.createPetEntity('roam-whale', 'whale', 1220, 803, { ledge: recallTerrain.composerLedge, now });
+
+  const cozyMap = eventsMod.planCozyRecallTargets([rPetA, rPetB, rPetC, rPetD], recallTerrain.composerLedge, recallTerrain, stackMod);
+  const xs = [...cozyMap.values()].sort((a, b) => a - b);
+  assert.ok(xs[3] <= 1311 - 14, `rightmost huddle slot must stay clear left of candle (got ${xs[3]})`);
+  assert.ok(xs[3] - xs[0] <= 155, `all 4 pets must huddle compactly on right side (span=${xs[3] - xs[0]}px)`);
+  assert.ok(xs[0] >= 1100, `entire huddle must gather on right side of composer (leftmost=${xs[0]})`);
+  assert.equal(cozyMap.get('roam-whale'), xs[3], 'rightmost pet gets rightmost slot without path crossing');
+
+  eventsMod.startActiveRecall([rPetA, rPetB, rPetC, rPetD], recallTerrain, physicsMod, panesMod, stackMod, now + 4000);
+  assert.equal(rPetA.sym, 'bang', 'pets visibly perk up before heading home');
+  // After staggered reaction pause, rPetA (already on composer) MUST trot on foot (WALK_LEDGE), NOT jump/suck across!
+  eventsMod.stepRecallHoming(rPetA, recallTerrain, physicsMod, panesMod, stackMod, now + 4600);
+  assert.equal(rPetA.state, physicsMod.STATES.WALK_LEDGE, 'pet on composer must actively walk to cozy right huddle');
+  // rPetB (200px above composer) MUST hop down step-by-step onto intermediate chat line ch-low first!
+  eventsMod.stepRecallHoming(rPetB, recallTerrain, physicsMod, panesMod, stackMod, now + 4600);
+  assert.equal(rPetB.state, physicsMod.STATES.RECALL_COMPOSER);
+  assert.equal(rPetB.jump.targetLedge.id, 'ch-low', 'chat pet climbs down stepping-stone text lines instead of giant suction leap');
+  // rPetC (left sidebar, far from divider) MUST walk toward divider along its sidebar line first!
+  eventsMod.stepRecallHoming(rPetC, recallTerrain, physicsMod, panesMod, stackMod, now + 4600);
+  assert.equal(rPetC.state, physicsMod.STATES.WALK_LEDGE, 'sidebar pet actively trots toward divider before squeezing through');
+  assert.ok(rPetC.walkTargetX > 200, `sidebar pet must walk right toward divider x=279 (got ${rPetC.walkTargetX})`);
+
+  // 16) Smart 2-tier z-index: default z:38 stays strictly BELOW Model Selector (z:50), Quota Popovers & Prism Dock (z:9990),
+  // while elevating to z:10005 ONLY during active conversation-row drags so dragged cards never cover pets!
+  assert.ok(stylesMod.ROAM_CSS.includes('.ag-roam-stage{position:fixed;inset:0;z-index:24;'), 'default stage z-index must stay below composer popovers (25), Model Selector (50) & Prism Dock (9990)');
+  // Non-modal floating Radix popovers (e.g. token speed / 会话统计) must NOT hide pets, while true aria-modal dialogs still hide pets!
+  const tokenStatsPopover = {
+    hidden: false,
+    matches: () => false,
+    getAttribute: (k) => (k === 'role' ? 'dialog' : null),
+    hasAttribute: (k) => k === 'data-side',
+    closest: (s) => (s.includes('data-radix-popper-content-wrapper') ? {} : null),
+    getBoundingClientRect: () => ({ left: 560, top: 360, right: 860, bottom: 790, width: 300, height: 430 }),
+  };
+  const modalDialog = {
+    hidden: false,
+    matches: () => false,
+    getAttribute: (k) => (k === 'aria-modal' ? 'true' : k === 'role' ? 'dialog' : null),
+    hasAttribute: () => false,
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 420, top: 200, right: 980, bottom: 680, width: 560, height: 480 }),
+  };
+  const mkDlgDoc = (el) => ({ body: { children: [] }, querySelectorAll: (s) => (s.includes('[role="dialog"]') ? [el] : []) });
+  const dlgWin = { innerWidth: 1470, innerHeight: 920, getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) };
+  assert.equal(terrainMod.isMainWorkspaceOccluded(mkDlgDoc(tokenStatsPopover), dlgWin), false, 'token speed / session stats Radix popover must NOT hide pets');
+  assert.equal(terrainMod.isMainWorkspaceOccluded(mkDlgDoc(modalDialog), dlgWin), true, 'true aria-modal dialog must still hide pets');
+
+  // Shadow DOM composer popovers (#ag-prism-pulse-bar #context-card / #speed-card trapped in .agy-sheet z:0)
+  // punch an exact polygon(evenodd, ...) cutout in .ag-roam-stage so the popup ALWAYS renders strictly ON TOP of pets!
+  const closedCard = { hidden: true, getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }) };
+  const openCard = { hidden: false, getBoundingClientRect: () => ({ left: 680, top: 530, right: 1116, bottom: 790, width: 436, height: 260 }) };
+  const mkPulseDoc = (card) => ({
+    querySelectorAll: (s) => (s.includes('#ag-prism-pulse-bar') ? [{ shadowRoot: { querySelectorAll: () => [card] } }] : []),
+  });
+  assert.equal(stylesMod.computeStagePopoverCutout(mkPulseDoc(closedCard)), '', 'closed pulse card produces no cutout');
+  const cut = stylesMod.computeStagePopoverCutout(mkPulseDoc(openCard));
+  assert.ok(cut.startsWith('polygon(evenodd, 0px 0px, 100% 0px, 100% 100%, 0px 100%'), `open pulse card punches exact evenodd cutout (${cut})`);
+  assert.ok(cut.includes('687px 529px') && cut.includes('1117px 783px'), 'cutout matches open context-card rounded bounds');
+  assert.ok(stylesMod.ROAM_CSS.includes('.ag-roam-stage[data-ui-drag="1"]{z-index:10005}'), 'stage must elevate above .ag-pp-drag-ghost (9997) while dragging conversation rows');
+  const transparentDragShield = {
+    hidden: false, classList: { contains: () => false }, id: '', getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 1470, bottom: 920, width: 1470, height: 920 }),
+    querySelector: () => null,
+  };
+  const realImageLightbox = {
+    hidden: false, classList: { contains: () => false }, id: '', getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 1470, bottom: 920, width: 1470, height: 920 }),
+    querySelector: () => null,
+  };
+  const mkOccDoc = (child) => ({ body: { children: [child] }, querySelectorAll: () => [] });
+  const occWin = {
+    innerWidth: 1470, innerHeight: 920,
+    getComputedStyle: (el) => el === transparentDragShield
+      ? { position: 'fixed', display: 'block', visibility: 'visible', opacity: '1', pointerEvents: 'auto', backgroundColor: 'rgba(0, 0, 0, 0)', backdropFilter: 'none' }
+      : { position: 'fixed', display: 'block', visibility: 'visible', opacity: '1', pointerEvents: 'auto', backgroundColor: 'rgba(0, 0, 0, 0.78)', backdropFilter: 'blur(8px)' },
+  };
+  assert.equal(terrainMod.isMainWorkspaceOccluded(mkOccDoc(transparentDragShield), occWin), false, 'transparent DnD overlay must NOT hide pets');
+  assert.equal(terrainMod.isMainWorkspaceOccluded(mkOccDoc(realImageLightbox), occWin), true, 'real darkened/blurred image lightbox must still hide pets');
+
+  // Workspace drag tracker elevates sidebar pets to top stage during conversation-row drag and restores on release
+  const dLs = new Map(), wLs = new Map();
+  const fakeDragDoc = { addEventListener: (t, f) => dLs.set(t, f), removeEventListener: (t) => dLs.delete(t), querySelector: () => null };
+  const fakeDragWin = { addEventListener: (t, f) => wLs.set(t, f), removeEventListener: (t) => wLs.delete(t) };
+  const tracker = stylesMod.createWorkspaceDragTracker(fakeDragDoc, fakeDragWin);
+  const rowTarget = { closest: (s) => (s.includes('conversation-row-sidebar') ? rowTarget : null) };
+  assert.equal(tracker.isActive(), false);
+  dLs.get('pointerdown')({ button: 0, target: rowTarget, clientX: 80, clientY: 260 });
+  wLs.get('pointermove')({ clientX: 80, clientY: 280 });
+  assert.equal(tracker.isActive(), true, 'dragging conversation row activates top-layer elevation');
+  wLs.get('pointerup')({});
+  assert.equal(tracker.isActive(), false, 'releasing conversation row restores 120Hz scroll layer');
+  tracker.dispose();
+
+  // 17) Strict horizontal hop cap (<= MAX_SINGLE_HOP_DX) + no-left-magnet pickRestX + organic quiet-spot weighting
+  assert.ok(physicsMod.MAX_SINGLE_HOP_DX <= 140, `MAX_SINGLE_HOP_DX must stay compact (got ${physicsMod.MAX_SINGLE_HOP_DX})`);
+  const wideLine = {
+    id: 'wide-1', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 1280, y: 500, scale: 0.8,
+    restZones: [{ x: 434, kind: 'lineStart', priority: 1 }, { x: 1266, kind: 'lineTail', priority: 1 }, { x: 850, kind: 'lineMid', priority: 2 }],
+  };
+  for (let i = 0; i < 12; i++) {
+    const rx = physicsMod.pickRestX(wideLine, 760, 0.8);
+    assert.ok(Math.abs(rx - 760) <= physicsMod.MAX_SINGLE_HOP_DX, `pickRestX must stay near preferredX=760 without leftward yank (got ${rx})`);
+  }
+  // Organic quiet-spot weighting: dense left stack vs sparse right user bubble -> sleepy pet favors quiet right bubble naturally (still non-deterministic!)
+  const denseLines = [
+    { id: 'dl-1', kind: 'textLine', paneId: 'chat', x1: 420, x2: 650, y: 460, scale: 0.8 },
+    { id: 'dl-2', kind: 'textLine', paneId: 'chat', x1: 420, x2: 650, y: 482, scale: 0.8 },
+    { id: 'dl-3', kind: 'textLine', paneId: 'chat', x1: 420, x2: 650, y: 504, scale: 0.8 },
+    { id: 'dl-4', kind: 'textLine', paneId: 'chat', x1: 420, x2: 650, y: 526, scale: 0.8 },
+    { id: 'dl-5', kind: 'textLine', paneId: 'chat', x1: 420, x2: 650, y: 548, scale: 0.8 },
+  ];
+  const quietBubble = { id: 'qb-r', kind: 'bubble', role: 'user', paneId: 'chat', x1: 700, x2: 960, y: 510, scale: 1 };
+  const balTerrain = { winW: 1470, winH: 920, textLedges: [...denseLines, quietBubble], ledges: [...denseLines, quietBubble] };
+  const testPet = physicsMod.createPetEntity('roam-cat', 'cat', 640, 500, { now });
+  const leftCrowders = [
+    physicsMod.createPetEntity('roam-clawd', 'clawd', 520, 500, { now }),
+    physicsMod.createPetEntity('roam-dragon', 'dragon', 560, 482, { now }),
+  ];
+  let quietHits = 0;
+  const trials = 400;
+  for (let i = 0; i < trials; i++) {
+    const picked = eventsMod.pickWeightedNearbyLedge(testPet, [testPet, ...leftCrowders], balTerrain, [denseLines[2], quietBubble], true, physicsMod.MAX_SINGLE_HOP_DX, physicsMod.ledgeBoundsX);
+    assert.ok(picked && Math.abs(picked.destX - testPet.x) <= physicsMod.MAX_SINGLE_HOP_DX + 1, `hop destX must respect MAX_SINGLE_HOP_DX (dx=${Math.abs(picked.destX - testPet.x)})`);
+    if (picked.ledge === quietBubble) quietHits += 1;
+  }
+  assert.ok(quietHits > trials * 0.57 && quietHits < trials, `sleepy pet should naturally prefer quiet sparse bubble without being rigid (got ${quietHits}/${trials})`);
+
+  // 18) Gap-trapped recall escape: bonks twice adorably -> "Aha!" (?) -> trots to side divider -> climbs UP wall -> leaps onto composer roof -> reaches right huddle!
+  const gapFloorLedge = { id: 'window-floor', kind: 'floor', paneId: 'chat', inViewport: false, x1: 16, x2: 1454, y: 916, scale: 1 };
+  const gapTerrain = {
+    ...recallTerrain,
+    floorLedge: gapFloorLedge,
+    ledges: [recallTerrain.composerLedge, gapFloorLedge],
+    textLedges: [],
+  };
+  const trappedPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 340, 916, { ledge: gapFloorLedge, now });
+  trappedPet.paneId = 'chat';
+  eventsMod.startActiveRecall([trappedPet], gapTerrain, physicsMod, panesMod, stackMod, now + 5000);
+  let sawBonks = 0, sawLightbulb = false, sawWallClimb = false, landedComposer = false;
+  for (let step = 0; step < 600; step++) {
+    const tSim = now + 5020 + step * 25;
+    const prevX = trappedPet.x, prevY = trappedPet.y;
+    physicsMod.stepPet(trappedPet, 0.025, gapTerrain, () => null, [trappedPet], { now: tSim });
+    eventsMod.stepRecallHoming(trappedPet, gapTerrain, physicsMod, panesMod, stackMod, tSim);
+    if (stackMod.enforceComposerKeepOut(trappedPet, gapTerrain, physicsMod, tSim, prevX, prevY)) sawBonks += 1;
+    if (trappedPet.recallWallPlan && trappedPet.sym === 'q') sawLightbulb = true;
+    if (trappedPet.state === physicsMod.STATES.CLIMB_WALL) sawWallClimb = true;
+    if (trappedPet.ledge?.kind === 'composer') landedComposer = true;
+    if (trappedPet.recallSaluted) break;
+  }
+  assert.ok(sawBonks >= 2, `trapped pet should adorably bonk twice before figuring out wall climb (got ${sawBonks})`);
+  assert.equal(sawLightbulb, true, 'pet flashes lightbulb ? when discovering the divider wall');
+  assert.equal(sawWallClimb, true, 'pet must climb UP the vertical sidebar divider wall to clear composer height');
+  assert.equal(landedComposer, true, 'pet leaps cleanly from divider wall onto composer roof');
+  assert.equal(trappedPet.recallSaluted, true, 'pet finishes by trotting into right-side huddle and saluting!');
+  assert.ok(trappedPet.x >= 1250 && trappedPet.x <= 1311 - 14, `final huddled x=${trappedPet.x} right beside candle`);
+
+  // 19) Anti-long-jump & anti-cross-pane-teleport guard (exact regression for Crab -> bottom-left "设置" Settings jump!)
+  const settingsLedge = { id: 'sb-settings', kind: 'textLine', paneId: 'sidebar', inViewport: true, x1: 28, x2: 74, y: 885, scale: 0.78, textSnippet: '设置' };
+  const farLeftChatLine = { id: 'chat-far-left', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 720, y: 725, scale: 0.8, textSnippet: 'Done!' };
+  const crabCompLedge = { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 420, x2: 1220, y: 803, scale: 1 };
+  const jumpGuardTerrain = {
+    winW: 1470, winH: 920,
+    vpRect: { left: 260, top: 44, right: 1450, bottom: 790, width: 1190, height: 746 },
+    composerLedge: crabCompLedge,
+    textLedges: [farLeftChatLine, settingsLedge], // "设置" sits at textLedges[length - 1] just like live DOM!
+    ledges: [crabCompLedge, farLeftChatLine, settingsLedge],
+    walls: [{ id: 'w-left', side: 'left', x: 260, y1: 44, y2: 916 }],
+  };
+  const crab = physicsMod.createPetEntity('roam-clawd', 'clawd', 1147, 803, { ledge: crabCompLedge, now });
+  crab.paneId = 'chat';
+  // a) Direct navigateToLedge / startJumpToLedge from chat composer right -> sidebar "设置" MUST be rejected!
+  assert.equal(physicsMod.navigateToLedge(crab, settingsLedge, 50, now + 10, { terrain: jumpGuardTerrain }), false, 'cross-pane direct jump to sidebar 设置 must be blocked');
+  assert.equal(crab.jump, null, 'crab must not launch jump arc to sidebar 设置');
+  assert.equal(physicsMod.startJumpToLedge(crab, settingsLedge, 50, now + 10), false, 'startJumpToLedge hard horizontal cap blocks 1097px leap');
+  // b) Same-pane target 650px to the left -> walks across composer roof first instead of flying 650px horizontally!
+  const walkFirst = physicsMod.navigateToLedge(crab, farLeftChatLine, 480, now + 20, { terrain: jumpGuardTerrain });
+  assert.equal(walkFirst, true, 'far horizontal same-pane target should initiate walk-first along composer');
+  assert.equal(crab.state, physicsMod.STATES.WALK_LEDGE, 'crab trots horizontally along composer instead of leaping > MAX_SINGLE_HOP_DX');
+  assert.equal(crab.jump, null);
+  // c) Semantic brain executeBehaviorPlan with "设置" at textLedges[last] MUST filter to chat pane & never jump > MAX_SINGLE_HOP_DX!
+  crab.state = physicsMod.STATES.IDLE; crab.x = 1147; crab.y = 803; crab.ledge = crabCompLedge;
+  const plan = { source: 'tier1-local', mood: 'excited', scene: 'celebrate', intensity: 0.85, targetLineIndex: 1, actors: [{ pet: 'clawd', move: 'hop_to_line', pose: 'salute', sym: 'spark' }] };
+  brainMod.executeBehaviorPlan(plan, [crab], jumpGuardTerrain, physicsMod, now + 30);
+  assert.equal(crab.jump, null, 'brain plan must never launch wide horizontal jump across screen');
+  assert.ok(crab.state === physicsMod.STATES.WALK_LEDGE || crab.state === physicsMod.STATES.IDLE, 'crab walks closer or emotes in place');
+  // d) CLIMB_WALL kick-off on right wall MUST fall gently instead of flying 1000px left to a distant text line!
+  const wallPet = physicsMod.createPetEntity('roam-dragon', 'dragon', 1420, 420, { now });
+  wallPet.state = physicsMod.STATES.CLIMB_WALL;
+  wallPet.wall = { id: 'w-r', side: 'right', x: 1434, y1: 44, y2: 916 };
+  wallPet.climbUntil = now + 50;
+  physicsMod.stepPet(wallPet, 0.02, jumpGuardTerrain, () => null, [wallPet], { now: now + 60 });
+  assert.equal(wallPet.jump, null, 'wall kick-off with no nearby ledge within MAX_SINGLE_HOP_DX must not superman-jump');
+  assert.equal(wallPet.state, physicsMod.STATES.FALL_GLIDE, 'wall kick-off glides down cleanly instead');
+});
+
+test('AI-Persona choreography (Claude/GPT/Gemini/DeepSeek), 3px overlays, poke combos, social scenes & cursor curiosity', () => {
+  const now = 200000;
+  // 1) Authentic 4-AI identity mapping
+  assert.equal(actsMod.AI_PERSONAS.clawd.ai, 'Claude');
+  assert.equal(actsMod.AI_PERSONAS.dragon.ai, 'GPT');
+  assert.equal(actsMod.AI_PERSONAS.cat.ai, 'Gemini');
+  assert.equal(actsMod.AI_PERSONAS.whale.ai, 'DeepSeek');
+
+  const compLedge = { id: 'comp', kind: 'composer', paneId: 'chat', inViewport: false, x1: 420, x2: 1220, y: 800, scale: 1 };
+  const textLedge = { id: 'ln-1', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 760, y: 500, scale: 0.8 };
+  const terrain = {
+    winW: 1470, winH: 920,
+    composerLedge: compLedge,
+    habitatRect: { left: 1180, right: 1204, top: 770, bottom: 800, width: 24, height: 30 },
+    textLedges: [textLedge],
+    ledges: [compLedge, textLedge],
+  };
+
+  // 2) Sleeping bubble-pop wake on sudden poke!
+  const whale = physicsMod.createPetEntity('roam-whale', 'whale', 600, 500, { ledge: textLedge, now });
+  whale.state = physicsMod.STATES.SLEEP_ON_LINE;
+  const wakeRes = actsMod.handlePoke(whale, now + 100, 10);
+  assert.equal(wakeRes.wokeSleep, true, 'poking sleeping pet wakes it with bubble pop');
+  assert.equal(whale.state, physicsMod.STATES.IDLE);
+  assert.ok(whale.bubblePopUntil > now + 100, 'bubblePopUntil must animate burst droplets');
+  assert.equal(whale.pose, 'wow');
+  assert.equal(whale.sym, 'bang');
+
+  // 3) Poke combo: 1 -> 2-3 blush -> 4+ character-specific sulk, forgiven immediately on pet-hold or feed!
+  const cat = physicsMod.createPetEntity('roam-cat', 'cat', 520, 500, { ledge: textLedge, now });
+  const p1 = actsMod.handlePoke(cat, now + 200, 1);
+  assert.equal(p1.level, 1);
+  assert.equal(cat.pose, 'wow', 'Gemini cat startles easily on first poke');
+  const p2 = actsMod.handlePoke(cat, now + 500, 2);
+  assert.equal(p2.level, 2);
+  assert.ok(cat.blushUntil > now + 500, '2nd poke shows pink pixel blush');
+  actsMod.handlePoke(cat, now + 800, 3);
+  const p4 = actsMod.handlePoke(cat, now + 1100, 4);
+  assert.equal(p4.sulked, true, '4th poke triggers sulk');
+  assert.equal(cat.pose, 'sulk');
+  assert.equal(cat.sym, 'sweat', 'Gemini cat sulks with anxious sweat');
+  assert.ok(cat.sulkUntil > now + 11000, 'sulk lasts ~12s unless comforted');
+  // Comforting with pet-hold forgives immediately!
+  const petRes = actsMod.handlePetHold(cat, now + 1500, 5);
+  assert.equal(petRes.forgiven, true, 'petting forgives sulking immediately');
+  assert.equal(cat.sulkUntil, 0);
+  assert.ok(cat.blushUntil > now + 1500);
+  // Self-heal check after cooldown
+  const clawd = physicsMod.createPetEntity('roam-clawd', 'clawd', 800, 800, { ledge: compLedge, now });
+  for (let k = 0; k < 4; k++) actsMod.handlePoke(clawd, now + 2000 + k * 200, k);
+  assert.equal(clawd.pose, 'sulk');
+  assert.equal(clawd.sym, 'vein', 'Claude crab sulks with restrained vein');
+  actsMod.stepSpecialStates(clawd, clawd.sulkUntil + 10, 50);
+  assert.equal(clawd.sulkUntil, 0, 'sulk self-heals cleanly after cooldown');
+
+  // 4) Right-click character-flavored feed + nearby GPT Dragon spectator trotting over!
+  const dragon = physicsMod.createPetEntity('roam-dragon', 'dragon', 910, 800, { ledge: compLedge, now });
+  const feedRes = actsMod.handleRandomFeed(clawd, [clawd, dragon], terrain, physicsMod, now + 5000, 20);
+  assert.ok(actsMod.AI_PERSONAS.clawd.feedPool.includes(feedRes.dish), `Claude feed dish=${feedRes.dish} must come from Claude pool`);
+  assert.equal(feedRes.spectators, 1, 'nearby GPT Dragon watches feeding');
+  assert.equal(dragon.state, physicsMod.STATES.WALK_LEDGE, 'GPT Dragon enthusiastically trots closer on same ledge to watch');
+
+  // 5) Rapid drag shake & hard landing trigger orbiting dizzy stars
+  assert.equal(actsMod.trackDragShake(cat, 260, now + 6000), false);
+  assert.equal(actsMod.trackDragShake(cat, -260, now + 6120), false);
+  assert.equal(actsMod.trackDragShake(cat, 260, now + 6240), false);
+  assert.equal(actsMod.trackDragShake(cat, -260, now + 6360), true, '3 rapid direction flips trigger dizzy stars');
+  assert.ok(cat.dizzyUntil > now + 6360);
+  actsMod.stepSpecialStates(cat, now + 6500, 30);
+  assert.equal(cat.pose, 'worry');
+  assert.equal(actsMod.triggerImpactDizzy(whale, 520, now + 7000), true, 'hard landing vy>=420 triggers dizzy stars');
+
+  // 6) DeepSeek 3-stage Deep Thinking chain: stage 1 dots -> stage 2 idea lightbulb -> stage 3 whaleSpout!
+  whale.dizzyUntil = 0; whale.state = physicsMod.STATES.IDLE;
+  whale.deepThink = { stage: 1, nextAt: now + 8000 };
+  actsMod.stepSpecialStates(whale, now + 8010, 40);
+  assert.equal(whale.deepThink.stage, 2);
+  assert.ok(whale.ideaUntil > now + 8010, 'DeepSeek stage 2 flashes idea lightbulb');
+  actsMod.stepSpecialStates(whale, whale.deepThink.nextAt + 10, 45);
+  assert.equal(whale.deepThink.stage, 3);
+  assert.equal(whale.pose, 'whaleSpout', 'DeepSeek stage 3 erupts in triumphant whaleSpout');
+
+  // 7) Dual-pet encounter greeting & stacking micro-expressions
+  const a = physicsMod.createPetEntity('roam-dragon', 'dragon', 500, 800, { ledge: compLedge, now });
+  const b = physicsMod.createPetEntity('roam-clawd', 'clawd', 560, 800, { ledge: compLedge, now });
+  let greeted = 0;
+  for (let i = 0; i < 40 && !greeted; i++) {
+    a.lastGreetAt = 0; b.lastGreetAt = 0; a.poseUntil = 0; b.poseUntil = 0;
+    greeted = actsMod.stepSocialMicroScenes([a, b], terrain, physicsMod, now + 30000 + i * 100, 60);
+  }
+  assert.equal(greeted, 1, 'nearby GPT Dragon and Claude Crab greet each other');
+  assert.equal(a.pose, 'chatGreet');
+  const holder = physicsMod.createPetEntity('roam-clawd', 'clawd', 700, 800, { ledge: compLedge, now });
+  const rider = physicsMod.createPetEntity('roam-cat', 'cat', 700, 770, { ledge: compLedge, now });
+  rider.stackedOn = holder.id;
+  actsMod.stepSocialMicroScenes([holder, rider], terrain, physicsMod, now + 40000, 70);
+  assert.equal(holder.sym, 'sweat', 'stacked holder shows effort sweat');
+  assert.equal(rider.pose, 'wave', 'stacked rider waves playfully');
+
+  // 8) Cursor curiosity: nearby stationary cursor tracks eyeScan & tilts head
+  const curiousCat = physicsMod.createPetEntity('roam-cat', 'cat', 600, 500, { ledge: textLedge, now });
+  actsMod.stepCursorCuriosity([curiousCat], { x: 675, y: 490, movedAt: now + 50000 }, now + 50600, 80);
+  assert.ok(curiousCat.eyeScan === 1 || curiousCat.pose === 'tilt', 'nearby cursor triggers eyeScan tracking or curious head tilt');
+
+  // 9) Custom 3px pixel overlays paint cleanly onto canvas without throwing
+  let rectsPainted = 0;
+  const mockCtx = { save() {}, restore() {}, fillRect() { rectsPainted++; }, fillStyle: '', globalAlpha: 1 };
+  const overlayPet = physicsMod.createPetEntity('roam-whale', 'whale', 600, 500, { ledge: textLedge, now });
+  overlayPet.state = physicsMod.STATES.SLEEP_ON_LINE;
+  overlayPet.blushUntil = now + 90000;
+  overlayPet.bubblePopUntil = now + 90000;
+  overlayPet.dizzyUntil = now + 90000;
+  overlayPet.ideaStartAt = now + 59000;
+  overlayPet.ideaUntil = now + 90000;
+  overlayPet.deepThink = { stage: 1, nextAt: now + 90000 };
+  assert.equal(actsMod.hasActiveOverlay(overlayPet, now + 60000), true);
+  actsMod.drawCustomOverlays(mockCtx, overlayPet, now + 60000);
+  assert.ok(rectsPainted >= 20, `expected crisp 3px pixel overlay rects painted, got ${rectsPainted}`);
+
+  // 10) Late-night sleep bias & 22:00 detection
+  const lateNightTs = new Date('2026-12-21T23:30:00+08:00').getTime();
+  assert.equal(actsMod.isLateNight(lateNightTs), true);
+  assert.ok(actsMod.getSleepBias(whale, lateNightTs).probBonus > 0.1);
+
+  // 11) New Chat Home Screen regression: findActiveComposer MUST prefer inner .surface-composer-card (y=840)
+  // over outer [data-testid="agent-input-box"] wrapper (y=798 containing [本机][不关联项目] toolbar) so pets never float in mid-air!
+  const innerCard = {
+    hidden: false, isConnected: true, closest: () => null,
+    getBoundingClientRect: () => ({ left: 400, top: 840, right: 1280, bottom: 904, width: 880, height: 64 }),
+  };
+  const outerBox = {
+    hidden: false, isConnected: true, closest: () => null,
+    querySelector: (s) => (s === '.surface-composer-card' ? innerCard : null),
+    getBoundingClientRect: () => ({ left: 400, top: 798, right: 1280, bottom: 904, width: 880, height: 106 }),
+  };
+  const homeDoc = {
+    querySelectorAll: (sel) => {
+      if (sel === '[data-testid="agent-input-box"] .surface-composer-card') return [innerCard];
+      if (sel === '.surface-composer-card') return [innerCard];
+      if (sel === '[data-testid="agent-input-box"]') return [outerBox];
+      if (sel.includes('agent-input-box') && sel.includes('surface-composer-card')) return [outerBox, innerCard]; // DOM parent-first order!
+      return [];
+    },
+    querySelector: (sel) => {
+      if (sel === '[data-testid="agent-input-box"] .surface-composer-card' || sel === '.surface-composer-card') return innerCard;
+      if (sel === '[data-testid="agent-input-box"]') return outerBox;
+      return null;
+    },
+  };
+  const homeWin = { innerWidth: 1470, innerHeight: 920, getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', borderTopLeftRadius: '12px' }) };
+  const activeComp = viewClipMod.findActiveComposer(homeDoc, homeWin, null);
+  assert.equal(activeComp?.el, innerCard, 'findActiveComposer must pick inner .surface-composer-card, never outer agent-input-box wrapper');
+  assert.equal(activeComp?.rect?.top, 840, 'composer roof must sit pixel-flush at y=840 instead of floating 42px above at y=798');
+
+  // 12) Redesigned PrismPet Atelier Dock Mascot Tab: 4-AI squad cards, remote pet/feed, collapsible brain & quick guide!
+  const dockTabMod = require(path.join(ROOT, 'vendor/prism-dock/dock-tab-mascot.js'));
+  const mkNode = (tag) => {
+    const attrs = new Map(), ls = new Map(), children = [];
+    const n = {
+      tagName: String(tag || 'div').toUpperCase(), className: '', textContent: '', value: '', hidden: false, disabled: false, style: {}, children, parentNode: null,
+      classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, toggle(c, f) { if (f === undefined) { if (this._s.has(c)) this._s.delete(c); else this._s.add(c); } else if (f) this._s.add(c); else this._s.delete(c); }, contains(c) { return this._s.has(c); } },
+      setAttribute(k, v) { attrs.set(k, String(v)); }, getAttribute(k) { return attrs.get(k) ?? null; }, removeAttribute(k) { attrs.delete(k); },
+      addEventListener(t, f) { ls.set(t, f); }, removeEventListener(t) { ls.delete(t); },
+      appendChild(c) { if (c) { c.parentNode = n; children.push(c); } return c; },
+      click() { ls.get('click')?.({ stopPropagation() {}, preventDefault() {} }); },
+      querySelector(sel) {
+        const m = sel.match(/^\[([^=\]]+)="([^"]+)"\]$/);
+        const dfs = (x) => {
+          for (const c of x.children || []) {
+            if (m && c.getAttribute?.(m[1]) === m[2]) return c;
+            const f = dfs(c); if (f) return f;
+          }
+          return null;
+        };
+        return dfs(n);
+      },
+    };
+    return n;
+  };
+  const uiKit = {
+    clr(el) { el.children.length = 0; },
+    mk(_x, tag, props = {}, kids = []) {
+      const el = mkNode(tag);
+      for (const [k, v] of Object.entries(props || {})) {
+        if (k === 'class') el.className = v;
+        else if (k === 'text') el.textContent = v;
+        else if (k === 'style') Object.assign(el.style, v);
+        else if (k === 'on') for (const [ev, fn] of Object.entries(v)) el.addEventListener(ev, fn);
+        else if (k === 'value' || k === 'hidden' || k === 'disabled') el[k] = v;
+        else el.setAttribute(k, v);
+      }
+      for (const c of kids || []) el.appendChild(c);
+      return el;
+    },
+    section(_x, o) {
+      const s = mkNode('section');
+      for (const [k, v] of Object.entries(o.attrs || {})) s.setAttribute(k, v);
+      for (const c of o.children || []) s.appendChild(c);
+      return s;
+    },
+  };
+  const patches = [], remoteActs = [];
+  const hostEl = mkNode('div');
+  const dockCtx = {
+    lang: 'zh-CN', uiKit,
+    state: { config: { language: 'zh-CN', mascot: 'quad', mascotRoam: 'on', mascotBrain: 'auto' } },
+    win: { __agPrismMascotRoam: { getStatus: () => ({ status: 'roaming', petCount: 4 }), interactPet: (k, a) => { remoteActs.push(`${k}:${a}`); return true; } } },
+    patchConfig: (p) => { patches.push(p); Object.assign(dockCtx.state.config, p); },
+    t: (k) => k, toast: () => {},
+  };
+  dockTabMod.render(hostEl, dockCtx);
+  assert.ok(hostEl.querySelector('[data-testid="prism-mascot-card-clawd"]'), 'Claude card renders');
+  assert.ok(hostEl.querySelector('[data-testid="prism-mascot-card-cat"]'), 'Gemini card renders');
+  assert.ok(hostEl.querySelector('[data-testid="prism-mascot-card-dragon"]'), 'GPT card renders');
+  assert.ok(hostEl.querySelector('[data-testid="prism-mascot-card-whale"]'), 'DeepSeek card renders');
+  // Remote feed button calls interactPet('whale', 'feed') cleanly!
+  hostEl.querySelector('[data-testid="prism-mascot-feed-whale"]').click();
+  assert.deepEqual(remoteActs, ['whale:feed']);
+  // Quick guide toggles open/closed
+  const guideBody = hostEl.querySelector('[data-testid="prism-mascot-guide-body"]');
+  assert.equal(guideBody.hidden, true);
+  hostEl.querySelector('[data-testid="prism-mascot-guide-toggle"]').click();
+  assert.equal(guideBody.hidden, false);
+  // Collapsible LLM box hides when switched to local mode
+  const llmBox = hostEl.querySelector('[data-testid="prism-mascot-brain-llm-box"]');
+  assert.equal(llmBox.hidden, false);
+  hostEl.querySelector('[data-seg-val="local"]').click();
+  assert.equal(llmBox.hidden, true);
+
+  // 13) Visually-hidden .sr-only accessibility headings (<h5 class="sr-only">用户消息</h5>, 1x1px clip:rect(0,0,0,0)) MUST NEVER produce phantom ledges!
+  const srHeading = {
+    tagName: 'H5', className: 'sr-only select-none m-0',
+    closest: (s) => (s.includes('.sr-only') ? srHeading : null),
+    getBoundingClientRect: () => ({ left: 404, top: 317, right: 405, bottom: 318, width: 1, height: 1 }),
+  };
+  const clipZeroHeading = {
+    tagName: 'H6', className: 'visually-hidden',
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 404, top: 482, right: 405, bottom: 483, width: 1, height: 1 }),
+  };
+  const srTextNodes = [
+    { nodeValue: '用户消息', parentElement: srHeading },
+    { nodeValue: '正在执行', parentElement: clipZeroHeading },
+  ];
+  let wIdx = 0;
+  const fakeMsg = { getAttribute: () => 'user-message', querySelectorAll: () => [] };
+  const fakeVp = {
+    hidden: false, isConnected: true,
+    querySelectorAll: (s) => (s.includes('user-message') ? [fakeMsg] : []),
+    getBoundingClientRect: () => ({ left: 380, top: 40, right: 1380, bottom: 760, width: 1000, height: 720 }),
+  };
+  const fakeSrDoc = {
+    querySelectorAll: (s) => (s.includes('autoscroll-viewport') ? [fakeVp] : []),
+    querySelector: () => null,
+    createRange: () => ({ selectNodeContents() {}, getClientRects: () => [{ left: 404, top: 317, right: 460, bottom: 339, width: 56, height: 22 }] }),
+    createTreeWalker: () => ({ nextNode: () => (wIdx < srTextNodes.length ? srTextNodes[wIdx++] : null) }),
+  };
+  const fakeSrWin = {
+    innerWidth: 1470, innerHeight: 920,
+    getComputedStyle: (el) => el === clipZeroHeading
+      ? { display: 'block', visibility: 'visible', opacity: '1', clip: 'rect(0px, 0px, 0px, 0px)', fontSize: '14px', lineHeight: '22px' }
+      : { display: 'block', visibility: 'visible', opacity: '1', fontSize: '14px', lineHeight: '22px' },
+  };
+  const srLedges = terrainMod.scanTerrain(fakeSrDoc, fakeSrWin).textLedges;
+  assert.equal(srLedges.length, 0, `sr-only / 1x1 visually-hidden headings must produce 0 ledges (got ${srLedges.length})`);
+
+  // 13b) Regression: inline <code> text line inside full-width <li> (or <pre> text line) MUST NOT stretch x2 to anchorEl.right in resolveAnchorPosition!
+  const fakeLi = { isConnected: true, tagName: 'LI', getBoundingClientRect: () => ({ left: 428, top: 549, right: 1356, bottom: 597, width: 928, height: 48 }) };
+  const inlineCodeLine = { id: 'ln-code', kind: 'code', isBlockBox: false, x1: 428, x2: 1022.9, y: 576.2, spanWidth: 594.9, offsetXInAnchor: 0, offsetYInAnchor: 27.2, anchorEl: fakeLi };
+  const resolvedLine = terrainMod.resolveAnchorPosition(inlineCodeLine);
+  assert.equal(resolvedLine.x2, 1022.9, `inline code text line must keep exact glyph x2=1022.9, never stretch to li.right=1356 (got ${resolvedLine.x2})`);
+  const blockCodeBox = { id: 'blk-pre', kind: 'code', isBlockBox: true, x1: 432, x2: 1352, y: 549, spanWidth: 920, offsetXInAnchor: 4, offsetYInAnchor: 0, anchorEl: fakeLi };
+  assert.equal(terrainMod.resolveAnchorPosition(blockCodeBox).x2, 1352, 'real block <pre> top border still tracks live container width');
+
+  // 14) Recall physics regression (exact video fix):
+  // a) Recalled pet falling MUST land physically on solid text lines (zero ghosting through text!)
+  // b) Recalled pet on right user bubble walks left toward reply text first instead of diving 600px!
+  // c) Sidebar pet high up with no chat line across divider descends inside sidebar instead of 600px diagonal flight!
+  const userBub = { id: 'ub', kind: 'bubble', paneId: 'chat', inViewport: true, x1: 1020, x2: 1260, y: 200, scale: 1 };
+  const reply1 = { id: 'r1', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 840, y: 265, scale: 0.8 };
+  const reply2 = { id: 'r2', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 1240, y: 340, scale: 0.8 };
+  const recComp = { id: 'comp', kind: 'composer', paneId: 'chat', inViewport: false, x1: 420, x2: 1280, y: 800, scale: 1 };
+  const sbTop = { id: 'sb1', kind: 'textLine', paneId: 'sidebar', inViewport: true, x1: 20, x2: 240, y: 180, scale: 0.8 };
+  const sbMid = { id: 'sb2', kind: 'textLine', paneId: 'sidebar', inViewport: true, x1: 20, x2: 240, y: 240, scale: 0.8 };
+  const recT = {
+    winW: 1470, winH: 920,
+    panes: [{ id: 'sidebar', rect: { left: 0, top: 0, right: 279, bottom: 920 } }, { id: 'chat', rect: { left: 280, top: 0, right: 1470, bottom: 920 } }],
+    dividers: [{ id: 'div-sc', leftPane: 'sidebar', rightPane: 'chat', x: 279, y1: 44, y2: 916 }],
+    composerLedge: recComp,
+    textLedges: [sbTop, userBub, sbMid, reply1, reply2],
+    ledges: [recComp, sbTop, userBub, sbMid, reply1, reply2],
+  };
+  const crabTop = physicsMod.createPetEntity('roam-clawd', 'clawd', 1180, 200, { ledge: userBub, now });
+  crabTop.recalled = true; crabTop.recallTargetX = 1200; crabTop.recallReactUntil = 0;
+  eventsMod.stepRecallHoming(crabTop, recT, physicsMod, panesMod, stackMod, now + 100);
+  assert.equal(crabTop.state, physicsMod.STATES.WALK_LEDGE, 'recalled crab on right bubble walks left toward reply text first');
+  assert.ok(crabTop.walkTargetX < 1100, `expected leftward walk toward reply text, got ${crabTop.walkTargetX}`);
+  // Falling while recalled MUST land on solid reply2 (y=340), NOT ghost through to y=800!
+  crabTop.state = physicsMod.STATES.FALL_GLIDE; crabTop.ledge = null; crabTop.x = 1100; crabTop.y = 335; crabTop.vx = 0; crabTop.vy = 120;
+  physicsMod.stepPet(crabTop, 0.05, recT, () => null, [crabTop], { now: now + 200 });
+  assert.equal(crabTop.ledge, reply2, 'recalled falling pet must land on solid text line reply2 without ghosting through');
+  // Sidebar pet at y=180 (no chat line at y=180 near divider) hops down to sbMid (y=240) instead of diagonally flying to comp (y=800)!
+  const sbPet = physicsMod.createPetEntity('roam-cat', 'cat', 228, 180, { ledge: sbTop, now });
+  sbPet.paneId = 'sidebar'; sbPet.recalled = true; sbPet.recallTargetX = 1150; sbPet.recallReactUntil = 0;
+  eventsMod.stepRecallHoming(sbPet, recT, physicsMod, panesMod, stackMod, now + 300);
+  assert.notEqual(sbPet.state, 'SQUEEZE_DIVIDER', 'high sidebar pet must NOT diagonally squeeze 620px down to composer');
+  assert.equal(sbPet.jump?.targetLedge, sbMid, 'high sidebar pet hops down 1-2 sidebar lines first');
+
+  // 15) Brisk recall + isolated "just now" empty-air descent (Plan 1 kitty leap-off + Plan 2 wall pole-slide, random mix, NEVER stuck!)
+  const justNowLedge = { id: 'just-now', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 720, x2: 790, y: 360, scale: 0.8 };
+  const airT = {
+    winW: 1470, winH: 920,
+    panes: [{ id: 'sidebar', rect: { left: 0, top: 0, right: 279, bottom: 920 } }, { id: 'chat', rect: { left: 280, top: 0, right: 1470, bottom: 920 } }],
+    dividers: [{ id: 'div-sc', leftPane: 'sidebar', rightPane: 'chat', x: 279, y1: 44, y2: 916 }],
+    composerLedge: recComp,
+    textLedges: [justNowLedge],
+    ledges: [recComp, justNowLedge],
+  };
+  // 15a) Plan 1: Far from walls on isolated "just now" -> kitty leap-off (vy = -95) + dropIgnoreLedge prevents self-catch -> lands cleanly on composer with soft jelly settle!
+  const stuckPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 755, 360, { ledge: justNowLedge, now });
+  stuckPet.recalled = true; stuckPet.recallTargetX = 1180; stuckPet.recallReactUntil = 0;
+  eventsMod.stepRecallHoming(stuckPet, airT, physicsMod, panesMod, stackMod, now + 400);
+  assert.equal(stuckPet.state, physicsMod.STATES.FALL_GLIDE, 'isolated just-now pet leaps off into brisk recall drop');
+  assert.ok(stuckPet.vy < 0, `kitty leap-off must start with small upward hop (got vy=${stuckPet.vy})`);
+  assert.equal(stuckPet.dropIgnoreLedge, justNowLedge, 'must record dropIgnoreLedge so it never re-catches just-now on frame 1');
+  assert.equal(stuckPet.recoilSettle, 1, 'schedules soft jelly settle on touchdown');
+  for (let s = 0; s < 140 && stuckPet.state === physicsMod.STATES.FALL_GLIDE; s++) {
+    physicsMod.stepPet(stuckPet, 0.02, airT, () => null, [stuckPet], { now: now + 420 + s * 20 });
+  }
+  assert.equal(stuckPet.ledge, recComp, 'isolated just-now pet MUST fall cleanly past just-now and land on composer (never stuck!)');
+  assert.equal(stuckPet.jellyPop?.mode, 'recoil', 'touchdown plays soft jelly settle');
+
+  // 15b) Plan 2: Near left chat divider (x=360, dist=80px <= 210) -> can trigger wall pole-slide (dir: 1) & leap cleanly onto composer!
+  const origRand = Math.random;
+  try {
+    Math.random = () => 0.1; // Force Plan 2 branch (< 0.48)
+    const wallEdgeLedge = { id: 'edge-line', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 310, x2: 460, y: 360, scale: 0.8 };
+    const slideT = { ...airT, textLedges: [wallEdgeLedge], ledges: [recComp, wallEdgeLedge] };
+    const slidePet = physicsMod.createPetEntity('roam-cat', 'cat', 360, 360, { ledge: wallEdgeLedge, now });
+    slidePet.recalled = true; slidePet.recallTargetX = 1140; slidePet.recallReactUntil = 0;
+    eventsMod.stepRecallHoming(slidePet, slideT, physicsMod, panesMod, stackMod, now + 600);
+    assert.equal(slidePet.recallWallPlan?.dir, 1, 'near-wall pet can trigger Plan 2 downward pole-slide');
+    assert.equal(slidePet.state, physicsMod.STATES.RECALL_COMPOSER, 'hops onto nearest side divider/wall to start pole-slide');
+    // Finish wall-attach hop -> enters CLIMB_WALL sliding DOWN (climbDir = +1) at brisk 215 px/s!
+    physicsMod.stepPet(slidePet, 0.02, slideT, () => null, [slidePet], { now: now + 900 });
+    assert.equal(slidePet.state, physicsMod.STATES.CLIMB_WALL);
+    assert.equal(slidePet.climbDir, 1, 'pole-slide immediately slides downward (dir: +1)');
+    const yBefore = slidePet.y;
+    for (let s = 0; s < 120 && slidePet.state === physicsMod.STATES.CLIMB_WALL; s++) {
+      const tStep = now + 920 + s * 20;
+      physicsMod.stepPet(slidePet, 0.02, slideT, () => null, [slidePet], { now: tStep });
+      eventsMod.stepRecallHoming(slidePet, slideT, physicsMod, panesMod, stackMod, tStep);
+    }
+    assert.ok(slidePet.y > yBefore + 250, 'brisk pole-slide descends along wall');
+    assert.equal(slidePet.state, physicsMod.STATES.RECALL_COMPOSER, 'leaps cleanly onto composer once near comp.y - 54');
+    assert.equal(slidePet.jump?.targetLedge, recComp);
+  } finally {
+    Math.random = origRand;
+  }
+
+  // 15c) Recall walk speed is brisker than normal strolling (285 vs 36 px/s) & DeepSeek whale uses smooth water-bob without sit-up breath!
+  const briskPet = physicsMod.createPetEntity('roam-whale', 'whale', 600, 800, { ledge: recComp, now });
+  briskPet.recalled = true; briskPet.recallTargetX = 1000; briskPet.state = physicsMod.STATES.WALK_LEDGE; briskPet.walkTargetX = 1000;
+  physicsMod.stepPet(briskPet, 0.05, airT, () => null, [briskPet], { now: now + 1200 });
+  assert.ok(briskPet.x >= 611, `brisk recall walk must move >= 11px in 50ms (~285 px/s, moved ${(briskPet.x - 600).toFixed(1)}px)`);
+
+  // 15d) Anti-ping-pong regression: recalled pet on short left-side line (x:404..530) with unreachable far-right bubble below (x:750..1350)
+  // and left wall at x=298 MUST NOT pace left<->right forever; must cleanly attach to wall (Plan 2) or leap off (Plan 1) and descend!
+  const shortLeft = { id: 'files-row', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 404, x2: 530, y: 188, scale: 0.8 };
+  const farRightBub = { id: 'far-bub', kind: 'bubble', paneId: 'chat', inViewport: true, x1: 750, x2: 1350, y: 260, scale: 1 };
+  const pingT = {
+    winW: 1470, winH: 920,
+    vpRect: { left: 298, top: 44, right: 1470, bottom: 800, width: 1172, height: 756 },
+    panes: [{ id: 'sidebar', rect: { left: 0, top: 0, right: 297, bottom: 920 } }, { id: 'chat', rect: { left: 298, top: 0, right: 1470, bottom: 920 } }],
+    dividers: [{ id: 'div-sc', leftPane: 'sidebar', rightPane: 'chat', x: 297.5, y1: 44, y2: 916 }],
+    composerLedge: recComp,
+    textLedges: [shortLeft, farRightBub],
+    ledges: [recComp, shortLeft, farRightBub],
+  };
+  try {
+    Math.random = () => 0.1; // Force Plan 2 near left wall
+    const dr = physicsMod.createPetEntity('roam-dragon', 'dragon', 495, 188, { ledge: shortLeft, now });
+    dr.recalled = true; dr.recallTargetX = 1180; dr.recallReactUntil = 0;
+    let walkedLeft = false, attachedWall = false;
+    for (let s = 0; s < 160; s++) {
+      const tStep = now + 1500 + s * 20;
+      physicsMod.stepPet(dr, 0.02, pingT, () => null, [dr], { now: tStep });
+      eventsMod.stepRecallHoming(dr, pingT, physicsMod, panesMod, stackMod, tStep);
+      if (dr.state === physicsMod.STATES.WALK_LEDGE && dr.walkTargetX < 430) walkedLeft = true;
+      if (dr.state === physicsMod.STATES.CLIMB_WALL) { attachedWall = true; break; }
+    }
+    assert.equal(walkedLeft, true, 'dragon walks briskly to left edge toward divider wall');
+    assert.equal(attachedWall, true, 'dragon immediately attaches to wall and pole-slides down without ping-ponging back right!');
+  } finally {
+    Math.random = origRand;
+  }
+
+  // 15e) Composer charged first-leap (relaxed 230px gap + 280ms crouch anticipation):
+  // Pet on composer (y=803) can reach bottom chat text 185px above (y=618) with visible crouch-charge squish, then spring up!
+  const bottomChatLine = { id: 'bot-ln', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 1180, y: 618, scale: 0.78 };
+  const gapT = {
+    winW: 1470, winH: 920,
+    vpRect: { left: 298, top: 44, right: 1470, bottom: 800, width: 1172, height: 756 },
+    composerLedge: { id: 'comp', kind: 'composer', paneId: 'chat', inViewport: false, x1: 404, x2: 1364, y: 803, scale: 1 },
+    textLedges: [bottomChatLine], ledges: [bottomChatLine],
+  };
+  const jumper = physicsMod.createPetEntity('roam-cat', 'cat', 760, 803, { ledge: gapT.composerLedge, now });
+  const okLaunch = physicsMod.navigateToLedge(jumper, bottomChatLine, 760, now + 2000, { terrain: gapT });
+  assert.equal(okLaunch, true, 'composer pet can reach bottom chat line 185px above (<= 230px relaxed gap)');
+  assert.equal(jumper.jump?.chargeMs, 280, 'tall first leap (>115px) arms 280ms crouch charge-up');
+  assert.equal(jumper.jump?.launched, false);
+  // Halfway through charge-up -> crouched flat on composer & boundary jelly does NOT erase crouch!
+  physicsMod.stepPet(jumper, 0.02, gapT, () => null, [jumper], { now: now + 2160 });
+  panesMod.evalUniversalBoundaryJelly(jumper, 760, 803, [{ id: 'b', axis: 'h', y: 700, x1: 400, x2: 1200 }], now + 2160);
+  assert.equal(jumper.y, 803, 'feet stay planted on composer during crouch charge-up');
+  assert.ok(jumper.jellySx > 1.14 && jumper.jellySy < 0.84, `pet crouches wide/low while charging (${jumper.jellySx.toFixed(2)}x${jumper.jellySy.toFixed(2)})`);
+  // Past chargeMs -> uncoils and launches upward!
+  physicsMod.stepPet(jumper, 0.02, gapT, () => null, [jumper], { now: now + 2400 });
+  assert.equal(jumper.jump?.launched, true);
+  assert.ok(jumper.y < 780, `pet launches upward off composer after charge-up (y=${jumper.y.toFixed(1)})`);
+  // Completes landing cleanly on bottomChatLine
+  physicsMod.stepPet(jumper, 0.02, gapT, () => null, [jumper], { now: now + 2950 });
+  assert.equal(jumper.ledge, bottomChatLine);
+
+  // 15f) Wide-screen bidirectional cross-pane squeeze (divX=297.5, centered chat x1=408 -> 124.5px gap!):
+  // Chat pet at leftmost edge (x=422) can jelly-squeeze into sidebar, AND sidebar pet can squeeze back into chat!
+  const wideSbLedge = { id: 'wsb', kind: 'sidebar', paneId: 'sidebar', inViewport: true, x1: 20, x2: 291, y: 420, scale: 0.78 };
+  const wideChatLedge = { id: 'wch', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 408, x2: 1180, y: 420, scale: 0.78 };
+  const wideCrossT = {
+    winW: 1470, winH: 920,
+    panes: [{ id: 'sidebar', rect: { left: 0, top: 0, right: 297, bottom: 920 } }, { id: 'chat', rect: { left: 298, top: 0, right: 1470, bottom: 920 } }],
+    dividers: [{ id: 'div-sc', leftPane: 'sidebar', rightPane: 'chat', x: 297.5, y1: 44, y2: 916 }],
+    textLedges: [wideSbLedge, wideChatLedge],
+  };
+  try {
+    Math.random = () => 0.1;
+    const goSbPet = physicsMod.createPetEntity('roam-cat', 'cat', 422, 420, { ledge: wideChatLedge, now });
+    assert.equal(panesMod.tryCrossPaneSqueeze(goSbPet, wideCrossT, physicsMod, now + 3000), true, 'chat pet at wide-screen left edge (124.5px from divider) can jelly-squeeze into sidebar');
+    assert.equal(goSbPet.state, 'SQUEEZE_DIVIDER');
+    const backChatPet = physicsMod.createPetEntity('roam-cat', 'cat', 274, 420, { ledge: wideSbLedge, now });
+    backChatPet.paneId = 'sidebar';
+    assert.equal(panesMod.tryCrossPaneSqueeze(backChatPet, wideCrossT, physicsMod, now + 3100), true, 'sidebar pet can jelly-squeeze back into centered chat (111px margin)');
+    assert.equal(backChatPet.state, 'SQUEEZE_DIVIDER');
+    // Pet far on the right side of chat (x=960) MUST still be blocked from cross-screen squeeze!
+    const farChatPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 960, 420, { ledge: wideChatLedge, now });
+    assert.equal(panesMod.tryCrossPaneSqueeze(farChatPet, wideCrossT, physicsMod, now + 3200), false, 'far-right chat pet must NOT cross-screen squeeze into sidebar');
+  } finally {
+    Math.random = origRand;
+  }
+  const clientSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'mascot-roam', 'mascot-roam-client.js'), 'utf8');
+  const stylesSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'mascot-roam', 'mascot-roam-styles.js'), 'utf8');
+  assert.ok(stylesSrc.includes("pet.kind !== 'whale' && tickIdx % 20 >= 10"), 'original 1s/1s breath preserved for non-whale pets while suppressing whale sit-up squash');
+  assert.ok(clientSrc.includes('whaleBob') && clientSrc.includes('2000'), 'DeepSeek whale uses smooth 2s oceanic float bob');
+  assert.ok(clientSrc.includes('ag-prism:roam-state-changed') && clientSrc.includes('llmBackoffUntil'), 'client broadcasts live roam state changes and backs off offline Tier 2 probes');
+});
+
+test('In-chat image borders, 4-edge jelly crossing, photo-op sticker drop, ambient tint, edge peek & 4-AI gallery acts', () => {
+  const now = 3_000_000;
+  // 1) Scanning visible chat images: accepts content img (280x180) & 64x64 thumbnail, skips 32x32 avatar & composer img
+  const mkImg = (rect, extra = {}) => ({
+    tagName: 'IMG', complete: true, naturalWidth: rect.width, alt: extra.alt || '', className: extra.cls || '',
+    hidden: false, isConnected: true,
+    closest: (sel) => (extra.inComposer && sel.includes('agent-input-box') ? {} : null),
+    getBoundingClientRect: () => rect,
+  });
+  const mainImg = mkImg({ left: 460, top: 240, right: 740, bottom: 420, width: 280, height: 180 });
+  const thumbImg = mkImg({ left: 780, top: 260, right: 844, bottom: 324, width: 64, height: 64 });
+  const tinyAvatar = mkImg({ left: 410, top: 240, right: 442, bottom: 272, width: 32, height: 32 }, { alt: 'avatar' });
+  const compImg = mkImg({ left: 500, top: 820, right: 580, bottom: 890, width: 80, height: 70 }, { inComposer: true });
+  const vpRect = { left: 320, top: 50, right: 1360, bottom: 780, width: 1040, height: 730 };
+  const fakeVp = { querySelectorAll: (s) => (s.includes('img') ? [mainImg, thumbImg, tinyAvatar, compImg] : []), scrollLeft: 0, scrollTop: 0 };
+  const fakeDoc = { createElement: () => null };
+  const fakeWin = { getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) };
+  const panes = [{ id: 'chat', el: fakeVp, rect: vpRect, scrollEl: fakeVp, scrollRect: vpRect }];
+
+  const scan = mediaMod.collectImageFrames(fakeDoc, fakeWin, panes, fakeVp, vpRect, null, [], terrainMod.computeScaleForLedge);
+  assert.equal(scan.frames.length, 2, 'must accept 280x180 + 64x64 content images and filter 32x32 avatar + composer attachment');
+  assert.equal(scan.topLedges.length, 2);
+  assert.equal(scan.topLedges[0].kind, 'imageTop');
+  assert.equal(scan.topLedges[0].y, 240);
+  assert.equal(scan.frames[0].floorLedge.kind, 'imageFloor');
+  assert.equal(scan.frames[0].floorLedge.y, 418);
+  assert.equal(scan.boundaries.length, 8, 'each image registers all 4 edges (v/v/h/h) as jelly-squeeze boundaries');
+
+  // 2) Feature 1A: Crossing an image border triggers jellyPop + pixel water ripple droplets!
+  const crossPet = physicsMod.createPetEntity('roam-cat', 'cat', 560, 250, { now });
+  const crossed = panesMod.evalUniversalBoundaryJelly(crossPet, 560, 232, scan.boundaries, now + 50);
+  assert.equal(crossed, true, 'crossing image top border triggers universal jelly boundary');
+  assert.equal(crossPet.jellyPop?.axis, 'h');
+  assert.ok(crossPet.imgRippleUntil > now + 50, 'crossing image border triggers water-ripple droplets');
+
+  const mediaTerrain = {
+    winW: 1440, winH: 900, panes, boundaries: scan.boundaries, imageFrames: scan.frames,
+    textLedges: [...scan.topLedges],
+    ledges: [...scan.topLedges, { id: 'comp', kind: 'composer', paneId: 'chat', x1: 420, x2: 1260, y: 800, scale: 1 }],
+    composerLedge: { id: 'comp', kind: 'composer', paneId: 'chat', x1: 420, x2: 1260, y: 800, scale: 1 },
+  };
+
+  // 3) Feature 2C (2B + 2A): Dropping pet ON top border does NOT sticker-freeze; dropping INSIDE triggers 3.6s Photo-Op Freeze + flash, then drops onto imageFloor!
+  const topDropPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 580, 240, { now });
+  assert.equal(mediaMod.tryHandleImageDrop(topDropPet, mediaTerrain, 0, 0, now + 100), false, 'dropping on top border keeps normal top-border landing');
+
+  const photoPet = physicsMod.createPetEntity('roam-dragon', 'dragon', 600, 330, { now });
+  assert.equal(mediaMod.tryHandleImageDrop(photoPet, mediaTerrain, 10, 10, now + 120), true, 'dropping inside image triggers sticker photo-op freeze');
+  assert.ok(photoPet.imagePhoto && photoPet.imagePhoto.until === now + 120 + 3600);
+  assert.ok(photoPet.photoFlashUntil > now + 120, 'photo-op triggers 3px camera flash');
+  assert.equal(photoPet.pose, 'cheerSticks', 'GPT dragon strikes cheerSticks photo pose');
+  // Advance past photo-op freeze -> gently drops onto imageFloor!
+  mediaMod.stepPetMedia(photoPet, 0.02, mediaTerrain, physicsMod, null, now + 4000);
+  assert.equal(photoPet.imagePhoto, null);
+  assert.equal(photoPet.state, physicsMod.STATES.FALL_GLIDE);
+  for (let s = 0; s < 80 && photoPet.state === physicsMod.STATES.FALL_GLIDE; s++) {
+    physicsMod.stepPet(photoPet, 0.02, mediaTerrain, () => null, [photoPet], { now: now + 4020 + s * 20 });
+  }
+  assert.equal(photoPet.ledge, scan.frames[0].floorLedge, 'pet gently settles onto image internal bottom floor after photo freeze');
+
+  // 4) Feature 3③: DeepSeek whale enters aquarium swim inside image with rising bubbles!
+  const whalePet = physicsMod.createPetEntity('roam-whale', 'whale', 560, 340, { now });
+  assert.equal(mediaMod.tryHandleImageDrop(whalePet, mediaTerrain, 0, 0, now + 200), true);
+  mediaMod.stepPetMedia(whalePet, 0.02, mediaTerrain, physicsMod, null, now + 4100);
+  assert.ok(whalePet.imageSwim, 'DeepSeek whale smoothly enters aquarium swim inside image');
+  const wx0 = whalePet.x;
+  mediaMod.stepPetMedia(whalePet, 0.05, mediaTerrain, physicsMod, null, now + 4200);
+  assert.notEqual(whalePet.x, wx0, 'swimming whale glides horizontally across image');
+  assert.ok(whalePet.swimBubblesUntil > now + 4200, 'swimming whale emits 3px pixel bubbles');
+
+  // 5) Feature 3①: Ambient image color sampling (dark -> luminous rim + brightness; bright -> soft shadow; fallback safe)
+  let drawnRgb = [20, 24, 38];
+  const colorDoc = {
+    createElement: () => ({
+      width: 16, height: 16,
+      getContext: () => ({
+        clearRect() {},
+        drawImage(el) { if (el?._rgb) drawnRgb = el._rgb; },
+        getImageData: () => {
+          const arr = new Uint8ClampedArray(16 * 16 * 4);
+          for (let i = 0; i < arr.length; i += 4) { arr[i] = drawnRgb[0]; arr[i + 1] = drawnRgb[1]; arr[i + 2] = drawnRgb[2]; arr[i + 3] = 255; }
+          return { data: arr };
+        },
+      }),
+    }),
+  };
+  const darkFrame = { ...scan.frames[0], el: { ...mainImg, _rgb: [20, 24, 38] } };
+  const brightFrame = { ...scan.frames[0], el: { ...mainImg, _rgb: [238, 232, 220] } };
+  const darkAmb = mediaMod.sampleImageAmbient(darkFrame, scan.frames[0], 560, 320, colorDoc);
+  const brightAmb = mediaMod.sampleImageAmbient(brightFrame, scan.frames[0], 560, 320, colorDoc);
+  assert.ok(darkAmb.filter.includes('brightness(1.08)'), `dark image area applies luminous rim (${darkAmb.filter})`);
+  assert.ok(brightAmb.filter.includes('drop-shadow(0 1px 3px'), `bright image area applies soft shadow (${brightAmb.filter})`);
+
+  // 6) Feature 3②: Edge Peek-a-Boo visual clip + pose preservation after WALK_LEDGE + cursor startle!
+  const peekPet = physicsMod.createPetEntity('roam-cat', 'cat', 480, 418, { ledge: scan.frames[0].floorLedge, now });
+  peekPet.inImageFrameId = scan.frames[0].id;
+  peekPet.imagePeek = { frameId: scan.frames[0].id, side: 'left', startAt: now, until: now + 5000 };
+  peekPet.pose = 'idle'; // Simulate WALK_LEDGE finishing and resetting pose to idle
+  mediaMod.stepPetMedia(peekPet, 0.02, mediaTerrain, physicsMod, null, now + 100);
+  assert.equal(peekPet.pose, 'peek', 'edge peek preserves peek pose after walking to image border');
+  const fakeNode = { canvas: { style: { filter: '', opacity: '', clipPath: '' } } };
+  mediaMod.applyPetMediaVisuals(peekPet, fakeNode, mediaTerrain, colorDoc);
+  assert.equal(fakeNode.canvas.style.opacity, '0.82');
+  assert.ok(fakeNode.canvas.style.clipPath.includes('inset(0px 0px 0px 26%)'), 'left edge peek clips body slightly behind frame edge');
+  // Move cursor close to peeking cat -> startled jump out!
+  mediaMod.stepPetMedia(peekPet, 0.02, mediaTerrain, physicsMod, { x: 495, y: 404, movedAt: now + 500 }, now + 520);
+  assert.equal(peekPet.imagePeek, null, 'cursor startle cancels edge peek');
+  assert.equal(peekPet.state, physicsMod.STATES.JUMP_ARC, 'startled pet hops out into open image');
+  assert.equal(peekPet.sym, 'bang');
+
+  // 7) Audit regressions:
+  // 7a) Top-border +-8px magnet snap lands cleanly on imageTop instead of dropping into photo-op mode
+  const snapPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 580, 245, { now });
+  assert.equal(mediaMod.tryHandleImageDrop(snapPet, mediaTerrain, 0, 0, now + 600, physicsMod), true);
+  assert.equal(snapPet.ledge, scan.frames[0].topLedge, 'dropping within +8px of image top snaps cleanly onto imageTop border');
+  assert.equal(snapPet.imagePhoto, null);
+  // 7b) resolveMediaClipLedge exposes live clip ledge during imagePhoto & imageSwim so pets clip under sticky headers
+  assert.equal(mediaMod.resolveMediaClipLedge(whalePet, mediaTerrain), scan.frames[0].topLedge, 'swimming whale resolves clip ledge for sticky/viewport header clipping');
+  // 7c) View switch (dockPetsOnComposer) cleanly clears imagePhoto / imageSwim / imagePeek!
+  viewClipMod.dockPetsOnComposer([whalePet], mediaTerrain, physicsMod, now + 700, { composerOnly: false });
+  assert.equal(whalePet.imageSwim, null);
+  assert.equal(whalePet.inImageFrameId, null);
+});
+
+test('Top-right overview popover and Settings modal keep pets visible while real fullscreen lightboxes still occlude', () => {
+  const win = {
+    innerWidth: 1470,
+    innerHeight: 919,
+    location: { pathname: '/c/conv-1' },
+    getComputedStyle: (el) => el._cs || { display: 'flex', visibility: 'visible', opacity: '1', position: 'fixed', pointerEvents: 'auto', backgroundColor: 'rgba(0,0,0,0.3)', backdropFilter: 'none' },
+  };
+  const overviewOverlay = {
+    hidden: false, isConnected: true,
+    matches: (s) => s.includes('overview-panel-host-overlay'),
+    closest: () => null,
+    getAttribute: (k) => (k === 'aria-modal' ? 'true' : k === 'role' ? 'dialog' : k === 'data-testid' ? 'overview-panel-host-overlay' : null),
+    hasAttribute: () => false,
+    getBoundingClientRect: () => ({ left: 1138, top: 52, right: 1458, bottom: 488, width: 320, height: 436 }),
+  };
+  const ovDoc = {
+    body: { children: [] },
+    querySelector: () => null,
+    querySelectorAll: (s) => (s.includes('[role="dialog"]') ? [overviewOverlay] : []),
+  };
+  assert.equal(terrainMod.isMainWorkspaceOccluded(ovDoc, win), false, 'top-right overview-panel-host-overlay must NOT hide pets');
+
+  const settingsDialog = {
+    hidden: false, isConnected: true,
+    classList: { contains: (c) => c === 'settings-modal-container' },
+    matches: (s) => s.includes('settings-modal-container') || s.includes('[role="dialog"]'),
+    closest: (s) => (s.includes('settings-modal-backdrop') ? settingsBackdrop : s.includes('[role="dialog"]') ? settingsDialog : null),
+    getAttribute: (k) => (k === 'role' ? 'dialog' : null),
+    hasAttribute: () => false,
+    getBoundingClientRect: () => ({ left: 223, top: 92, right: 1247, bottom: 827, width: 1024, height: 735 }),
+  };
+  const settingsBackdrop = {
+    hidden: false, isConnected: true,
+    classList: { contains: (c) => c === 'settings-modal-backdrop' },
+    getAttribute: () => null,
+    querySelector: () => settingsDialog,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 1470, bottom: 919, width: 1470, height: 919 }),
+  };
+  const modalBackdrop = {
+    hidden: false, isConnected: true,
+    classList: { contains: () => false },
+    getAttribute: (k) => (k === 'data-testid' ? 'modal-backdrop' : null),
+    querySelector: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 1470, bottom: 919, width: 1470, height: 919 }),
+  };
+  const settingsDoc = {
+    body: { children: [modalBackdrop, settingsBackdrop] },
+    querySelector: (s) => (s.includes('settings-modal-container') ? settingsDialog : null),
+    querySelectorAll: (s) => (s.includes('[role="dialog"]') ? [settingsDialog] : s.includes('.fixed.inset-0') ? [modalBackdrop, settingsBackdrop] : []),
+  };
+  assert.equal(terrainMod.isMainWorkspaceOccluded(settingsDoc, win), false, 'Settings modal + modal-backdrop must NOT hide pets');
+  const setCtx = viewClipMod.detectViewContext(settingsDoc, win, null);
+  assert.equal(setCtx.mode, 'page');
+  assert.equal(setCtx.inSettingsModal, true, 'detectViewContext flags inSettingsModal for z-index elevation');
+  assert.ok(stylesMod.ROAM_CSS.includes('.ag-roam-stage[data-over-modal="1"]{z-index:5020}'), 'ROAM_CSS elevates stage to z:5020 above z:5000 Settings modal and below z:9990 Prism Dock');
+
+  // Without settingsDialog, modal-backdrop (e.g., fullscreen image lightbox scrim) MUST still occlude pets!
+  const lightboxOnlyDoc = {
+    body: { children: [modalBackdrop] },
+    querySelector: () => null,
+    querySelectorAll: (s) => (s.includes('.fixed.inset-0') ? [modalBackdrop] : []),
+  };
+  assert.equal(terrainMod.isMainWorkspaceOccluded(lightboxOnlyDoc, win), true, 'non-settings modal-backdrop (e.g. image lightbox) still hides pets');
+});
+
+test('Universal ground-support invariant prevents mid-air floating on aux-pane slide, disconnected non-viewport ledges, and stale falls', () => {
+  const now = 240000;
+  // 1) Sleeping whale on right edge of composer (x=1282, y=803, inViewport=false):
+  //    a) If composer anchorEl disconnects (!connected), pet MUST detach & fall instead of floating forever!
+  const deadComp = { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 416, x2: 1352, y: 803, scale: 1, anchorEl: { isConnected: false } };
+  const whale1 = physicsMod.createPetEntity('roam-whale', 'whale', 1282, 803, { ledge: deadComp, now });
+  whale1.state = physicsMod.STATES.SLEEP_ON_LINE;
+  whale1.pose = 'sleep';
+  const baseTerrain = { winW: 1470, winH: 919, panes: [{ id: 'chat', rect: { left: 298, right: 868 } }, { id: 'aux', rect: { left: 869, right: 1470 } }], ledges: [deadComp], walls: [] };
+  physicsMod.stepPet(whale1, 0.016, baseTerrain, terrainMod.resolveAnchorPosition, [whale1], { now: now + 16 });
+  assert.equal(whale1.state, physicsMod.STATES.FALL_GLIDE, 'disconnected non-viewport composer ledge MUST drop sleeping pet immediately');
+  assert.equal(whale1.x, 1282, 'pet keeps its exact screen x instead of teleporting sideways');
+
+  //    b) During smooth 360ms CSS aux-pane transition (shrinking composer only 12px/frame!),
+  //       sleeping pet must NOT get dragged sideways with composer — once x > res.x2 + 4 it drops cleanly!
+  let liveRight = 1288;
+  const liveCompEl = { isConnected: true, getBoundingClientRect: () => ({ left: 416, top: 804, right: liveRight, bottom: 900, width: liveRight - 416, height: 96 }) };
+  const liveComp = { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 428, x2: 1276, y: 803, offsetXInAnchor: 12, offsetYInAnchor: -1, scale: 1, anchorEl: liveCompEl };
+  const whale2 = physicsMod.createPetEntity('roam-whale', 'whale', 1272, 803, { ledge: liveComp, now });
+  whale2.state = physicsMod.STATES.SLEEP_ON_LINE;
+  liveRight = 1274; // shrinks only 14px -> x2 = 1262, whale2.x = 1272 > 1262 + 4!
+  physicsMod.stepPet(whale2, 0.016, { winW: 1470, winH: 919, panes: [{ id: 'chat', rect: { left: 298, right: 1290 } }], ledges: [liveComp], walls: [] }, terrainMod.resolveAnchorPosition, [whale2], { now: now + 32 });
+  assert.equal(whale2.state, physicsMod.STATES.FALL_GLIDE, 'small smooth CSS transition shrink drops pet immediately instead of yanking it sideways');
+  assert.equal(whale2.x, 1272);
+
+  // 2) Falling pet crossing a stale composer-roof in terrain.ledges (whose live DOM already shrank to right=852)
+  //    MUST live-validate via resolveAnchorPosition and fall straight past it to floor!
+  const staleCompEl = { isConnected: true, getBoundingClientRect: () => ({ left: 314, top: 804, right: 852, bottom: 900, width: 538, height: 96 }) };
+  const staleComp = { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 416, x2: 1352, y: 803, offsetXInAnchor: 12, offsetYInAnchor: -1, scale: 1, anchorEl: staleCompEl };
+  const whale3 = physicsMod.createPetEntity('roam-whale', 'whale', 1282, 801, { now });
+  whale3.state = physicsMod.STATES.FALL_GLIDE;
+  whale3.vy = 120;
+  physicsMod.stepPet(whale3, 0.03, { winW: 1470, winH: 919, panes: [], ledges: [staleComp], walls: [] }, terrainMod.resolveAnchorPosition, [whale3], { now: now + 48 });
+  assert.equal(whale3.state, physicsMod.STATES.FALL_GLIDE, 'falling pet must NOT land on stale pre-shrink composer ledge at x=1282');
+});
+
+test('Windows compatibility: OS-aware shortcut formatting, 0-AV Antigravity.exe daemon probe, and installer registry guards', () => {
+  // 1) Cross-platform shortcut label formatting (macOS -> Option, Windows/Linux -> Alt, respects custom cfg)
+  assert.equal(stylesMod.formatShortcutLabel('Alt+Shift+M', { platform: 'MacIntel' }), 'Option+Shift+M');
+  assert.equal(stylesMod.formatShortcutLabel('Alt+Shift+M', { platform: 'Win32' }), 'Alt+Shift+M');
+  assert.equal(stylesMod.formatShortcutLabel('Option+Shift+K', { platform: 'Win32' }), 'Alt+Shift+K');
+  assert.equal(stylesMod.formatShortcutLabel('Alt+Shift+K', { userAgent: 'Mozilla/5.0 (Macintosh)' }), 'Option+Shift+K');
+
+  // 2) Zero-AV Windows Antigravity.exe sidecar daemon signature (tasklist /V headless + same-boot lock token)
+  const probeMod = require(path.join(ROOT, 'src', 'platform', 'process-probe.cjs'));
+  const bootMs = Date.now() - 3600 * 1000;
+  assert.equal(
+    probeMod.matchesExpectedDaemonSignature('Antigravity.exe', '', {
+      platform: 'win32', matchedLockPid: true, lockHasToken: true, lockStartedAt: Date.now() - 5000, bootMs, windowTitle: 'N/A',
+    }),
+    true,
+    'headless Antigravity.exe sidecar with current-boot .daemon.pid token must be stoppable on Windows'
+  );
+  assert.equal(
+    probeMod.matchesExpectedDaemonSignature('Antigravity.exe', '', {
+      platform: 'win32', matchedLockPid: true, lockHasToken: true, lockStartedAt: Date.now() - 5000, bootMs, windowTitle: '暂缺',
+    }),
+    true,
+    'Chinese Windows headless Antigravity.exe sidecar ("暂缺") must also be stoppable'
+  );
+  assert.equal(
+    probeMod.matchesExpectedDaemonSignature('Antigravity.exe', '', {
+      platform: 'win32', matchedLockPid: true, lockHasToken: true, lockStartedAt: Date.now() - 5000, bootMs, windowTitle: 'My Project - Antigravity',
+    }),
+    false,
+    'Antigravity main GUI window with non-headless title must NEVER be stopped'
+  );
+  assert.equal(
+    probeMod.matchesExpectedDaemonSignature('Antigravity.exe', '', {
+      platform: 'win32', matchedLockPid: true, lockHasToken: true, lockStartedAt: bootMs - 60000, bootMs, windowTitle: 'N/A',
+    }),
+    false,
+    'stale pre-reboot .daemon.pid lock must NEVER match a reused PID'
+  );
+
+  // 3) CLI --skip-host-registry flag & sidecar.json args
+  const installer = require(path.join(ROOT, 'tools', 'install-plugin.cjs'));
+  const parsed = installer.parseCliArgs(['node', 'install-plugin.cjs', '--install', '--skip-host-registry']);
+  assert.equal(parsed.skipHostRegistry, true);
+  assert.equal(parsed.action, 'install');
+  const sidecarJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'sidecars', 'daemon', 'sidecar.json'), 'utf8'));
+  assert.deepEqual(sidecarJson.args, ['main.mjs']);
+});

@@ -411,6 +411,16 @@ function syncHostPluginRegistry(configDir, enable) {
       }
       hostObj.plugins = hostObj.plugins && typeof hostObj.plugins === "object" && !Array.isArray(hostObj.plugins) ? hostObj.plugins : {};
       const prevEntry = hostObj.plugins["obsidian-prism"];
+      if (
+        fs.existsSync(hostConfigPath) &&
+        prevEntry &&
+        typeof prevEntry === "object" &&
+        !Array.isArray(prevEntry) &&
+        prevEntry.enabled === true &&
+        !Object.prototype.hasOwnProperty.call(hostObj.plugins, "antigravity-prism")
+      ) {
+        return true;
+      }
       hostObj.plugins["obsidian-prism"] =
         prevEntry && typeof prevEntry === "object" && !Array.isArray(prevEntry)
           ? { ...prevEntry, enabled: true }
@@ -1610,7 +1620,7 @@ async function installPlugin(opts = {}) {
   }
 
   // Ensure ~/.gemini/config/config.json (including 0-byte empty file) registers `obsidian-prism` cleanly
-  const registrySynced = syncHostPluginRegistry(hostConfigDir, true);
+  const registrySynced = opts.skipHostRegistry ? false : syncHostPluginRegistry(hostConfigDir, true);
 
   const effectivePlatform = opts.platformOverride || process.platform;
   const isDefaultTarget = pathsEqual(targetDir, getDefaultPluginTargetDir(), effectivePlatform);
@@ -1743,12 +1753,15 @@ async function installPlugin(opts = {}) {
   let liveCheck = { cdpPort: null, attachedPages: [] };
 
   if (startDaemon) {
+    // 防止同步文件期间外部 Watcher 抢先拉起旧代码守护进程
+    const postSyncStoppedPid = await stopExistingDaemonInDir(targetDir, opts.daemonStopOpts);
     const bootDaemonScript = path.join(targetDir, "sidecars", "daemon", "boot.mjs");
     const legacyDaemonScript = path.join(targetDir, "sidecars", "daemon", "main.mjs");
     const daemonScript = fs.existsSync(bootDaemonScript) ? bootDaemonScript : legacyDaemonScript;
     const daemonArgs = [daemonScript, "--root", targetDir, "--repo", sourceDir];
     if (cdpPort) daemonArgs.push("--port", String(cdpPort));
 
+    const spawnStartMs = Date.now();
     const spawnRes = spawnBreakawayNodeProcess(daemonArgs, {
       cwd: path.dirname(daemonScript),
     });
@@ -1761,7 +1774,12 @@ async function installPlugin(opts = {}) {
       if (fs.existsSync(pidFile)) {
         try {
           const info = JSON.parse(fs.readFileSync(pidFile, "utf8"));
-          if (info && info.pid && isPidAlive(info.pid)) {
+          if (
+            info &&
+            info.pid &&
+            isPidAlive(info.pid) &&
+            (info.pid === spawnRes.pid || (Number(info.startedAt) || 0) >= spawnStartMs - 100)
+          ) {
             verifiedPid = info.pid;
             pidVerified = true;
             break;
@@ -1776,7 +1794,7 @@ async function installPlugin(opts = {}) {
       pid: verifiedPid,
       method: spawnRes.method,
       pidVerified,
-      stoppedOldPid,
+      stoppedOldPid: postSyncStoppedPid || stoppedOldPid,
     };
 
     try {
@@ -2207,6 +2225,7 @@ function parseCliArgs(argv) {
   let cdpPort = null;
   let deferRelaunchPrompt = true;
   let noShortcuts = false;
+  let skipHostRegistry = false;
   let purgeData = false;
   let createLauncher = undefined;
   let launcherDir = null;
@@ -2226,6 +2245,7 @@ function parseCliArgs(argv) {
     else if (a === "--defer-relaunch-prompt" || a === "--no-relaunch-prompt") deferRelaunchPrompt = true;
     else if (a === "--prompt-relaunch") deferRelaunchPrompt = false;
     else if (a === "--no-shortcuts") noShortcuts = true;
+    else if (a === "--skip-host-registry") skipHostRegistry = true;
     else if (a === "--purge-data") purgeData = true;
     else if (a === "--create-launcher") createLauncher = true;
     else if (a === "--no-launcher") createLauncher = false;
@@ -2247,6 +2267,7 @@ function parseCliArgs(argv) {
     cdpPort,
     deferRelaunchPrompt,
     noShortcuts,
+    skipHostRegistry,
     purgeData,
     createLauncher,
     launcherDir,
@@ -2257,7 +2278,7 @@ function parseCliArgs(argv) {
 
 const CLI_USAGE =
   "Usage: node tools/install-plugin.cjs [--install | --uninstall | --status | --help]\n" +
-  "Options: --target <dir> --no-daemon --no-cdp --cdp-port <port> --no-shortcuts --purge-data --create-launcher|--no-launcher --lang <code>";
+  "Options: --target <dir> --no-daemon --no-cdp --cdp-port <port> --no-shortcuts --skip-host-registry --purge-data --create-launcher|--no-launcher --lang <code>";
 
 if (require.main === module) {
   const cli = parseCliArgs(process.argv);
@@ -2293,6 +2314,7 @@ if (require.main === module) {
       cdpPort: cli.cdpPort,
       deferRelaunchPrompt: cli.deferRelaunchPrompt,
       syncShortcuts: cli.noShortcuts ? false : undefined,
+      skipHostRegistry: cli.skipHostRegistry,
       createLauncher: cli.createLauncher,
       launcherDir: cli.launcherDir,
       targetExe: cli.targetExe,

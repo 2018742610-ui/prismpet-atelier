@@ -400,7 +400,7 @@ return '';
 
 const sumOf = (st, id) => { const e = id && (st?.trajectorySummaries?.summaries?.[id] ?? st?.cascadeTrajectorySummaries?.[id]); return e?.summary || e || {}; };
 let msRoot = null, msRig = null, msAnc = null, msOrch = null, msLastTier, msLastHostSleep = false, msActAt = 0;
-const notifyMascot = (eventName, payload) => { try { msRig?.notify?.(eventName, payload || {}); } catch {} };
+const notifyMascot = (eventName, payload) => { const p = payload || {}; try { msRig?.notify?.(eventName, p); } catch {} try { W.__agPrismMascotRoam?.onHostEvent?.(eventName, p); } catch {} };
 const getLightweightActiveInfo = (card) => {
 if (!card) return null;
 const inputBox = cl(card, S_IB), cv = cl(card, S_CV), cid = cv ? resolveCascadeId(inputBox) : '';
@@ -522,6 +522,7 @@ try { msRig = mountFn(msRoot, nextState); if (msRig) { msRig.__r = rigMod; msRig
 safe(() => msRig?.setState?.(nextState));
 if (reattached) syncRigPwr();
 }
+safe(() => W.__agPrismMascotRoam?.onHostState?.(nextState));
 
 if (!reattached) {
 if (msOrch !== null && msOrch !== isOrch) notifyMascot('orchestrator', { on: isOrch });
@@ -2188,7 +2189,7 @@ return cv;
   });
   const MODIFIER_ONLY_KEYS = new Set(spB('Shift|Control|Alt|Meta|CapsLock|NumLock|ScrollLock'));
   let caretTypingFrame = 0, caretTypingEd = null, caretTypingNode = null, caretFrameRaf = 0;
-  const typingShedCtl = mkCtl(smoothCaretMod?.createTypingShedBridge, { getSnowEnhancer: () => wp('SnowEnhancer'), getOnUserType: () => msRig?.onUserType, ceSel: S_CE, shellSel: `${S_IBX},${S_CC}` }, null);
+  const typingShedCtl = mkCtl(smoothCaretMod?.createTypingShedBridge, { getSnowEnhancer: () => wp('SnowEnhancer'), getOnUserType: () => { const f1 = msRig?.onUserType, f2 = W.__agPrismMascotRoam?.onUserType; return f1 || f2 ? (t) => { safe(() => f1?.(t)); safe(() => f2?.(t)); } : null; }, ceSel: S_CE, shellSel: `${S_IBX},${S_CC}` }, null);
   const queueMascotUserType = (ev, tgt) => typingShedCtl?.queue?.(ev, tgt);
   const onDocCaretEvent = (ev) => safe(() => {
     const type = ev?.type || '', ae = D.activeElement, tg = ev?.target;

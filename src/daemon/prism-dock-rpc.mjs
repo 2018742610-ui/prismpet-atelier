@@ -10,6 +10,7 @@ import { executeSceneDlcInstall, executeSceneDlcUninstall, resolveDlcContextOpti
 import { annotateDlcState, handleDockActions, refreshLegacyLlmState, withDockHumanError } from './prism-dock-actions.mjs';
 import { handleCustomCssSettingAction } from './custom-css-loader.mjs';
 import { saveNetworkProxySync } from './network-proxy-store.mjs';
+import { handleMascotRoamDockAction } from './mascot-roam-rpc.mjs';
 const require = createRequire(import.meta.url);
 const { DEFAULT_CONFIG } = require('../config/schema.cjs');
 const { CHANNEL_STATIC_SPECS } = require('../channels/registry.cjs');
@@ -24,7 +25,7 @@ const CHANNEL_MODULE_OVERRIDES = Object.freeze({
   homeStudio: 'appearance', periodicPicker: 'appearance', customAssets: 'appearance', visualAccents: 'appearance',
   settings: 'system', hostI18n: 'system', swarmI18n: 'system', prismDock: 'system',
   wallpaper: 'wallpaper',
-  mascot: 'mascot', mascotBond: 'mascot',
+  mascot: 'mascot', mascotBond: 'mascot', mascotRoam: 'mascot',
   thought: 'ai', suggester: 'ai', promptEnhancer: 'ai',
 });
 const CHANNEL_IDS_BY_MODULE = Object.freeze(
@@ -287,13 +288,8 @@ async function dispatchPrismDockAction(act, payload, ctx, baseDir, configDir) {
     case 'we-scene-props-sync-we':
     case 'we-scene-props-reset':
     case 'we-scene-render':
-    case 'we-scene-render-status':
-    case 'we-scene-apply-baked':
-    case 'we-scene-switch-mode':
-    case 'we-scene-viewport':
-    case 'we-scene-pause':
-    case 'we-scene-throttle':
-    case 'we-scene-close':
+    case 'we-scene-render-status': case 'we-scene-apply-baked': case 'we-scene-switch-mode':
+    case 'we-scene-viewport': case 'we-scene-pause': case 'we-scene-throttle': case 'we-scene-close':
       return await handleWeSceneAction(act, payload, ctx, baseDir);
     case 'host-bridge-spec': return { ok: true, spec: HOST_SETTINGS_BRIDGE_SPEC };
     case 'host-bridge-probe': {
@@ -328,6 +324,8 @@ async function dispatchPrismDockAction(act, payload, ctx, baseDir, configDir) {
       const status = String((isPlainObject(res) && (res.status || res.reason)) || 'appearance_nav_missing');
       return { ok: false, navigated: false, openedSettings: Boolean(res?.openedSettings), fallbackToNative: true, status, reason };
     }
+    case 'mascot-brain-probe': case 'mascot-brain-test': case 'mascot-roam-recall':
+      return await handleMascotRoamDockAction(act, payload, ctx, baseDir, configDir, readCurrentConfig, evalInHostContext);
     case 'mascot-stage-open': {
       const expr = buildMascotStageBundleExpression({ rootDir: baseDir });
       if (!expr) return { ok: false, fallbackToNative: true, reason: 'stage_bundle_missing' };

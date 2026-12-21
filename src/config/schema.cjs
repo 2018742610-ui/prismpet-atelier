@@ -17,6 +17,7 @@ const PROMPT_ENHANCER_BINDING = '__agPrismPromptEnhancerCall';
 const COMPOSER_DRAFTS_BINDING = '__agPrismComposerDraftsRpc';
 const CODEX_MEDIA_BINDING = '__agPrismCodexMediaRpc';
 const VISUAL_CAPTURE_BINDING = '__agPrismVisualCaptureRpc';
+const MASCOT_ROAM_BINDING = '__agPrismMascotRoamRpc';
 
 const CANONICAL_LANG_VALUES = Object.freeze(['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR']);
 const ON_OFF_VALUES = Object.freeze(['on', 'off']);
@@ -208,6 +209,12 @@ const CONFIG_SCHEMA = {
   sideStage: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true, dockOnly: true }),
   sideStageMiniPod: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'off', coerceBoolToOnOff: true, dockOnly: true }),
   nativeSkin: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true, dockOnly: true }),
+  mascotRoam: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true, dockOnly: true }),
+  mascotRoamActivity: Object.freeze({ type: 'enum', values: Object.freeze(['calm', 'balanced', 'lively']), default: 'balanced', dockOnly: true }),
+  mascotBrain: Object.freeze({ type: 'enum', values: Object.freeze(['auto', 'local', 'off']), default: 'auto', dockOnly: true }),
+  mascotBrainEndpoint: Object.freeze({ type: 'string', default: '', maxLength: 200, dockOnly: true }),
+  mascotBrainModel: Object.freeze({ type: 'string', default: '', maxLength: 120, dockOnly: true }),
+  mascotRoamShortcut: Object.freeze({ type: 'string', default: '', maxLength: 40, dockOnly: true }),
 };
 Object.defineProperty(CONFIG_SCHEMA, 'features', {
   value: Object.freeze({ type: 'object', optional: true, inValidators: false, customValidate: validateFeaturesConfig }),
@@ -520,6 +527,7 @@ module.exports = {
   COMPOSER_DRAFTS_BINDING,
   CODEX_MEDIA_BINDING,
   VISUAL_CAPTURE_BINDING,
+  MASCOT_ROAM_BINDING,
   CONFIG_SCHEMA,
   DEFAULT_CONFIG,
   DEFAULT_FEATURES,

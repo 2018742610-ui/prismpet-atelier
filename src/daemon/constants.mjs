@@ -40,6 +40,9 @@ export const CODEX_MEDIA_MAX_PAYLOAD_BYTES = 65536;
 export const CODEX_MEDIA_ALLOWED_ACTIONS = new Set(['register', 'revoke']);
 export const VISUAL_CAPTURE_BINDING = '__agPrismVisualCaptureRpc';
 export const VISUAL_CAPTURE_MAX_PAYLOAD_BYTES = 8192;
+export const MASCOT_ROAM_BINDING = '__agPrismMascotRoamRpc';
+export const MASCOT_ROAM_MAX_PAYLOAD_BYTES = 32768;
+export const MASCOT_ROAM_ALLOWED_ACTIONS = new Set(['analyze', 'probe-models', 'test-connection']);
 
 export const WALLPAPER_MAX_PAYLOAD_BYTES = 131072;
 export const WALLPAPER_ALLOWED_ACTIONS = new Set([

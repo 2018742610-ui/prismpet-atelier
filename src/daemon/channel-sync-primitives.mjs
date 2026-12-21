@@ -2,7 +2,7 @@
 import { OMNI_BINDING } from '../../vendor/omni-viewer/omni-server.mjs';
 import {
   THOUGHT_BINDING, SIDEBAR_BINDING, INLINE_DIFF_BINDING,
-  WALLPAPER_BINDING, SUGGESTER_BINDING, PROMPT_ENHANCER_BINDING, COMPOSER_DRAFTS_BINDING, PARTITIONS_BINDING, PRISM_DOCK_BINDING, CODEX_MEDIA_BINDING, VISUAL_CAPTURE_BINDING,
+  WALLPAPER_BINDING, SUGGESTER_BINDING, PROMPT_ENHANCER_BINDING, COMPOSER_DRAFTS_BINDING, PARTITIONS_BINDING, PRISM_DOCK_BINDING, CODEX_MEDIA_BINDING, VISUAL_CAPTURE_BINDING, MASCOT_ROAM_BINDING,
 } from './constants.mjs';
 import {
   recordChannelSuccess, recordChannelSkipped, recordChannelOff,
@@ -23,10 +23,11 @@ export const BINDING_BY_CHANNEL = Object.freeze({
   prismDock: { name: (cdp) => cdp?.PRISM_DOCK_BINDING || PRISM_DOCK_BINDING, addedField: 'prismDockBindingAdded' },
   codexFlow: { name: (cdp) => cdp?.CODEX_MEDIA_BINDING || CODEX_MEDIA_BINDING, addedField: 'codexFlowBindingAdded' },
   sideStage: { name: (cdp) => cdp?.VISUAL_CAPTURE_BINDING || VISUAL_CAPTURE_BINDING, addedField: 'sideStageBindingAdded' },
+  mascotRoam: { name: (cdp) => cdp?.MASCOT_ROAM_BINDING || MASCOT_ROAM_BINDING, addedField: 'mascotRoamBindingAdded' },
 });
 
 export const BINDING_MANAGED_CHANNELS = Object.freeze([
-  'thought', 'inlineDiff', 'wallpaper', 'suggester', 'promptEnhancer', 'composerDrafts', 'projectPartitions', 'prismDock', 'codexFlow', 'sideStage',
+  'thought', 'inlineDiff', 'wallpaper', 'suggester', 'promptEnhancer', 'composerDrafts', 'projectPartitions', 'prismDock', 'codexFlow', 'sideStage', 'mascotRoam',
 ]);
 export const BINDING_MANAGED_SET = new Set(BINDING_MANAGED_CHANNELS);
 export const TEARDOWN_BINDING_CHANNELS = Object.freeze(['sidebar', ...BINDING_MANAGED_CHANNELS]);
@@ -101,6 +102,7 @@ export async function removeChannelBinding(orch, entry, channelId, timeoutMs = 2
   if (channelId === 'inlineDiff' && !entry.inlineDiffBindingAdded) return;
   if (channelId === 'codexFlow' && !entry.codexFlowBindingAdded) return;
   if (channelId === 'sideStage' && !entry.sideStageBindingAdded) return;
+  if (channelId === 'mascotRoam' && !entry.mascotRoamBindingAdded) return;
   const bindingName = meta.name(orch.getCdp());
   if (bindingName) {
     await entry.session.send('Runtime.removeBinding', { name: bindingName }, timeoutMs).catch(() => {});

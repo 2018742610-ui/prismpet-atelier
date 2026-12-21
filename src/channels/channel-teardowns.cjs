@@ -734,6 +734,7 @@ const CHANNEL_TEARDOWN_MAP = Object.freeze({
   codexFlow: require('./builders-ch27.cjs').CODEX_FLOW_REMOVE_EXPRESSION,
   sideStage: require('./builders-ch28-ch29.cjs').SIDE_STAGE_REMOVE_EXPRESSION,
   nativeSkin: require('./builders-ch28-ch29.cjs').NATIVE_SKIN_REMOVE_EXPRESSION,
+  mascotRoam: require('./builders-ch30-mascot-roam.cjs').MASCOT_ROAM_REMOVE_EXPRESSION,
 });
 
 module.exports = {
@@ -766,5 +767,6 @@ module.exports = {
   COMPOSER_DRAFTS_REMOVE_EXPRESSION,
   HOST_PERF_REMOVE_EXPRESSION: require('./builders-ch26.cjs').HOST_PERF_REMOVE_EXPRESSION,
   CODEX_FLOW_REMOVE_EXPRESSION: require('./builders-ch27.cjs').CODEX_FLOW_REMOVE_EXPRESSION,
+  MASCOT_ROAM_REMOVE_EXPRESSION: require('./builders-ch30-mascot-roam.cjs').MASCOT_ROAM_REMOVE_EXPRESSION,
   CHANNEL_TEARDOWN_MAP,
 };

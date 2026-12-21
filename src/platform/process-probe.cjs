@@ -82,6 +82,26 @@ function readPidFromLockFile(filePath) {
   return null;
 }
 
+function decodeWinTasklistBuf(raw) {
+  if (!Buffer.isBuffer(raw)) return String(raw || '');
+  const utf8 = raw.toString('utf8');
+  if (!utf8.includes('\uFFFD')) return utf8;
+  for (const enc of ['gb18030', 'big5', 'shift_jis', 'euc-kr']) {
+    try {
+      const dec = new TextDecoder(enc, { fatal: false }).decode(raw);
+      if (!dec.includes('\uFFFD')) return dec;
+    } catch {}
+  }
+  return utf8;
+}
+
+function isHeadlessWindowsTitle(title) {
+  const t = String(title || '').trim();
+  if (!t) return true;
+  if (t.length <= 4 && /^[\ufffd\x80-\xff]+$/.test(t)) return true;
+  return /^(?:n\/a|暂缺|暫缺|暂无|なし|該当なし|해당 없음|nicht zutreffend|keine|non disponible|no disponible|ninguno|não aplicável|yok|н\/д|olemainthreadwndname|default ime|msctfime ui|gdi\+ window|dwm notification window)$/i.test(t);
+}
+
 // 校验进程映像名、内核启动时间与命令行签名：既精准识别宿主以 Antigravity 二进制拉起的原生 Sidecar，又严防误杀宿主主进程/其他插件
 function matchesExpectedDaemonSignature(imageName, commandLine = '', opts = null) {
   const img = String(imageName || '').trim().toLowerCase();
@@ -103,7 +123,18 @@ function matchesExpectedDaemonSignature(imageName, commandLine = '', opts = null
     return true;
   }
   if (/(?:antigravity|electron|agy)(?:\.exe|\b)/.test(img)) {
-    if (!cmd) return false;
+    if (!cmd) {
+      // Windows 原生零 PowerShell/零 WMI 识别：仅当同时满足（1）精准命中 .daemon.pid 锁内 PID 与 daemon owner token、
+      // （2）锁文件写入于本次系统启动之后（排除重启后 PID 复用）、（3）tasklist /V 确认该进程为无 GUI 窗口标题的无头 Sidecar（绝不误伤宿主主窗口）
+      const effPlat = (opts && opts.platform) || process.platform;
+      if (effPlat === 'win32' && matchedLockPid && Boolean(opts && opts.lockHasToken) && lockStartedAt > 0 && opts && opts.windowTitle !== undefined) {
+        const bootMs = Number.isFinite(Number(opts.bootMs)) ? Number(opts.bootMs) : (Date.now() - os.uptime() * 1000);
+        if (lockStartedAt >= bootMs - 10000 && isHeadlessWindowsTitle(opts.windowTitle)) {
+          return true;
+        }
+      }
+      return false;
+    }
     const hasPrismOwner = /(?:obsidian-prism|antigravity-prism|agy-claude-style)/.test(cmd);
     const hasDaemonEntry = /(?:sidecars\/daemon\/(?:boot|main)\.mjs|\/daemon\/(?:boot|main)\.mjs|\/watch\.js)\b/.test(cmd);
     if (hasPrismOwner && hasDaemonEntry) return true;
@@ -207,12 +238,30 @@ function inspectProcessSync(pid, opts = null) {
       const rows = parseWindowsTasklistCsv(out);
       const matched = rows.find((r) => r.pid === n);
       if (!matched || !matched.imageName) return null;
+      let windowTitle = matched.windowTitle || '';
+      if (/(?:antigravity|electron|agy)(?:\.exe|\b)/i.test(matched.imageName) && !hasCustomExec) {
+        try {
+          const vRaw = execFn(
+            'tasklist',
+            ['/FI', `PID eq ${n}`, '/V', '/FO', 'CSV', '/NH'],
+            {
+              windowsHide: true,
+              timeout: 5000,
+              stdio: ['ignore', 'pipe', 'ignore'],
+            }
+          );
+          const vRow = parseWindowsTasklistCsv(decodeWinTasklistBuf(vRaw)).find((r) => r.pid === n);
+          if (vRow) windowTitle = vRow.windowTitle || '';
+        } catch {}
+      }
       return {
         pid: n,
         imageName: matched.imageName,
         startTime: 0,
         processStartMs: 0,
         commandLine: '',
+        windowTitle,
+        platform: 'win32',
       };
     }
     if (platform === 'linux') {
@@ -327,17 +376,21 @@ function createProcessProbe({ rootDir = path.resolve(__dirname, '..', '..'), por
         const raw = fs.readFileSync(filePath, 'utf8').trim();
         if (!raw) continue;
         if (/^\d+$/.test(raw) && parseInt(raw, 10) === pid) {
-          return { matchedPid: true, startedAt: 0 };
+          return { matchedPid: true, startedAt: 0, hasToken: false };
         }
         if (raw.startsWith('{')) {
           const parsed = JSON.parse(raw);
           if (Number(parsed?.pid) === pid) {
-            return { matchedPid: true, startedAt: Number(parsed?.startedAt || 0) };
+            return {
+              matchedPid: true,
+              startedAt: Number(parsed?.startedAt || 0),
+              hasToken: Boolean(parsed && typeof parsed.token === 'string' && parsed.token.trim().length >= 4),
+            };
           }
         }
       } catch {}
     }
-    return { matchedPid: false, startedAt: 0 };
+    return { matchedPid: false, startedAt: 0, hasToken: false };
   }
 
   // 终止旧守护前核验进程映像名与启动时间/命令行，防止系统重启后 PID 复用误杀无关进程或宿主主窗口
@@ -358,7 +411,10 @@ function createProcessProbe({ rootDir = path.resolve(__dirname, '..', '..'), por
       return matchesExpectedDaemonSignature(info.imageName, info.commandLine, {
         matchedLockPid: Boolean(info.matchedLockPid ?? lockMeta.matchedPid),
         lockStartedAt: Number(info.lockStartedAt ?? lockMeta.startedAt ?? 0),
+        lockHasToken: Boolean(info.lockHasToken ?? lockMeta.hasToken),
         processStartMs: Number(info.processStartMs ?? info.startTime ?? 0),
+        windowTitle: info.windowTitle,
+        platform: info.platform || process.platform,
       });
     }
     if (isObjOverride && Object.prototype.hasOwnProperty.call(probeOverride, 'procInfo')) {
@@ -367,7 +423,10 @@ function createProcessProbe({ rootDir = path.resolve(__dirname, '..', '..'), por
       return matchesExpectedDaemonSignature(info.imageName, info.commandLine, {
         matchedLockPid: Boolean(info.matchedLockPid ?? lockMeta.matchedPid),
         lockStartedAt: Number(info.lockStartedAt ?? lockMeta.startedAt ?? 0),
+        lockHasToken: Boolean(info.lockHasToken ?? lockMeta.hasToken),
         processStartMs: Number(info.processStartMs ?? info.startTime ?? 0),
+        windowTitle: info.windowTitle,
+        platform: info.platform || process.platform,
       });
     }
     try {
@@ -380,7 +439,10 @@ function createProcessProbe({ rootDir = path.resolve(__dirname, '..', '..'), por
     return matchesExpectedDaemonSignature(info.imageName, info.commandLine, {
       matchedLockPid: lockMeta.matchedPid,
       lockStartedAt: lockMeta.startedAt,
+      lockHasToken: lockMeta.hasToken,
       processStartMs: Number(info.processStartMs ?? info.startTime ?? 0),
+      windowTitle: info.windowTitle,
+      platform: info.platform || process.platform,
     });
   }
 

@@ -13,6 +13,7 @@ const { createComposerDraftsBuilders } = require('./builders-ch25.cjs');
 const { createCh26Builders } = require('./builders-ch26.cjs');
 const { createCh27Builders } = require('./builders-ch27.cjs');
 const { createCh28Ch29Builders } = require('./builders-ch28-ch29.cjs');
+const { createCh30MascotRoamBuilders } = require('./builders-ch30-mascot-roam.cjs');
 const { createMascotBondBuilder } = require('./builders-mascot-bond.cjs');
 
 function createAllChannelBuilders({
@@ -38,6 +39,7 @@ function createAllChannelBuilders({
     createCh26Builders(baseDeps),
     createCh27Builders(baseDeps),
     createCh28Ch29Builders(baseDeps),
+    createCh30MascotRoamBuilders(baseDeps),
     createMascotBondBuilder(baseDeps),
   ];
   return Object.assign({}, ...groups);

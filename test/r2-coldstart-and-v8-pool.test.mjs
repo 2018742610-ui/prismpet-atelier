@@ -285,7 +285,7 @@ test('R2 Task 3: compile cache hook, sharded .bundle-cache/ + legacy cleanup, fa
   const mainSrc = fs.readFileSync(path.join(ROOT, 'sidecars', 'daemon', 'main.mjs'), 'utf8');
   const guardSrc = fs.readFileSync(path.join(ROOT, 'src', 'daemon', 'compile-cache-guard.mjs'), 'utf8');
   const sidecarJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'sidecars', 'daemon', 'sidecar.json'), 'utf8'));
-  assert.deepEqual(sidecarJson.args, ['../daemon/main.mjs'], 'sidecar.json must pass ../daemon/main.mjs so legacy Watchers also yield');
+  assert.deepEqual(sidecarJson.args, ['main.mjs'], 'sidecar.json must pass clean main.mjs entry');
   assert.ok(bootSrc.includes('tryEnableEarlyDaemonCompileCache'), 'sidecars/daemon/boot.mjs must invoke early compile cache');
   assert.ok(
     mainSrc.indexOf('tryEnableEarlyDaemonCompileCache') < mainSrc.indexOf("import('./daemon-runtime.mjs')"),
