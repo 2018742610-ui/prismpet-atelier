@@ -283,7 +283,7 @@ test('Obsidian Prism brand compliance, GPL-3.0 LICENSE, NOTICE, CITATION.cff, TH
   assert.ok(noticeFileTxt.includes('GPL-3.0'));
 
   const citationTxt = fs.readFileSync(path.join(ROOT_DIR, 'CITATION.cff'), 'utf8');
-  assert.ok(citationTxt.includes('title: "Obsidian Prism"'));
+  assert.ok(citationTxt.includes('PrismPet Atelier') && citationTxt.includes('Obsidian Prism'));
   assert.ok(citationTxt.includes('license: GPL-3.0-only'));
 
   const noticesTxt = fs.readFileSync(path.join(ROOT_DIR, 'THIRD_PARTY_NOTICES.md'), 'utf8');

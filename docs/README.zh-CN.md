@@ -1,22 +1,22 @@
 <div align="center">
 
-<img src="../assets/logo.svg" width="96" height="96" alt="Obsidian Prism Logo" />
+<img src="../assets/logo.svg" width="96" height="96" alt="PrismPet Atelier Logo" />
 
-# Obsidian Prism · 黑曜棱镜
+# PrismPet Atelier · 棱镜像素桌宠工坊
 
-**为 Google Antigravity 打造的原生光学界面套件**
+**为 Google Antigravity 打造的全窗口四小只 AI 像素桌宠与光学界面社区衍生版**
 
-[English](../README.md) | **简体中文 (当前)**
+[English](../README.md) | **简体中文 (当前)** | [桌宠互动与彩蛋操作指南](./prismpet/INTERACTION_GUIDE.md)
 
-四套深浅配色 · 右侧 Prism Dock 工作台 · 默认 2D 扁平周期表（可选 3D 扩展包）· 会呼吸的 512K 上下文试管 · 推理等级滑块 · 像素伙伴 · 动静态与实时场景壁纸 · 可选 Chat 对话模式
+四小只 AI 像素伙伴（Claude · Gemini · GPT · DeepSeek）· 全窗口三栏文字平台跳跃与实时重力引擎 · 果冻边界挤压与图片框互动 · 定制 Prism Dock 控制台 · 本地语义情绪大脑 · 完整 Obsidian Prism 光学界面底座
 
-[**路线图与通道预约 (Roadmap)**](./ROADMAP.md) · [**宿主兼容矩阵 (Host Matrix)**](./host-compat/matrix.md) · [**更新日志 (CHANGELOG)**](../CHANGELOG.md) · [**下载安装包 (Releases)**](https://github.com/RMvdesi/obsidian-prism/releases) · [**社区讨论 (Discussions)**](https://github.com/RMvdesi/obsidian-prism/discussions) · [**问题反馈 (Issues)**](https://github.com/RMvdesi/obsidian-prism/issues)
+[**互动操作指南**](./prismpet/INTERACTION_GUIDE.md) · [**下载发布 (Releases)**](https://github.com/2018742610-ui/prismpet-atelier/releases) · [**问题反馈 (Issues)**](https://github.com/2018742610-ui/prismpet-atelier/issues) · [**上游原版 Obsidian Prism**](https://github.com/RMvdesi/obsidian-prism) · [**更新日志 (CHANGELOG)**](../CHANGELOG.md)
 
 <p>
-  <a href="https://github.com/RMvdesi/obsidian-prism/releases"><img src="https://img.shields.io/github/v/release/RMvdesi/obsidian-prism?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Version-1.1.0--beta.6-0f172a?style=flat-square" alt="Version 1.1.0-beta.6" />
-  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20Universal%20%7C%20Linux-1e293b?style=flat-square" alt="Platform" />
-  <a href="https://github.com/RMvdesi/obsidian-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/RMvdesi/obsidian-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <img src="https://img.shields.io/badge/Channel-Ch30%20mascotRoam-f59e0b?style=flat-square" alt="Channel Ch30 mascotRoam" />
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-1e293b?style=flat-square" alt="Platform macOS | Windows" />
+  <a href="https://github.com/2018742610-ui/prismpet-atelier/actions"><img src="https://img.shields.io/github/actions/workflow/status/2018742610-ui/prismpet-atelier/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
   <a href="../NOTICE"><img src="https://img.shields.io/badge/Attribution-Required%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Required" /></a>
 </p>
@@ -27,18 +27,48 @@
   <img src="../assets/screenshots/hero-dark.webp" width="100%" alt="Obsidian Prism v1.1.0-beta.6 界面演示" />
 </picture>
 
-<sub>以上画面由离线渲染舞台直接运行本仓库前端源码逐帧录制，示例工作区与对话内容均为虚构。</sub>
+<!-- 提示：录好桌宠实录 GIF/WebP 后可放入 assets/screenshots/ 并挂在此处 -->
+<sub>以上为上游界面底座预览；完整桌宠互动手势与彩蛋说明见 <a href="./prismpet/INTERACTION_GUIDE.md">桌宠互动指南</a>。</sub>
 
 </div>
 
-> **非官方社区项目与商标免责声明 (Non-Affiliation Disclaimer)**
+> **社区衍生声明、开源致谢与免责说明 (`GPL-3.0-only` + `NOTICE`)**
 >
-> **Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.**
-> 本项目为独立的开源社区工程，与 Google LLC 无任何隶属、赞助或官方背书关系；文中提及的 “Antigravity” 与 “Google” 仅作兼容性说明用途。安装前请先阅读文末完整 [**五维免责声明与安全边界说明**](#免责声明与安全边界说明)。
+> 本项目基于 **[@RMvdesi](https://github.com/RMvdesi)** 开源的 **[Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)**（`v1.1.0-beta.6`）二次开发，继续遵循 **[GNU General Public License v3.0 (`GPL-3.0-only`)](../LICENSE)** 开源发布。
+> 所有上游版权、协议与第三方组件致谢均完整保留于 [`NOTICE`](../NOTICE) 与 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)。
+> **PrismPet Atelier 为独立社区衍生发行版，并非 Obsidian Prism 官方发布，亦与 RMvdesi 或 Google LLC 无任何隶属或官方背书关系。** *(Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.)* 安装前请先阅读文末完整 [**五维免责声明与安全边界说明**](#免责声明与安全边界说明)。
 
 ---
 
-## 亮点
+## PrismPet Atelier 专属亮点（`Ch30 mascotRoam`）
+
+在保留 Obsidian Prism 零修改 `app.asar` 无损架构与全部光学界面的基础上，将整个 Antigravity 窗口打造成四只像素 AI 伙伴的 2D 物理游乐场：
+
+- **四小只 AI 像素阵容与真实性格剧本**：**Claude（橙蟹）** 温柔克制、爱喝咖啡与查 Bug；**Gemini（紫猫）** 好奇跳脱、高敏感抖耳跑酷；**GPT（白龙）** 社牛金毛、夸夸打气气氛组；**DeepSeek（蓝鲸）** 深度思考、灵感灯泡与反差摸鱼。全程零文字气泡，100% 纯像素肢体语言与微表情。
+- **全窗口三栏文字平台跳跃与实时支撑物理引擎**：桌宠可在主对话文字行、用户气泡、代码块、左侧会话列表、右侧辅助栏甚至打开设置弹窗时的未遮挡边缘自由行走、逐行跳跃与午睡；滚动页面时实时同步视口行高，支持 60/120Hz 丝滑双通道渲染。
+- **果冻挤压物理与自适应爬墙翻越**：按压拖入圆角输入框可触发法向果冻压缩与多段弹跳回弹；穿过侧栏分割线与卡片边框时自带果冻穿框特效；面对不同高度的多行输入框可自动在普通跳、跑酷蹬墙跳、沿边攀爬与拐角翻身之间切换。
+- **聊天图片框专属互动**：支持站立在图片顶边、拖入图片内部触发 3.6 秒闪光合影贴纸定格、取色氛围染色、边缘躲猫猫与四小只看展小剧场。
+- **主动排排坐召回与小蜡烛实心摆件**：输入框右侧小蜡烛拥有实心碰撞体积（桌宠会起跳跨过），点击小蜡烛或按 `Option + Shift + M`（macOS）/ `Alt + Shift + M`（Windows）即可让四小只自主跑跳归位或恢复全窗口漫游。
+- **重制的 Prism Dock 桌宠控制台与本地语义情绪大脑**：支持成员点选、一键摸头/投喂、活跃度切换（安静 / 均衡 / 活泼）、自定义快捷键、互动速查折叠栏，以及 Tier 1 本地零延迟情绪规则 + Tier 2 可选本地 Ollama 模型语义联动。完整玩法见 **[`docs/prismpet/INTERACTION_GUIDE.md`](./prismpet/INTERACTION_GUIDE.md)**。
+
+## 快速安装（macOS & Windows）
+
+需要 **Node.js `>= 22.0.0`** 与 **Google Antigravity**（零 `app.asar` 修改，自动保留你现有的 `config.json` 配置）。
+
+```bash
+git clone https://github.com/2018742610-ui/prismpet-atelier.git
+cd prismpet-atelier
+npm run install:plugin
+```
+
+- **macOS**：自动创建无损启动器（`~/Applications/Antigravity Prism.app`）并热挂载当前运行的 Antigravity 窗口。
+- **Windows**：自动安装至 `%USERPROFILE%\.gemini\config\plugins\obsidian-prism` 并启动后台守护进程（零杀软红线）。
+- **日常更新**：`git pull && npm run install:plugin`
+- **常用快捷键**：`Option + Shift + P`（Windows 为 `Alt + Shift + P`）打开 Prism Dock → **桌宠**；`Option + Shift + M`（Windows 为 `Alt + Shift + M`）或点击输入框右下角小蜡烛一键召回 / 释放漫游。
+
+---
+
+## 上游底座亮点（Obsidian Prism）
 
 - **四套配色，一键换装**：深空黑曜、暖炭玄岩两套深色，白昼冷晶、暖白画册两套浅色（多阶瓷白质感精修），支持跟随系统亮暗自动切换与 `external` 宿主调色盘穿透，统一 Smoked Obsidian 烟熏切面质感。
 - **右侧统一 Prism Dock 工作台（`Ch20`）与 2D/3D 周期表（`Ch8`）**：贴靠右侧的可隐藏 Shadow DOM 控制坞（`380–560px` 拖拽调宽、`Alt+Shift+P` 呼出、`1–6` 快捷键），收拢为 **3 项核心页签**（外观 / 工作区 / 系统）与 **3 项可隐藏模块**（壁纸 / 桌宠 / AI，支持即时停用与 6 秒撤销），同时保留 Antigravity 原生设置页兼容入口。`Ch8` 默认启用纯 DOM **2D 扁平元素周期表**（`-80%+` 体积载荷，`~160 KB vs ~831 KB`，`0` 常驻 WebGL2/AudioContext/`rAF`），喜欢立体按键光效的用户可按需安装官方 `periodic-keyboard-3d` DLC 扩展包并随时热切回 **3D 键盘模式**（`periodicModelPicker: "keyboard3d"`）。

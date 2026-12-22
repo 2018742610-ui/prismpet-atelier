@@ -323,6 +323,7 @@ test('1B (#391): dock-human-errors 11 locales + dock-bridges EM + wgc-runner mis
     configPath: cfgPath,
     dlcDir: dlcRoot,
     platform: 'win32',
+    arch: 'x64',
     wgcRunner: mockRunner,
     detectEnvironmentImpl: async () => envOverride,
   });

@@ -80,7 +80,7 @@ test('Prism Dock RPC: dlc-install / we-scene-props-open / dlc-uninstall 全链�
     baseDir: tmp,
     configDir: tmp,
     dlcDir,
-    dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32' },
+    dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' },
     weBridgeOpts: { platform: 'win32', execFileImpl: (_f, _a, _o, cb) => cb(new Error('mock'), '', '') },
     readConfig: () => ({ language: 'zh-CN', showDownloadableContent: true }),
     broadcastConfigRefresh: async () => { refreshCount += 1; },
@@ -364,7 +364,7 @@ test('P1-1 & P1-4 安全门禁：we-scene RPC 无 wpSvc 时 fail-closed，且卸
       baseDir: tmp,
       configDir: tmp,
       dlcDir,
-      dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32' },
+      dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' },
       readConfig: () => ({ language: 'zh-CN', showDownloadableContent: true }),
       rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
     };
@@ -907,7 +907,7 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
       },
     },
   }));
-  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' }).ok, true);
 
   const createMockWgc = () => {
     let active = null;
@@ -1126,7 +1126,7 @@ test('Codex P1/P2 回归：白名单路由 sync-we/reset、reconcile 并发目�
     general: { properties: { speed: { type: 'slider', value: 1 } } },
   }));
   fs.writeFileSync(path.join(sceneDir, 'preview.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]));
-  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' }).ok, true);
 
   let activeBridge = null;
   let standbyCount = 0;
@@ -1223,7 +1223,7 @@ test('Wave L P0/P2 回归：200 项多属性场景仅下发最小差异键（含
       },
     },
   }));
-  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' }).ok, true);
 
   const startPayloads = [];
   const mockWgc = {
@@ -1462,7 +1462,7 @@ test('Wave M (后端): wp-gallery-open 按需注入与哈希复用 + dlc-install
     baseDir: tmp,
     configDir: tmp,
     dlcDir,
-    dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32' },
+    dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' },
     evaluateInHost: async (expr) => vm.runInNewContext(expr, sandbox),
   };
 
@@ -1829,7 +1829,7 @@ test('Codex 终审回归：cleanupSceneWindows 失败阻断卸载并保留 DLC�
       configDir: tmp,
       dlcDir,
       wallpaperConfigPath: wpCfgPath,
-      dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32' },
+      dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' },
       sceneLedgerOpts: {
         ledgerPath,
         discoverLive: false,
@@ -1851,7 +1851,7 @@ test('Codex 终审回归：cleanupSceneWindows 失败阻断卸载并保留 DLC�
       configDir: tmp,
       dlcDir,
       wallpaperConfigPath: wpCfgPath,
-      dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32' },
+      dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' },
       sceneLedgerOpts: {
         ledgerPath,
         discoverLive: false,
@@ -1975,7 +1975,7 @@ test('P1-1 & P1-2: savePatch/clearMedia/pickMedia cancel pending we-scene-render
       const origDetect = svc.weBridge?.detectEnvironment;
       let detectCallIdx = 0;
       const customSvc = createWallpaperService({
-        baseDir: tmp, dlcDir, configPath: path.join(tmp, 'wallpaper-p1c.json'), platform: 'win32',
+        baseDir: tmp, dlcDir, configPath: path.join(tmp, 'wallpaper-p1c.json'), platform: 'win32', arch: 'x64',
         weBridge: {
           computePropertiesHash: () => '000000000000',
           detectEnvironment: async () => {

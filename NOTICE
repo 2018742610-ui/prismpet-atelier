@@ -1,3 +1,36 @@
+================================================================================
+0. DERIVATIVE WORK & MODIFICATION NOTICE (GPL-3.0 SECTION 5(a) & 7(c)-(e))
+================================================================================
+
+PrismPet Atelier — Full-Window 4-AI Desktop Pet Edition for Antigravity
+Repository: https://github.com/2018742610-ui/prismpet-atelier
+License:    GNU General Public License v3.0 (GPL-3.0-only)
+
+PrismPet Atelier is an independent community derivative work based on
+Obsidian Prism (v1.1.0-beta.6) by RMvdesi (https://github.com/RMvdesi/obsidian-prism).
+It is NOT an official release of Obsidian Prism and is NOT endorsed by RMvdesi
+or Google LLC.
+
+Summary of Modifications (2026-12-19 to 2026-12-22):
+  - Added Channel 30 (`mascotRoam` in `vendor/mascot-roam/`, `src/channels/builders-ch30-mascot-roam.cjs`,
+    `src/channels/channel-spec-ch30.cjs`): full-window 3-column text-platforming physics,
+    real-time ground-support engine, jelly-squeeze divider/card crossings, height-adaptive
+    composer wall-kick & corner-mantle climbing, interactive in-chat image frames (top perch,
+    photo-op sticker drop, edge peek, ambient tint), 4-AI persona choreography (Claude / Gemini /
+    GPT / DeepSeek), and habitat prop solid collision & click-to-recall toggle.
+  - Added Tier 1 local heuristic + Tier 2 optional local LLM semantic mood brain
+    (`src/daemon/mascot-brain-service.mjs`, `src/daemon/mascot-roam-rpc.mjs`,
+    `vendor/mascot-roam/mascot-brain-director.js`).
+  - Redesigned the Prism Dock Mascot control console (`vendor/prism-dock/dock-tab-mascot.js`)
+    for PrismPet Atelier squad, rhythm, recall, shortcut, and quick-guide controls.
+  - Added cross-platform macOS & Windows installer/process-probe refinements
+    (`src/platform/process-probe.cjs`, `tools/install-plugin.cjs`, `docs/prismpet/INTERACTION_GUIDE.md`).
+
+All original Obsidian Prism copyright notices, license terms, and third-party
+attributions are preserved in full below.
+
+--------------------------------------------------------------------------------
+
 Obsidian Prism (黑曜棱镜) — Optical UI, Motion & Thought Suite for Antigravity
 Copyright (C) 2026 RMvdesi (https://github.com/RMvdesi/obsidian-prism)
 

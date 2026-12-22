@@ -30,7 +30,7 @@
 
 ## Reporting a Vulnerability / 漏洞披露渠道
 
-Please report security issues **privately** via **GitHub Security Advisories** (`Security` tab -> `Report a vulnerability`) on the `RMvdesi/obsidian-prism` repository rather than opening a public issue.
+Please report security issues for **PrismPet Atelier** **privately** via **GitHub Security Advisories** (`Security` tab -> `Report a vulnerability`) on the `2018742610-ui/prismpet-atelier` repository rather than opening a public issue (for vulnerabilities specific to upstream Obsidian Prism core, please also coordinate with `RMvdesi/obsidian-prism`).
 
 请通过仓库的 **GitHub Security Advisories** 私密提交安全漏洞，请勿在公开 Issue 中披露未修复的漏洞细节。提交时请尽可能附上：
 

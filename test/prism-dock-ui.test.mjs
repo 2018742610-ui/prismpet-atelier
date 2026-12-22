@@ -494,7 +494,7 @@ test('6. Wave O single-slot wallpaper tab: removes dual slot switcher & sync tog
   assert.equal(lightGal.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'dark', 'single-slot wallpaper workspace must stay on dark');
 });
 
-test('7. Wave C2 mascot Star Tavern on-demand stage & zero raw roster code exposure, plus Wave C3 consumer i18n check', async () => {
+test('7. Wave C2 PrismPet Atelier 4-AI mascot console & zero raw roster code exposure, plus Wave C3 consumer i18n check', async () => {
   const { doc, sandbox } = loadDockScripts([
     'dock-i18n-cjk.js',
     'dock-i18n-latin.js',
@@ -502,14 +502,17 @@ test('7. Wave C2 mascot Star Tavern on-demand stage & zero raw roster code expos
     'dock-store.js',
     'dock-ui-kit.js',
     'dock-tab-mascot.js',
-  ], {
-    Image: class MockImage {
-      set src(_v) { setTimeout(() => this.onload?.(), 0); }
-    },
-  });
+  ]);
   const mascotMod = sandbox.__agPrismDockModules.mascot;
-  const dockCalls = [];
   const patches = [];
+  const interactions = [];
+  let recalled = false;
+  const dockCalls = [];
+  sandbox.__agPrismMascotRoam = {
+    getStatus: () => ({ status: recalled ? 'recalled' : 'roaming', petCount: 2 }),
+    toggleRecall: () => { recalled = !recalled; },
+    interactPet: (kind, act) => { interactions.push(`${kind}:${act}`); return true; },
+  };
   const host = doc.createElement('div');
   doc.body.appendChild(host);
   const ctx = {
@@ -517,40 +520,32 @@ test('7. Wave C2 mascot Star Tavern on-demand stage & zero raw roster code expos
     win: sandbox,
     el: (tag) => doc.createElement(tag),
     t: (k) => sandbox.__agPrismDockI18n.packs['zh-CN']?.[k] ?? k,
-    state: { config: { language: 'zh-CN', mascot: 'r:c1,k1+m' } },
+    state: { config: { language: 'zh-CN', mascot: 'r:c1,k1+m', mascotRoam: 'on', mascotRoamActivity: 'balanced' } },
     patchConfig: (p) => { patches.push(p); Object.assign(ctx.state.config, p); },
-    callDock: async (action, payload) => {
-      dockCalls.push({ action, payload });
-      if (action === 'mascot-stage-open') {
-        const stagePath = path.join(DOCK_DIR, 'dock-mascot-stage.js');
-        vm.runInContext(fs.readFileSync(stagePath, 'utf8'), vm.createContext(sandbox));
-        return { ok: true, injected: true, hasStageEngine: true };
-      }
-      return { ok: true };
-    },
+    callDock: async (action) => { dockCalls.push(action); if (action === 'mascot-roam-recall') recalled = !recalled; return { ok: true }; },
     toast: () => {},
   };
   mascotMod.render(host, ctx);
   assert.equal(host.textContent.includes('r:c1,k1+m'), false, 'mascot tab must never expose raw r:c1,k1+m roster code');
   const lineup = host.querySelector('[data-testid="prism-mascot-lineup"]');
-  assert.ok(lineup && lineup.textContent.includes('火蟹') && lineup.textContent.includes('迷你蟹'), 'lineup chips must show consumer role names');
-  assert.equal(host.querySelector('[data-testid="prism-mascot-tavern-toggle"]'), null, 'fake Star Tavern toggle must be removed');
-  const openBtn = host.querySelector('[data-testid="prism-mascot-tavern-open"]');
-  assert.ok(openBtn, 'Star Tavern open button must render in mascot tab');
-  assert.equal(openBtn.textContent, '打开酒馆');
-  await openBtn.click();
-  await new Promise((r) => setTimeout(r, 15));
-  assert.ok(dockCalls.some((c) => c.action === 'mascot-stage-open'), 'opening tavern stage must request mascot-stage-open RPC on demand');
-  assert.equal(openBtn.textContent, '关闭酒馆', 'button must switch to close label while stage is open');
-  assert.equal(openBtn.classList.contains('is-active'), true, 'button must mark active while stage is open');
-  const slotD = host.querySelector('[data-testid="prism-tavern-slot-d"]');
-  assert.ok(slotD, 'inline fallback stage must render 5 interactive role slots');
-  slotD.click();
-  assert.ok(patches.some((p) => typeof p.mascot === 'string' && p.mascot.includes('d1')), 'clicking tavern slot must update mascot config live');
-  await openBtn.click();
-  const inlineHost = host.querySelector('[data-testid="prism-mascot-tavern-inline"]');
-  assert.equal(inlineHost?.hidden, true, 'clicking close button must collapse and dispose stage cleanly');
-  assert.equal(openBtn.textContent, '打开酒馆', 'button must reset to open label after closing stage');
+  assert.ok(lineup && lineup.textContent.includes('Claude') && lineup.textContent.includes('DeepSeek'), 'lineup cards must show consumer 4-AI names');
+  const dragonCard = host.querySelector('[data-testid="prism-mascot-card-dragon"]');
+  assert.ok(dragonCard, 'dragon squad card must render in mascot console');
+  dragonCard.click();
+  assert.ok(patches.some((p) => typeof p.mascot === 'string' && p.mascot.includes('d1')), 'clicking dragon card must update mascot config live');
+  const petBtn = host.querySelector('[data-testid="prism-mascot-pet-clawd"]');
+  assert.ok(petBtn, 'pet quick-action button must render on active card');
+  petBtn.click();
+  assert.deepEqual(interactions, ['clawd:pet']);
+  const recallBtn = host.querySelector('[data-testid="prism-mascot-roam-recall"]');
+  assert.ok(recallBtn, 'recall/release button must render');
+  recallBtn.click();
+  assert.ok(dockCalls.includes('mascot-roam-recall') && recalled === true, 'clicking recall button must dispatch mascot-roam-recall');
+  const guideBtn = host.querySelector('[data-testid="prism-mascot-guide-toggle"]');
+  const guideBody = host.querySelector('[data-testid="prism-mascot-guide-body"]');
+  assert.ok(guideBtn && guideBody && guideBody.hidden === true, 'gesture cheat-sheet starts collapsed');
+  guideBtn.click();
+  assert.equal(guideBody.hidden, false, 'clicking cheat-sheet toggle expands guide');
 
   // Wave C3 i18n check: zero engineering jargon in 9-locale consumer packs
   const cjk = fs.readFileSync(path.join(DOCK_DIR, 'dock-i18n-cjk.js'), 'utf8');
@@ -645,7 +640,7 @@ test('9. Wave D-Fix P2-3: dock-shell patchConfig sends only incremental patch to
   dock.destroy();
 });
 
-test('10. Wave D-Fix P2-4: mascot openStage aborts if Dock closes or hides during async RPC', async () => {
+test('10. Wave D-Fix P2-4: mascot console registers window event cleanup and removes listeners on tab switch', async () => {
   const { doc, sandbox } = loadDockScripts([
     'dock-i18n-cjk.js',
     'dock-i18n-latin.js',
@@ -655,52 +650,29 @@ test('10. Wave D-Fix P2-4: mascot openStage aborts if Dock closes or hides durin
     'dock-tab-mascot.js',
   ]);
   const mascotMod = sandbox.__agPrismDockModules.mascot;
-  let panelOpens = 0;
-  let modalOpens = 0;
-  let rafCalls = 0;
-  sandbox.requestAnimationFrame = () => { rafCalls += 1; return 1; };
-  sandbox.__agStarTavernPanel = { openStage() { panelOpens += 1; return { dispose() {} }; } };
+  const listeners = new Map();
+  sandbox.addEventListener = (type, fn) => { listeners.set(type, (listeners.get(type) || 0) + 1); };
+  sandbox.removeEventListener = (type, fn) => { listeners.set(type, Math.max(0, (listeners.get(type) || 0) - 1)); };
 
-  // Case A: .prism-dock gains .is-closed while mascot-stage-open RPC is in flight
-  const hostAttrEl = doc.createElement('div');
-  hostAttrEl.setAttribute('data-dock-open', '1');
-  const dockAside = doc.createElement('aside');
-  dockAside.className = 'prism-dock is-open';
+  const cleanups = [];
   const tabHost = doc.createElement('div');
-  dockAside.appendChild(tabHost);
-  hostAttrEl.appendChild(dockAside);
-  doc.body.appendChild(hostAttrEl);
-
-  let resolveRpcA = null;
-  const ctxA = {
-    doc, win: sandbox, hostEl: hostAttrEl,
+  doc.body.appendChild(tabHost);
+  const ctx = {
+    doc, win: sandbox,
     el: (tag) => doc.createElement(tag),
     t: (k) => k,
-    state: { open: true, config: { language: 'en', mascot: 'crab' } },
-    callDock: () => new Promise((r) => { resolveRpcA = r; }),
-    openModal: () => { modalOpens += 1; return { close() {} }; },
+    state: { open: true, config: { language: 'en', mascot: 'quad', mascotRoam: 'on' } },
+    onTabCleanup: (fn) => cleanups.push(fn),
+    callDock: async () => ({ ok: true }),
     toast: () => {},
   };
-  mascotMod.render(tabHost, ctxA);
-  tabHost.querySelector('[data-testid="prism-mascot-tavern-open"]').click();
-  dockAside.classList.add('is-closed');
-  resolveRpcA({ ok: true });
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(panelOpens, 0, 'closed .prism-dock must abort stage creation after RPC');
-  assert.equal(modalOpens, 0);
-  assert.equal(rafCalls, 0);
-
-  // Case B: host data-dock-open="0" while RPC is in flight (even without .is-closed)
-  dockAside.classList.remove('is-closed');
-  let resolveRpcB = null;
-  ctxA.callDock = () => new Promise((r) => { resolveRpcB = r; });
-  mascotMod.render(tabHost, ctxA);
-  tabHost.querySelector('[data-testid="prism-mascot-tavern-open"]').click();
-  hostAttrEl.setAttribute('data-dock-open', '0');
-  resolveRpcB({ ok: true });
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(panelOpens, 0, 'data-dock-open="0" must abort stage creation after RPC');
-  assert.equal(modalOpens, 0);
+  mascotMod.render(tabHost, ctx);
+  assert.equal(listeners.get('ag-prism:mascot-bond-updated'), 1);
+  assert.equal(listeners.get('ag-prism:roam-state-changed'), 1);
+  assert.equal(cleanups.length, 1, 'mascot tab must register cleanup callback');
+  cleanups.pop()();
+  assert.equal(listeners.get('ag-prism:mascot-bond-updated'), 0, 'tab cleanup must unregister bond listener');
+  assert.equal(listeners.get('ag-prism:roam-state-changed'), 0, 'tab cleanup must unregister roam listener');
 });
 
 test('11. Wave D-Fix P2-6: IME composing / keyCode 229 Enter guard on wallpaper & appearance inputs', async () => {

@@ -1,22 +1,22 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="96" height="96" alt="Obsidian Prism Logo" />
+<img src="assets/logo.svg" width="96" height="96" alt="PrismPet Atelier Logo" />
 
-# Obsidian Prism
+# PrismPet Atelier
 
-**A native optical UI suite for Google Antigravity**
+**Full-Window 4-AI Text-Platforming Desktop Pets & Optical UI Edition for Google Antigravity**
 
-**English (Current)** | [简体中文](./docs/README.zh-CN.md)
+**English (Current)** | [简体中文](./docs/README.zh-CN.md) | [Interaction & Easter-Egg Guide](./docs/prismpet/INTERACTION_GUIDE.md)
 
-Four dark & daylight themes · Right-hand Prism Dock · 2D Flat Periodic Model Picker (default) & Optional 3D DLC · 512K context vial · Reasoning effort slider · Pixel companions · Static / Live Video & Scene Wallpaper · Optional Chat Mode
+4-AI Pixel Squad (Claude · Gemini · GPT · DeepSeek) · 3-Column Text Platforming & Real-Time Gravity · Jelly-Squish Borders & In-Chat Image Frames · Redesigned Prism Dock Console · Tier 1/2 Semantic Mood Brain · Full Obsidian Prism Optical UI Suite
 
-[**Roadmap & Channel Registry**](./docs/ROADMAP.md) · [**Host Compatibility Matrix**](./docs/host-compat/matrix.md) · [**Changelog**](./CHANGELOG.md) · [**Releases**](https://github.com/RMvdesi/obsidian-prism/releases) · [**Discussions**](https://github.com/RMvdesi/obsidian-prism/discussions) · [**Issues**](https://github.com/RMvdesi/obsidian-prism/issues)
+[**Interaction Guide**](./docs/prismpet/INTERACTION_GUIDE.md) · [**Releases**](https://github.com/2018742610-ui/prismpet-atelier/releases) · [**Issues**](https://github.com/2018742610-ui/prismpet-atelier/issues) · [**Upstream Obsidian Prism**](https://github.com/RMvdesi/obsidian-prism) · [**Changelog**](./CHANGELOG.md)
 
 <p>
-  <a href="https://github.com/RMvdesi/obsidian-prism/releases"><img src="https://img.shields.io/github/v/release/RMvdesi/obsidian-prism?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Version-1.1.0--beta.6-0f172a?style=flat-square" alt="Version 1.1.0-beta.6" />
-  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20Universal%20%7C%20Linux-1e293b?style=flat-square" alt="Platform" />
-  <a href="https://github.com/RMvdesi/obsidian-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/RMvdesi/obsidian-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <img src="https://img.shields.io/badge/Channel-Ch30%20mascotRoam-f59e0b?style=flat-square" alt="Channel Ch30 mascotRoam" />
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-1e293b?style=flat-square" alt="Platform macOS | Windows" />
+  <a href="https://github.com/2018742610-ui/prismpet-atelier/actions"><img src="https://img.shields.io/github/actions/workflow/status/2018742610-ui/prismpet-atelier/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
   <a href="./NOTICE"><img src="https://img.shields.io/badge/Attribution-Required%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Required" /></a>
 </p>
@@ -27,18 +27,48 @@ Four dark & daylight themes · Right-hand Prism Dock · 2D Flat Periodic Model P
   <img src="assets/screenshots/hero-dark.webp" width="100%" alt="Obsidian Prism v1.1.0-beta.6 showcase" />
 </picture>
 
-<sub>Footage is rendered frame by frame by an offline stage that runs this repository's front-end source directly. All workspaces and conversations shown are fictional.</sub>
+<!-- Tip: Replace or append recorded PrismPet Atelier GIF/WebP clips in assets/screenshots/ for live pet demos! -->
+<sub>Upstream UI base showcase above. See <a href="./docs/prismpet/INTERACTION_GUIDE.md">INTERACTION_GUIDE.md</a> for the complete PrismPet Atelier gesture & persona catalog.</sub>
 
 </div>
 
-> **Non-Affiliation & Trademark Disclaimer**
+> **Derivative Work, Attribution & Non-Affiliation Notice (`GPL-3.0-only` + `NOTICE`)**
 >
-> **Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.**
-> References to “Antigravity” and “Google” are strictly for compatibility and descriptive purposes. See the full [**5-Dimension Disclaimer & Safety Boundaries**](#disclaimer--safety-boundaries) below before installing.
+> Built upon **[Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)** (`v1.1.0-beta.6`) by **[@RMvdesi](https://github.com/RMvdesi)**, licensed under **[GNU General Public License v3.0 (`GPL-3.0-only`)](./LICENSE)**.
+> All upstream copyright, license, and third-party notices are preserved in full in [`NOTICE`](./NOTICE) and [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).
+> **PrismPet Atelier is an independent community derivative and is NOT an official release of Obsidian Prism, nor affiliated with or endorsed by RMvdesi or Google LLC.** *(Upstream note: Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.)* See the full [**5-Dimension Disclaimer & Safety Boundaries**](#disclaimer--safety-boundaries) below before installing.
 
 ---
 
-## Highlights
+## What's New in PrismPet Atelier (`Ch30 mascotRoam`)
+
+PrismPet Atelier builds on Obsidian Prism's zero-`app.asar`-patch architecture to turn your entire Antigravity window into a live 2D playground for four pixel AI companions:
+
+- **4-AI Pixel Squad with Authentic Personalities**: **Claude (Crab)** — gentle coffee craftsman & bug inspector; **Gemini (Cat)** — curious, sensitive kitty with zoomies & ear-flicks; **GPT (Dragon)** — enthusiastic golden-retriever hype & cheerleader; **DeepSeek (Whale)** — deep thinker with idea-bulb moments & chill naps. Zero text bubbles — 100% pure pixel body language & micro-expressions.
+- **Full-Window 3-Column Text Platforming & Real-Time Ground Support**: Pets walk, hop line-by-line, and nap across chat text lines, user bubbles, code blocks, the left sidebar, the right aux pane, and even around open Settings modals — with real-time ground-support reconciliation, synchronous scroll-terrain tracking, and 60/120fps batched rendering.
+- **Jelly-Squish Physics & Adaptive Parkour**: Press pets into the rounded composer box for oblique jelly compression & multi-bounce rebound; cross pane dividers & cards with seam-squeeze animations; climb tall multi-line composers via 3-tier height-adaptive hops, parkour wall-kicks, or corner-mantle climbing.
+- **Interactive In-Chat Image Frames**: Stand on top of chat images, drop pets inside for a 3.6s photo-op sticker freeze + flash, ambient color tinting, edge-peek hide-and-seek, and 4-AI gallery acts.
+- **Self-Propelled Compact Recall & Habitat Prop Toggle**: Click the right-corner pixel habitat candle (solid obstacle pets hurdle over!) or press `Option + Shift + M` (macOS) / `Alt + Shift + M` (Windows) to call all pets back into a compact right-side composer huddle — or release them to roam again.
+- **Redesigned Prism Dock Mascot Console & Optional Semantic Mood Brain**: Manage the 4-AI roster, trigger instant pet/feed interactions, switch roaming rhythm (*Calm / Balanced / Lively*), configure shortcuts, and optionally pair Tier 1 local heuristics with a local Ollama model (Tier 2). Full gesture guide: **[`docs/prismpet/INTERACTION_GUIDE.md`](./docs/prismpet/INTERACTION_GUIDE.md)**.
+
+## Quick Install (macOS & Windows)
+
+Requires **Node.js `>= 22.0.0`** and **Google Antigravity** (zero `app.asar` modification; your existing `config.json` is automatically preserved).
+
+```bash
+git clone https://github.com/2018742610-ui/prismpet-atelier.git
+cd prismpet-atelier
+npm run install:plugin
+```
+
+- **macOS**: Launches & attaches automatically via the lossless launcher (`/Users/<you>/Applications/Antigravity Prism.app`) or live CDP port.
+- **Windows**: Installs cleanly into `%USERPROFILE%\.gemini\config\plugins\obsidian-prism` and launches the background daemon with zero AV redlines.
+- **Update anytime**: `git pull && npm run install:plugin`
+- **Shortcuts**: `Alt+Shift+P` (`Option+Shift+P` on macOS) opens Prism Dock → **Mascot**; `Alt+Shift+M` (`Option+Shift+M` on macOS) or clicking the right-corner candle toggles Recall / Free Roam.
+
+---
+
+## Upstream Base Highlights (Obsidian Prism)
 
 - **Four themes, one click**: **Obsidian Dark** and **Warm Charcoal**, plus refined **Daylight Crystal** and **Warm Alabaster** porcelain surfaces — with automatic light/dark following, `external` host palette passthrough, and unified Smoked Obsidian faceted surfaces.
 - **Unified Right-Hand Prism Dock (`Ch20`) & 2D/3D Periodic Picker (`Ch8`)**: A hideable Shadow DOM workbench (`380–560px` drag-resizable, `Alt+Shift+P` toggle, shortcuts `1–6`) organized into **3 core tabs** (*Appearance*, *Workspace*, *System*) and **3 hideable modules** (*Wallpaper*, *Mascot*, *AI*) with 6s Undo toast, plus compatibility access from Antigravity's native Settings panel. `Ch8` defaults to the pure-DOM **2D Flat Periodic Model Picker** (-80%+ payload, `~160 KB vs ~831 KB`, `0` resident WebGL2/AudioContext/`rAF`) and loads **3D Keyboard Mode** on demand via the installable `periodic-keyboard-3d` Official DLC.

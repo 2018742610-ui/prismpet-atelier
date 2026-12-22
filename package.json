@@ -1,29 +1,30 @@
 {
   "name": "obsidian-prism",
   "version": "1.1.0-beta.6",
-  "description": "Obsidian Prism (黑曜棱镜) — Optical UI & Motion Suite for Antigravity. Unified 4-tier spring choreography, daylight crystal themes, 512K telemetry vial, reasoning effort slider, and dual-mode thought translator.",
+  "description": "PrismPet Atelier (based on Obsidian Prism by RMvdesi) — Full-window 4-AI text-platforming desktop pets, interactive image frames, semantic mood brain, and optical UI suite for Antigravity.",
   "license": "GPL-3.0-only",
-  "author": "RMvdesi",
+  "author": "PrismPet Atelier Contributors (based on Obsidian Prism by RMvdesi)",
   "private": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/RMvdesi/obsidian-prism.git"
+    "url": "git+https://github.com/2018742610-ui/prismpet-atelier.git"
   },
-  "homepage": "https://github.com/RMvdesi/obsidian-prism#readme",
+  "homepage": "https://github.com/2018742610-ui/prismpet-atelier#readme",
   "bugs": {
-    "url": "https://github.com/RMvdesi/obsidian-prism/issues"
+    "url": "https://github.com/2018742610-ui/prismpet-atelier/issues"
   },
   "engines": {
     "node": ">=22.0.0"
   },
   "keywords": [
     "antigravity",
-    "theme",
+    "desktop-pet",
+    "mascot",
+    "prismpet-atelier",
+    "obsidian-prism",
     "optical-ui",
     "spring-motion",
-    "webgl2",
-    "telemetry",
-    "thought-translator"
+    "telemetry"
   ],
   "scripts": {
     "test": "node --test --test-concurrency=4 test/*.test.mjs test/gates/*.test.mjs",

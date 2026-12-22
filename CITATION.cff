@@ -1,20 +1,22 @@
 cff-version: 1.2.0
-message: "If you build upon, fork, or reference Obsidian Prism in derivative software or publications, please cite this repository and preserve attribution per GPL-3.0 and NOTICE."
+message: "If you build upon, fork, or reference PrismPet Atelier or Obsidian Prism, please cite both projects and preserve attribution per GPL-3.0 and NOTICE."
 type: software
-title: "Obsidian Prism"
-abstract: "Modular optical UI themes, split-rate WebGL2 rendering, host workbench enhancements, dual-window quota telemetry, reasoning effort slider, and dual-mode thought translator plugin for Antigravity."
+title: "PrismPet Atelier (based on Obsidian Prism)"
+abstract: "Full-window 4-AI text-platforming desktop pets, interactive image frames, semantic mood brain, and optical UI suite for Antigravity — a GPL-3.0 community derivative of Obsidian Prism by RMvdesi."
 authors:
-  - name: "RMvdesi"
-    website: "https://github.com/RMvdesi"
+  - name: "PrismPet Atelier Contributors"
+    website: "https://github.com/2018742610-ui/prismpet-atelier"
+  - name: "RMvdesi (Upstream Author — Obsidian Prism)"
+    website: "https://github.com/RMvdesi/obsidian-prism"
 version: 1.1.0-beta.6
-date-released: "2026-11-28"
+date-released: "2026-12-22"
 license: GPL-3.0-only
-repository-code: "https://github.com/RMvdesi/obsidian-prism"
-url: "https://github.com/RMvdesi/obsidian-prism"
+repository-code: "https://github.com/2018742610-ui/prismpet-atelier"
+url: "https://github.com/2018742610-ui/prismpet-atelier"
 keywords:
   - antigravity
+  - desktop-pet
+  - mascot
   - optical-ui
   - spring-animation
-  - webgl2
   - developer-tools
-  - thought-translator

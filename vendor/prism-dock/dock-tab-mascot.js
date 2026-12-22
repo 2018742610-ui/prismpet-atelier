@@ -282,7 +282,7 @@
       attrs: { 'data-prism-group': 'mascot-squad', 'data-dock-section': 'mascot-squad' },
     });
     const gh = gSquad.querySelector?.('.group-head');
-    if (gh && rst) gh.appendChild(rst);
+    if (gh) { gh.appendChild(M(x, 'span', { class: 'micro-badge is-warn', text: 'Beta' })); if (rst) gh.appendChild(rst); }
 
     // 3) Roaming & Rhythm Controls
     const mkSeg = (key, curVal, opts, onChange) => {
@@ -493,8 +493,10 @@
         },
       },
     });
+    const tpHint = tr(x, 'tpSwitchHint');
+    const noteText = L(x, 'PrismPet Atelier · 纯像素肢体语言，关闭后零注入', 'PrismPet Atelier · Pure pixel body language, 0 B when off') + (tpHint && tpHint !== 'tpSwitchHint' ? ` · ${tpHint}` : '');
     const ft = M(x, 'footer', { class: 'prism-quiet-strip', 'data-prism-group': 'mascot-footer', 'data-dock-section': 'mascot-footer', 'data-prism-key': 'mascot-disable', 'data-field-id': 'mascot-disable' }, [
-      M(x, 'p', { class: 'prism-quiet-note', text: L(x, 'PrismPet Atelier · 纯像素肢体语言，关闭后零注入', 'PrismPet Atelier · Pure pixel body language, 0 B when off') }),
+      M(x, 'p', { class: 'prism-quiet-note', text: noteText }),
       db,
     ]);
 
