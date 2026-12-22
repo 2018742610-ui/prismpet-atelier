@@ -19,292 +19,149 @@
   const MAX_TEXT_NODES = 240;
   const MAX_LEDGES = 96;
 
+  const { abs, max, min, round } = Math;
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-  const round1 = (v) => Math.round(v * 10) / 10;
+  const r1 = (v) => round(v * 10) / 10;
 
   const stMod = () => (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
   const safeQ = (r, s) => { try { return r && typeof r.querySelector === 'function' ? r.querySelector(s) : null; } catch { return null; } };
   const safeQa = (r, s) => { try { return r && typeof r.querySelectorAll === 'function' ? Array.from(r.querySelectorAll(s)) : []; } catch { return []; } };
   const safeRect = (el) => stMod()?.safeRect?.(el) ?? null;
-  const findVisibleSettingsModalEl = (d, w) => stMod()?.findVisibleSettingsModal?.(d, w) ?? null;
+  const findSettings = (d, w) => stMod()?.findVisibleSettingsModal?.(d, w) ?? null;
 
-  function readTypography(el, win, fallbackH) {
-    let fontSize = 14;
-    let lineHeight = Number.isFinite(fallbackH) && fallbackH > 8 ? fallbackH : 22;
+  function readTypo(el, w, fbH) {
+    let fs = 14, lh = Number.isFinite(fbH) && fbH > 8 ? fbH : 22;
     try {
-      const cs = el && win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(el) : null;
+      const cs = el && w?.getComputedStyle ? w.getComputedStyle(el) : null;
       if (cs) {
-        const fs = parseFloat(cs.fontSize);
-        if (Number.isFinite(fs) && fs >= 8 && fs <= 96) fontSize = fs;
-        const lh = parseFloat(cs.lineHeight);
-        if (Number.isFinite(lh) && lh >= 10 && lh <= 140) lineHeight = lh;
-        else lineHeight = Math.max(fontSize * 1.35, Number.isFinite(fallbackH) && fallbackH > 8 ? fallbackH : 0);
+        const a = parseFloat(cs.fontSize), b = parseFloat(cs.lineHeight);
+        if (Number.isFinite(a) && a >= 8 && a <= 96) fs = a;
+        lh = Number.isFinite(b) && b >= 10 && b <= 140 ? b : max(fs * 1.35, Number.isFinite(fbH) && fbH > 8 ? fbH : 0);
       }
     } catch {}
-    return { fontSize: round1(fontSize), lineHeight: round1(lineHeight) };
+    return { fontSize: r1(fs), lineHeight: r1(lh) };
   }
 
-  /**
-   * Dynamically computes pet visual scale from the measured typography of any ledge.
-   * Adapts seamlessly to headings, body text, small code blocks, custom fonts, and zoom changes.
-   */
-  function computeScaleForLedge(ledge) {
-    if (!ledge) return 1;
-    if (ledge.kind === 'composer' || ledge.kind === 'floor' || ledge.kind === 'wall') return 1;
-    if (ledge.kind === 'sidebar') return 0.78;
-    if (ledge.kind === 'imageTop' || ledge.kind === 'imageFloor') return round1(clamp((ledge.lineHeight || 24) / BASE_PET_H, 0.66, 0.98) * 10) / 10;
-    const lh = Number.isFinite(ledge.lineHeight) && ledge.lineHeight > 0
-      ? ledge.lineHeight
-      : Number.isFinite(ledge.fontSize) && ledge.fontSize > 0 ? ledge.fontSize * 1.4 : 22;
-    const factor = ledge.kind === 'bubble' || ledge.kind === 'heading' ? 1.04 : ledge.kind === 'code' ? 0.86 : 0.92;
-    return round1(clamp((lh * factor) / BASE_PET_H, MIN_SCALE, MAX_SCALE) * 10) / 10;
+  function computeScaleForLedge(l) {
+    if (!l) return 1;
+    const k = l.kind;
+    if (k === 'composer' || k === 'floor' || k === 'wall') return 1;
+    if (k === 'sidebar') return 0.78;
+    if (k === 'imageTop' || k === 'imageFloor') return r1(clamp((l.lineHeight || 24) / BASE_PET_H, 0.66, 0.98) * 10) / 10;
+    const lh = Number.isFinite(l.lineHeight) && l.lineHeight > 0 ? l.lineHeight : (Number.isFinite(l.fontSize) && l.fontSize > 0 ? l.fontSize * 1.4 : 22);
+    const f = k === 'bubble' || k === 'heading' ? 1.04 : k === 'code' ? 0.86 : 0.92;
+    return r1(clamp((lh * f) / BASE_PET_H, MIN_SCALE, MAX_SCALE) * 10) / 10;
   }
 
-  function detectMessageRole(el) {
+  function detectRole(el) {
     try {
-      if (!el || typeof el.closest !== 'function') return 'assistant';
+      if (!el?.closest) return 'assistant';
       if (el.closest('[data-testid="user-message"], [data-testid="user-message-bubble"], .agy-user-bubble')) return 'user';
-      if (el.closest('pre, code')) return 'code';
-      return 'assistant';
-    } catch {
-      return 'assistant';
-    }
+      return el.closest('pre, code') ? 'code' : 'assistant';
+    } catch { return 'assistant'; }
   }
 
   function buildRestZones(x1, x2, kind) {
-    const zones = [];
-    const span = x2 - x1;
-    const pad = Math.min(14, span * 0.3);
-    const lo = x1 + pad;
-    const hi = Math.max(lo, x2 - pad);
+    const sp = x2 - x1, pad = min(14, sp * 0.3), lo = x1 + pad, hi = max(lo, x2 - pad), mid = r1((x1 + x2) * 0.5);
     if (kind === 'textLine') {
-      // Strictly stay ON rendered glyphs — never float past x2 into blank whitespace
-      if (span >= 56) {
-        zones.push({ x: round1(hi), kind: 'lineTail', priority: 1 });
-        zones.push({ x: round1(lo), kind: 'lineStart', priority: 1 });
-        zones.push({ x: round1((lo + hi) * 0.5), kind: 'lineMid', priority: 2 });
-      } else {
-        zones.push({ x: round1((lo + hi) * 0.5), kind: 'lineMid', priority: 1 });
-      }
-    } else if (span >= 44) {
-      zones.push({ x: round1(x1 + Math.min(32, span * 0.22)), kind: 'edgeLeft', priority: 1 });
-      zones.push({ x: round1(x2 - Math.min(32, span * 0.22)), kind: 'edgeRight', priority: 1 });
-      zones.push({ x: round1((x1 + x2) * 0.5), kind: 'center', priority: 2 });
-    } else {
-      zones.push({ x: round1((x1 + x2) * 0.5), kind: 'center', priority: 2 });
+      return sp >= 56
+        ? [{ x: r1(hi), kind: 'lineTail', priority: 1 }, { x: r1(lo), kind: 'lineStart', priority: 1 }, { x: r1((lo + hi) * 0.5), kind: 'lineMid', priority: 2 }]
+        : [{ x: r1((lo + hi) * 0.5), kind: 'lineMid', priority: 1 }];
     }
-    return zones;
+    return sp >= 44
+      ? [{ x: r1(x1 + min(32, sp * 0.22)), kind: 'edgeLeft', priority: 1 }, { x: r1(x2 - min(32, sp * 0.22)), kind: 'edgeRight', priority: 1 }, { x: mid, kind: 'center', priority: 2 }]
+      : [{ x: mid, kind: 'center', priority: 2 }];
   }
 
-  function isNonTransparentColor(c) {
-    if (!c || c === 'transparent' || c === 'none') return false;
-    const m = String(c).match(/rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+(?:\s*,\s*([\d.]+))?\s*\)/i);
-    if (!m) return true;
-    return m[1] === undefined ? true : parseFloat(m[1]) > 0.025;
-  }
+  const isVisColor = (c) => (stMod()?.okColor ? stMod().okColor(c) : Boolean(c && c !== 'transparent' && c !== 'none'));
+  const hasVisBox = (el, w) => (stMod()?.hasVisBox ? stMod().hasVisBox(el, w, 0) : true);
 
-  function hasVisibleBoxSurface(el, win) {
-    if (!el || !win || typeof win.getComputedStyle !== 'function') return true;
-    try {
-      const cs = win.getComputedStyle(el);
-      if (!cs) return true;
-      const bw = parseFloat(cs.borderTopWidth) || 0;
-      if (bw >= 0.5 && isNonTransparentColor(cs.borderTopColor)) return true;
-      if (isNonTransparentColor(cs.backgroundColor)) return true;
-      return false;
-    } catch { return true; }
-  }
+  function collectVisibleTextLedges(doc, win, vpEl, vpR, stO = [], vc = null) {
+    const out = [];
+    if (!doc || !vpEl || !vpR || vpR.width < 80 || vpR.height < 60) return out;
+    const msgs = safeQa(vpEl, MESSAGE_SEL), roots = msgs.length ? msgs : [vpEl], seen = new Set();
+    const rng = typeof doc.createRange === 'function' ? doc.createRange() : null, tmp = { vpRect: vpR, stickyOccluders: stO };
+    let sn = 0;
+    const pushIfVis = (id, kind, role, x1, x2, y, fs, lh, anc, ox, oy, snip, isBlk) => {
+      const cd = vc?.collectClipAncestors?.(anc, vpEl, win) || { ancestors: [], nestedScrollEl: null };
+      const c = {
+        id, kind, role, paneId: 'chat', inViewport: true, paneScrollEl: vpEl, paneScrollRect: vpR,
+        x1: r1(x1), x2: r1(x2), y: r1(y), fontSize: fs, lineHeight: r1(lh), anchorEl: anc,
+        clipAncestors: cd.ancestors, nestedScrollEl: cd.nestedScrollEl,
+        offsetXInAnchor: r1(ox), offsetYInAnchor: r1(oy), spanWidth: r1(x2 - x1),
+        textSnippet: snip, restZones: buildRestZones(x1, x2, kind),
+      };
+      if (isBlk) c.isBlockBox = true;
+      const ci = vc?.computeEffectiveClipInfo?.(c, tmp, win);
+      if (ci && (ci.collapsed || c.y < ci.top + 8 || c.y > ci.bottom - 10 || vc.sampleAlphaAtY(c.y, ci) < 0.32)) return;
+      out.push(c);
+    };
 
-  function collectVisibleTextLedges(doc, win, viewportEl, vpRect, stickyOccluders = [], viewClipMod = null) {
-    const ledges = [];
-    if (!doc || !viewportEl || !vpRect || vpRect.width < 80 || vpRect.height < 60) return ledges;
-    const messages = safeQa(viewportEl, MESSAGE_SEL);
-    const roots = messages.length ? messages : [viewportEl];
-    const seenBlocks = new Set();
-    const range = typeof doc.createRange === 'function' ? doc.createRange() : null;
-    const tempTerrain = { vpRect, stickyOccluders };
-    let scannedNodes = 0;
-
-    for (let m = 0; m < roots.length && ledges.length < MAX_LEDGES; m++) {
-      const msgEl = roots[m];
-      const msgRect = safeRect(msgEl);
-      if (!msgRect || msgRect.bottom < vpRect.top - 48 || msgRect.top > vpRect.bottom + 48) continue;
-      const role = detectMessageRole(msgEl);
-
-      // 1) Block-level ledges ONLY for elements with a truly visible physical box (bubbles, step-plan cards, code blocks).
-      // Never treat transparent full-width buttons (like worked-for-collapsible "用时 30秒") as a box ledge!
-      const blocks = [msgEl, ...safeQa(msgEl, BLOCK_LEDGE_SEL)];
-      for (let bi = 0; bi < blocks.length && ledges.length < MAX_LEDGES; bi++) {
-        const blk = blocks[bi];
-        if (!blk || seenBlocks.has(blk)) continue;
-        const tag = String(blk.tagName || '').toLowerCase();
-        const isBubble = blk.matches?.('[data-testid="user-message-bubble"], .agy-user-bubble');
-        const isCode = tag === 'pre';
+    for (let m = 0; m < roots.length && out.length < MAX_LEDGES; m++) {
+      const mEl = roots[m], mr = safeRect(mEl);
+      if (!mr || mr.bottom < vpR.top - 48 || mr.top > vpR.bottom + 48) continue;
+      const role = detectRole(mEl);
+      const blks = [mEl, ...safeQa(mEl, BLOCK_LEDGE_SEL)];
+      for (let bi = 0; bi < blks.length && out.length < MAX_LEDGES; bi++) {
+        const blk = blks[bi];
+        if (!blk || seen.has(blk)) continue;
+        const isBub = blk.matches?.('[data-testid="user-message-bubble"], .agy-user-bubble'), isCode = String(blk.tagName || '').toLowerCase() === 'pre';
         const isCard = blk.matches?.('[data-testid="step-plan"], [data-testid="changed-files-card"]');
-        if (!isBubble && !isCode && !isCard) continue;
-        if (!hasVisibleBoxSurface(blk, win)) continue;
-        seenBlocks.add(blk);
+        if ((!isBub && !isCode && !isCard) || !hasVisBox(blk, win)) continue;
+        seen.add(blk);
         const r = safeRect(blk);
-        if (!r || r.width < 36 || r.height < 14) continue;
-        if (r.top < vpRect.top - 24 || r.top > vpRect.bottom + 24) continue;
-        const x1 = clamp(r.left + 4, vpRect.left + 6, vpRect.right - 24);
-        const x2 = clamp(r.right - 4, x1 + 24, vpRect.right - 6);
-        const typo = readTypography(blk, win, r.height);
-        const kind = isBubble ? 'bubble' : isCode ? 'code' : 'bubble';
-        const snippet = String(blk.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-        const clipData = viewClipMod?.collectClipAncestors?.(blk, viewportEl, win) || { ancestors: [], nestedScrollEl: null };
-        const cand = {
-          id: `blk-${ledges.length}`,
-          kind,
-          isBlockBox: true,
-          role: isCode ? 'code' : role,
-          paneId: 'chat',
-          inViewport: true,
-          paneScrollEl: viewportEl,
-          paneScrollRect: vpRect,
-          x1: round1(x1),
-          x2: round1(x2),
-          y: round1(r.top),
-          fontSize: typo.fontSize,
-          lineHeight: typo.lineHeight,
-          anchorEl: blk,
-          clipAncestors: clipData.ancestors,
-          nestedScrollEl: clipData.nestedScrollEl,
-          offsetXInAnchor: round1(x1 - r.left),
-          offsetYInAnchor: 0,
-          spanWidth: round1(x2 - x1),
-          textSnippet: snippet,
-          restZones: buildRestZones(x1, x2, kind),
-        };
-        const cInfo = viewClipMod?.computeEffectiveClipInfo?.(cand, tempTerrain, win);
-        if (cInfo && (cInfo.collapsed || cand.y < cInfo.top + 8 || cand.y > cInfo.bottom - 10 || viewClipMod.sampleAlphaAtY(cand.y, cInfo) < 0.32)) {
-          continue;
-        }
-        ledges.push(cand);
+        if (!r || r.width < 36 || r.height < 14 || r.top < vpR.top - 24 || r.top > vpR.bottom + 24) continue;
+        const x1 = clamp(r.left + 4, vpR.left + 6, vpR.right - 24), x2 = clamp(r.right - 4, x1 + 24, vpR.right - 6), tp = readTypo(blk, win, r.height);
+        pushIfVis(`blk-${out.length}`, isCode ? 'code' : 'bubble', isCode ? 'code' : role, x1, x2, r.top, tp.fontSize, tp.lineHeight, blk, x1 - r.left, 0, String(blk.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120), true);
       }
 
-      // 2) Fine-grained visual text-line ledges via read-only Range.getClientRects()
-      if (!range || typeof doc.createTreeWalker !== 'function') continue;
-      const walker = doc.createTreeWalker(msgEl, 4 /* NodeFilter.SHOW_TEXT */);
-      const lineGroups = [];
-      let tn = walker.nextNode();
-      while (tn && scannedNodes < MAX_TEXT_NODES && ledges.length + lineGroups.length < MAX_LEDGES) {
+      if (!rng || typeof doc.createTreeWalker !== 'function') continue;
+      const wk = doc.createTreeWalker(mEl, 4), gs = [];
+      for (let tn = wk.nextNode(); tn && sn < MAX_TEXT_NODES && out.length + gs.length < MAX_LEDGES; tn = wk.nextNode()) {
         const raw = String(tn.nodeValue || '');
-        if (raw.trim().length >= 2) {
-          const parentEl = tn.parentElement || tn.parentNode;
-          const inBtn = parentEl && typeof parentEl.closest === 'function' ? parentEl.closest('button') : null;
-          const btnIgnored = Boolean(inBtn && !inBtn.matches?.(ALLOWED_BTN_TEXT_SEL));
-          const ignored = btnIgnored || Boolean(parentEl && typeof parentEl.closest === 'function' && parentEl.closest(IGNORE_ANCESTOR_SEL));
-          if (parentEl && !ignored) {
-            const pRect = safeRect(parentEl);
-            const pcs = pRect && win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(parentEl) : null;
-            const pClippedOut = Boolean(
-              !pRect || pRect.width <= 2 || pRect.height <= 2 ||
-              (pcs && (pcs.display === 'none' || pcs.visibility === 'hidden' || Number(pcs.opacity) <= 0.05 ||
-                /^rect\(\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*\)$/i.test(String(pcs.clip || '')) ||
-                /^inset\(\s*(?:50|100)%/i.test(String(pcs.clipPath || ''))))
-            );
-            if (!pClippedOut && pRect.bottom >= vpRect.top - 20 && pRect.top <= vpRect.bottom + 20) {
-              scannedNodes++;
-              try {
-                range.selectNodeContents(tn);
-                const rects = typeof range.getClientRects === 'function' ? Array.from(range.getClientRects()) : [];
-                const typo = readTypography(parentEl, win, rects[0]?.height);
-                const anchorEl = (typeof parentEl.closest === 'function' && parentEl.closest('p, li, pre, h1, h2, h3, h4, blockquote, [data-testid="user-message-bubble"], .agy-user-bubble')) || parentEl;
-                const aRect = safeRect(anchorEl) || pRect;
-                const inPre = Boolean(typeof parentEl.closest === 'function' && parentEl.closest('pre'));
-                const inCode = Boolean(inPre || (typeof parentEl.closest === 'function' && parentEl.closest('code')));
-                const inHeading = Boolean(typeof parentEl.closest === 'function' && parentEl.closest('h1, h2, h3, h4'));
-
-                for (let ri = 0; ri < rects.length; ri++) {
-                  const r = rects[ri];
-                  if (!r || r.width < 22 || r.height < 8) continue;
-                  if (r.top < vpRect.top + 6 || r.top > vpRect.bottom - 12) continue;
-                  const rx1 = clamp(r.left, vpRect.left + 8, vpRect.right - 22);
-                  const rx2 = clamp(r.right, rx1 + 18, vpRect.right - 8);
-                  let merged = null;
-                  for (let gi = lineGroups.length - 1; gi >= Math.max(0, lineGroups.length - 6); gi--) {
-                    const g = lineGroups[gi];
-                    // Only merge horizontally adjacent inline runs (never bridge huge blank gaps across columns!)
-                    if (g.anchorEl === anchorEl && Math.abs(g.y - r.top) <= 5 && rx1 <= g.x2 + 28 && rx2 >= g.x1 - 28) {
-                      merged = g;
-                      break;
-                    }
-                  }
-                  if (merged) {
-                    merged.x1 = Math.min(merged.x1, rx1);
-                    merged.x2 = Math.max(merged.x2, rx2);
-                    merged.y = Math.min(merged.y, r.top);
-                    if (merged.textSnippet.length < 110) {
-                      merged.textSnippet = `${merged.textSnippet} ${raw.trim()}`.trim().slice(0, 120);
-                    }
-                  } else {
-                    lineGroups.push({
-                      kind: inPre ? 'code' : inHeading ? 'heading' : 'textLine',
-                      role: inCode ? 'code' : role,
-                      inViewport: true,
-                      x1: rx1,
-                      x2: rx2,
-                      y: r.top,
-                      fontSize: typo.fontSize,
-                      lineHeight: Math.max(typo.lineHeight, r.height),
-                      anchorEl,
-                      aRectTop: aRect.top,
-                      aRectLeft: aRect.left,
-                      textSnippet: raw.replace(/\s+/g, ' ').trim().slice(0, 120),
-                    });
-                  }
-                }
-              } catch {}
+        if (raw.trim().length < 2) continue;
+        const pe = tn.parentElement || tn.parentNode;
+        const btn = pe?.closest?.('button');
+        if (!pe || (btn && !btn.matches?.(ALLOWED_BTN_TEXT_SEL)) || pe.closest?.(IGNORE_ANCESTOR_SEL)) continue;
+        const pr = safeRect(pe), cs = pr && win?.getComputedStyle ? win.getComputedStyle(pe) : null;
+        if (!pr || pr.width <= 2 || pr.height <= 2 || pr.bottom < vpR.top - 20 || pr.top > vpR.bottom + 20) continue;
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05 || /^rect\(\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*\)$/i.test(String(cs.clip || '')) || /^inset\(\s*(?:50|100)%/i.test(String(cs.clipPath || '')))) continue;
+        sn++;
+        try {
+          rng.selectNodeContents(tn);
+          const rs = typeof rng.getClientRects === 'function' ? Array.from(rng.getClientRects()) : [];
+          const tp = readTypo(pe, win, rs[0]?.height);
+          const anc = pe.closest?.('p, li, pre, h1, h2, h3, h4, blockquote, [data-testid="user-message-bubble"], .agy-user-bubble') || pe;
+          const ar = safeRect(anc) || pr, inPre = Boolean(pe.closest?.('pre')), inCode = inPre || Boolean(pe.closest?.('code')), inH = Boolean(pe.closest?.('h1, h2, h3, h4'));
+          for (const r of rs) {
+            if (!r || r.width < 22 || r.height < 8 || r.top < vpR.top + 6 || r.top > vpR.bottom - 12) continue;
+            const rx1 = clamp(r.left, vpR.left + 8, vpR.right - 22), rx2 = clamp(r.right, rx1 + 18, vpR.right - 8);
+            let mg = null;
+            for (let gi = gs.length - 1; gi >= max(0, gs.length - 6); gi--) {
+              const g = gs[gi];
+              if (g.anc === anc && abs(g.y - r.top) <= 5 && rx1 <= g.x2 + 28 && rx2 >= g.x1 - 28) { mg = g; break; }
+            }
+            if (mg) {
+              mg.x1 = min(mg.x1, rx1); mg.x2 = max(mg.x2, rx2); mg.y = min(mg.y, r.top);
+              if (mg.snip.length < 110) mg.snip = `${mg.snip} ${raw.trim()}`.trim().slice(0, 120);
+            } else {
+              gs.push({ kind: inPre ? 'code' : inH ? 'heading' : 'textLine', role: inCode ? 'code' : role, x1: rx1, x2: rx2, y: r.top, fs: tp.fontSize, lh: max(tp.lineHeight, r.height), anc, at: ar.top, al: ar.left, snip: raw.replace(/\s+/g, ' ').trim().slice(0, 120) });
             }
           }
-        }
-        tn = walker.nextNode();
+        } catch {}
       }
-
-      for (let gi = 0; gi < lineGroups.length && ledges.length < MAX_LEDGES; gi++) {
-        const g = lineGroups[gi];
-        if (g.x2 - g.x1 < 34) continue;
-        const dup = ledges.some((e) => e.inViewport && Math.abs(e.y - g.y) < 7 && Math.abs(e.x1 - g.x1) < 28 && Math.abs(e.x2 - g.x2) < 48);
-        if (dup) continue;
-        const clipData = viewClipMod?.collectClipAncestors?.(g.anchorEl, viewportEl, win) || { ancestors: [], nestedScrollEl: null };
-        const cand = {
-          id: `ln-${ledges.length}`,
-          kind: g.kind,
-          role: g.role,
-          paneId: 'chat',
-          inViewport: true,
-          paneScrollEl: viewportEl,
-          paneScrollRect: vpRect,
-          x1: round1(g.x1),
-          x2: round1(g.x2),
-          y: round1(g.y),
-          fontSize: g.fontSize,
-          lineHeight: round1(g.lineHeight),
-          anchorEl: g.anchorEl,
-          clipAncestors: clipData.ancestors,
-          nestedScrollEl: clipData.nestedScrollEl,
-          offsetXInAnchor: round1(g.x1 - g.aRectLeft),
-          offsetYInAnchor: round1(g.y - g.aRectTop),
-          spanWidth: round1(g.x2 - g.x1),
-          textSnippet: g.textSnippet,
-          restZones: buildRestZones(g.x1, g.x2, g.kind),
-        };
-        const cInfo = viewClipMod?.computeEffectiveClipInfo?.(cand, tempTerrain, win);
-        if (cInfo && (cInfo.collapsed || cand.y < cInfo.top + 8 || cand.y > cInfo.bottom - 10 || viewClipMod.sampleAlphaAtY(cand.y, cInfo) < 0.32)) {
-          continue;
-        }
-        ledges.push(cand);
+      for (let gi = 0; gi < gs.length && out.length < MAX_LEDGES; gi++) {
+        const g = gs[gi];
+        if (g.x2 - g.x1 < 34 || out.some((e) => e.inViewport && abs(e.y - g.y) < 7 && abs(e.x1 - g.x1) < 28 && abs(e.x2 - g.x2) < 48)) continue;
+        pushIfVis(`ln-${out.length}`, g.kind, g.role, g.x1, g.x2, g.y, g.fs, g.lh, g.anc, g.x1 - g.al, g.y - g.at, g.snip, false);
       }
     }
-
-    return ledges;
+    return out;
   }
 
   function clipSpanByRect(x1, x2, y, occR, side) {
     if (!occR || occR.width < 40 || occR.height < 40 || occR.top > y + 6 || occR.bottom < y - 6) return { clipped: false, segs: x2 - x1 >= 20 ? [{ x1, x2, side: null }] : [] };
-    const lx2 = round1(Math.min(x2, occR.left - 4)), rx1 = round1(Math.max(x1, occR.right + 4));
-    const segs = [];
+    const lx2 = r1(min(x2, occR.left - 4)), rx1 = r1(max(x1, occR.right + 4)), segs = [];
     if ((!side || side === 'left') && lx2 - x1 >= 20) segs.push({ x1, x2: lx2, side: 'left' });
     if ((!side || side === 'right') && x2 - rx1 >= 20) segs.push({ x1: rx1, x2, side: 'right' });
     return { clipped: true, segs };
@@ -313,147 +170,121 @@
   function scanTerrain(doc, win) {
     const d = doc || (typeof document !== 'undefined' ? document : null);
     const w = win || (typeof window !== 'undefined' ? window : null);
-    const viewClipMod = w?.__agPrismMascotRoamViewClip || globalThis.__agPrismMascotRoamViewClip || null;
-    const panesMod = w?.__agPrismMascotRoamPanes || globalThis.__agPrismMascotRoamPanes || null;
-    const winW = Math.max(320, Number(w?.innerWidth) || 1200);
-    const winH = Math.max(240, Number(w?.innerHeight) || 800);
+    const vc = w?.__agPrismMascotRoamViewClip || globalThis.__agPrismMascotRoamViewClip || null;
+    const pm = w?.__agPrismMascotRoamPanes || globalThis.__agPrismMascotRoamPanes || null;
+    const winW = max(320, Number(w?.innerWidth) || 1200), winH = max(240, Number(w?.innerHeight) || 800);
+    const ledges = [], walls = [{ id: 'wall-left', side: 'left', x: 0, y1: 44, y2: winH - 22 }, { id: 'wall-right', side: 'right', x: winW, y1: 44, y2: winH - 22 }];
 
-    const ledges = [];
-    const walls = [
-      { id: 'wall-left', side: 'left', x: 0, y1: 44, y2: winH - 22 },
-      { id: 'wall-right', side: 'right', x: winW, y1: 44, y2: winH - 22 },
-    ];
+    const settingsEl = findSettings(d, w);
+    const overviewEl = settingsEl ? null : (vc?.findVisibleOverviewPanel?.(d, w) || null);
+    const { panes, dividers } = (!overviewEl && pm) ? pm.detectPanesAndDividers(d, w) : { panes: [], dividers: [] };
 
-    const settingsEl = findVisibleSettingsModalEl(d, w);
-    const overviewEl = settingsEl ? null : (viewClipMod?.findVisibleOverviewPanel?.(d, w) || null);
-    const { panes, dividers } = (!overviewEl && panesMod)
-      ? panesMod.detectPanesAndDividers(d, w)
-      : { panes: [], dividers: [] };
-
-    // Keep composer roof & habitat active even while Settings modal is open (composer stays mounted below!)
-    let composerLedge = null;
-    let composerRect = null;
-    const activeComp = viewClipMod?.findActiveComposer?.(d, w, overviewEl);
-    const compEl = activeComp ? activeComp.el : safeQ(d, stMod()?.SEL?.COMP || '[data-testid="agent-input-box"] .surface-composer-card, .surface-composer-card, [data-testid="agent-input-box"]');
-    const compRect = activeComp ? activeComp.rect : safeRect(compEl);
-    let habitatRect = null;
+    let composerLedge = null, composerRect = null, habitatRect = null;
+    const composerBoxes = [];
     const habEl = d.querySelector?.(stMod()?.SEL?.HAB || '.ag-v2-habitat-prop');
     if (habEl && !habEl.hidden) {
       const hr = safeRect(habEl);
       if (hr && hr.width >= 8 && hr.height >= 8 && hr.right > 0 && hr.left < winW) {
-        habitatRect = { left: round1(hr.left), top: round1(hr.top), right: round1(hr.right), bottom: round1(hr.bottom), width: round1(hr.width), height: round1(hr.height) };
+        habitatRect = { left: r1(hr.left), top: r1(hr.top), right: r1(hr.right), bottom: r1(hr.bottom), width: r1(hr.width), height: r1(hr.height) };
       }
     }
-    if (compRect && compRect.width >= 100 && compRect.height >= 24) {
-      let compRadius = 10;
-      if (compEl && w && typeof w.getComputedStyle === 'function') {
-        const readRad = (node) => {
-          try { const v = parseFloat(w.getComputedStyle(node)?.borderTopLeftRadius); return Number.isFinite(v) ? v : 0; }
-          catch { return 0; }
-        };
-        let rVal = readRad(compEl);
-        if (rVal < 4 && typeof compEl.querySelectorAll === 'function') {
-          const kids = compEl.querySelectorAll('.surface-composer-card, div, form');
-          for (let ki = 0; ki < kids.length && ki < 10; ki++) {
-            const kr = safeRect(kids[ki]);
-            if (!kr || kr.width < compRect.width * 0.85 || kr.height < compRect.height * 0.7) continue;
-            const rv = readRad(kids[ki]);
-            if (rv >= 4) { rVal = rv; break; }
-          }
+    const rawComps = vc?.findAllVisibleComposers?.(d, w, overviewEl) || (() => {
+      const a = vc?.findActiveComposer?.(d, w, overviewEl);
+      if (a) return [a];
+      const fb = safeQ(d, stMod()?.SEL?.COMP || '.surface-composer-card, [data-testid="agent-input-box"]'), fr = safeRect(fb);
+      return fr ? [{ el: fb, rect: fr }] : [];
+    })();
+    const setR = settingsEl ? safeRect(settingsEl) : null;
+    const readRad = (el, r) => {
+      let rad = 10;
+      if (!el || !w?.getComputedStyle) return rad;
+      const rd = (n) => { try { const v = parseFloat(w.getComputedStyle(n)?.borderTopLeftRadius); return Number.isFinite(v) ? v : 0; } catch { return 0; } };
+      let rv = rd(el);
+      if (rv < 4 && el.querySelectorAll) {
+        const ks = el.querySelectorAll('.surface-composer-card, div, form');
+        for (let ki = 0; ki < ks.length && ki < 10; ki++) {
+          const kr = safeRect(ks[ki]);
+          if (kr && kr.width >= r.width * 0.85 && kr.height >= r.height * 0.7) { const v = rd(ks[ki]); if (v >= 4) { rv = v; break; } }
         }
-        if (rVal >= 4) compRadius = clamp(rVal, 4, Math.min(32, Math.floor(Math.min(compRect.width, compRect.height) * 0.48)));
       }
-      const insetX = Math.min(12, Math.max(6, compRect.width * 0.05));
-      const rawX1 = round1(compRect.left + insetX), rawX2 = round1(compRect.right - insetX), cy = round1(compRect.top - 1);
-      const setR = settingsEl ? safeRect(settingsEl) : null;
-      const clipped = clipSpanByRect(rawX1, rawX2, cy, setR);
-      if (!clipped.clipped) {
-        composerRect = { left: round1(compRect.left), top: round1(compRect.top), right: round1(compRect.right), bottom: round1(compRect.bottom), radius: round1(compRadius) };
-      }
+      return rv >= 4 ? clamp(rv, 4, min(32, Math.floor(min(r.width, r.height) * 0.48))) : rad;
+    };
+    for (let ci = 0; ci < rawComps.length; ci++) {
+      const cItem = rawComps[ci], r = cItem?.rect;
+      if (!r || r.width < 100 || r.height < 24) continue;
+      const pId = panes.length && pm?.paneIdAtX ? pm.paneIdAtX(panes, (r.left + r.right) * 0.5) : 'chat';
+      const isPrim = (!composerBoxes.some((b) => b.isPrimary)) && (pId === 'chat' || !rawComps.some((o) => o?.rect && panes.length && pm?.paneIdAtX?.(panes, (o.rect.left + o.rect.right) * 0.5) === 'chat'));
+      const rad = readRad(cItem.el, r), ins = min(12, max(6, r.width * 0.05));
+      const rawX1 = r1(r.left + ins), rawX2 = r1(r.right - ins), cy = r1(r.top - 1), clipped = clipSpanByRect(rawX1, rawX2, cy, setR);
+      const rawR = { left: r1(r.left), top: r1(r.top), right: r1(r.right), bottom: r1(r.bottom), radius: r1(rad) };
+      const bRect = clipped.clipped ? null : rawR;
+      const ownsHab = Boolean(habitatRect && habitatRect.right > r.left - 24 && habitatRect.left < r.right + 24);
+      const idBase = isPrim ? 'composer-roof' : `composer-${pId}-${ci}`;
+      let boxLedge = null;
       for (const seg of clipped.segs) {
         const cl = {
-          id: seg.side ? `composer-roof-${seg.side}` : 'composer-roof', kind: 'composer', role: 'ui', paneId: 'chat', inViewport: false,
-          x1: seg.x1, x2: seg.x2, y: cy, fontSize: 14, lineHeight: 30,
-          anchorEl: compEl, clipOccluderEl: clipped.clipped ? settingsEl : null, clipSide: seg.side || null,
-          offsetXInAnchor: round1(seg.x1 - compRect.left), offsetYInAnchor: -1, spanWidth: round1(seg.x2 - seg.x1), textSnippet: '',
-          restZones: buildRestZones(seg.x1, seg.x2, 'composer').filter((z) => !habitatRect || z.x < habitatRect.left - 18 || z.x > habitatRect.right + 18),
+          id: seg.side ? `${idBase}-${seg.side}` : idBase, kind: 'composer', role: 'ui', paneId: pId, inViewport: false,
+          x1: seg.x1, x2: seg.x2, y: cy, fontSize: 14, lineHeight: 30, anchorEl: cItem.el, clipOccluderEl: clipped.clipped ? settingsEl : null, clipSide: seg.side || null,
+          offsetXInAnchor: r1(seg.x1 - r.left), offsetYInAnchor: -1, spanWidth: r1(seg.x2 - seg.x1), textSnippet: '',
+          restZones: buildRestZones(seg.x1, seg.x2, 'composer').filter((z) => !ownsHab || z.x < habitatRect.left - 18 || z.x > habitatRect.right + 18),
         };
         ledges.push(cl);
-        if (!composerLedge || (cl.x2 - cl.x1) > (composerLedge.x2 - composerLedge.x1)) composerLedge = cl;
+        if (!boxLedge || (cl.x2 - cl.x1) > (boxLedge.x2 - boxLedge.x1)) boxLedge = cl;
       }
+      composerBoxes.push({ id: idBase, paneId: pId, isPrimary: isPrim, rect: bRect, rawRect: rawR, ledge: boxLedge, el: cItem.el });
+      if (isPrim) { composerRect = bRect; composerLedge = boxLedge; }
     }
 
     let viewportEl = null, vpRect = null;
     if (!overviewEl) {
-      const chatPane = panes.find((p) => p.id === 'chat');
-      if (chatPane?.scrollEl && chatPane.scrollEl.matches?.(VIEWPORT_SEL)) {
-        viewportEl = chatPane.scrollEl;
-        vpRect = safeRect(viewportEl);
-      }
+      const cp = panes.find((p) => p.id === 'chat');
+      if (cp?.scrollEl?.matches?.(VIEWPORT_SEL)) { viewportEl = cp.scrollEl; vpRect = safeRect(viewportEl); }
       if (!viewportEl) {
-        const vpCandidates = safeQa(d, VIEWPORT_SEL);
-        for (let i = 0; i < vpCandidates.length; i++) {
-          const cand = vpCandidates[i];
+        for (const cand of safeQa(d, VIEWPORT_SEL)) {
           if (!cand || cand.hidden || cand.isConnected === false) continue;
           const vr = safeRect(cand);
           if (!vr || vr.width < 120 || vr.height < 80) continue;
-          const cs = w && typeof w.getComputedStyle === 'function' ? w.getComputedStyle(cand) : null;
+          const cs = w?.getComputedStyle ? w.getComputedStyle(cand) : null;
           if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05)) continue;
-          viewportEl = cand;
-          vpRect = vr;
-          break;
+          viewportEl = cand; vpRect = vr; break;
         }
       }
     }
 
     const viewMode = viewportEl ? 'chat' : composerLedge ? 'composer-only' : 'page';
-
-    const floorLedge = { id: 'window-floor', kind: 'floor', role: 'ui', paneId: 'chat', inViewport: false, x1: 16, x2: winW - 16, y: winH - 4, fontSize: 14, lineHeight: 30, anchorEl: null, offsetXInAnchor: 0, offsetYInAnchor: 0, spanWidth: winW - 32, textSnippet: '', restZones: [{ x: round1(winW * 0.2), kind: 'floor', priority: 3 }, { x: round1(winW * 0.8), kind: 'floor', priority: 3 }] };
+    const floorLedge = { id: 'window-floor', kind: 'floor', role: 'ui', paneId: 'chat', inViewport: false, x1: 16, x2: winW - 16, y: winH - 4, fontSize: 14, lineHeight: 30, anchorEl: null, offsetXInAnchor: 0, offsetYInAnchor: 0, spanWidth: winW - 32, textSnippet: '', restZones: [{ x: r1(winW * 0.2), kind: 'floor', priority: 3 }, { x: r1(winW * 0.8), kind: 'floor', priority: 3 }] };
     if (!overviewEl) ledges.push(floorLedge);
-    if (settingsEl) {
-      const sr = safeRect(settingsEl);
-      if (sr && sr.width >= 260 && sr.height >= 200) {
-        const sx1 = round1(sr.left + 16), sx2 = round1(sr.right - 16);
-        ledges.push({ id: 'settings-roof', kind: 'bubble', isBlockBox: true, role: 'ui', paneId: 'chat', inViewport: false, x1: sx1, x2: sx2, y: round1(sr.top - 1), fontSize: 14, lineHeight: 28, anchorEl: settingsEl, offsetXInAnchor: 16, offsetYInAnchor: -1, spanWidth: round1(sx2 - sx1), textSnippet: '', restZones: buildRestZones(sx1, sx2, 'bubble') });
-      }
+    if (settingsEl && setR && setR.width >= 260 && setR.height >= 200) {
+      const sx1 = r1(setR.left + 16), sx2 = r1(setR.right - 16);
+      ledges.push({ id: 'settings-roof', kind: 'bubble', isBlockBox: true, role: 'ui', paneId: 'chat', inViewport: false, x1: sx1, x2: sx2, y: r1(setR.top - 1), fontSize: 14, lineHeight: 28, anchorEl: settingsEl, offsetXInAnchor: 16, offsetYInAnchor: -1, spanWidth: r1(sx2 - sx1), textSnippet: '', restZones: buildRestZones(sx1, sx2, 'bubble') });
     }
+    for (const dv of dividers) walls.push({ id: `wall-${dv.id}`, side: 'left', x: dv.x, y1: dv.y1, y2: dv.y2 });
 
-    // Add divider sashes as climbable walls too
-    for (let i = 0; i < dividers.length; i++) {
-      const dv = dividers[i];
-      walls.push({ id: `wall-${dv.id}`, side: 'left', x: dv.x, y1: dv.y1, y2: dv.y2 });
-    }
-
-    const stickyOccluders = viewClipMod?.collectStickyOccluders?.(d, w, viewportEl, vpRect) || [];
-    const boundaries = panesMod?.collectBoundaries?.(d, w, dividers) || [];
-    const textLedges = collectVisibleTextLedges(d, w, viewportEl, vpRect, stickyOccluders, viewClipMod);
+    const stickyOccluders = vc?.collectStickyOccluders?.(d, w, viewportEl, vpRect) || [];
+    const boundaries = pm?.collectBoundaries?.(d, w, dividers) || [];
+    const textLedges = collectVisibleTextLedges(d, w, viewportEl, vpRect, stickyOccluders, vc);
     const mediaMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamMedia) || globalThis.__agPrismMascotRoamMedia;
     const mediaRes = !overviewEl && mediaMod?.collectImageFrames
-      ? mediaMod.collectImageFrames(d, w, panes, viewportEl, vpRect, viewClipMod, stickyOccluders, computeScaleForLedge, buildRestZones)
+      ? mediaMod.collectImageFrames(d, w, panes, viewportEl, vpRect, vc, stickyOccluders, computeScaleForLedge, buildRestZones)
       : { frames: [], topLedges: [], boundaries: [] };
-    for (let mi = 0; mi < mediaRes.topLedges.length; mi++) textLedges.push(mediaRes.topLedges[mi]);
-    for (let bi = 0; bi < mediaRes.boundaries.length; bi++) boundaries.push(mediaRes.boundaries[bi]);
+    textLedges.push(...mediaRes.topLedges);
+    boundaries.push(...mediaRes.boundaries);
 
-    // Universal visible text scanning across Left Sidebar ('sidebar'), Right Aux Pane ('aux'),
-    // New Chat Home Screen, and non-chat in-app pages (Automations / Plugins / Powertools / Settings)!
-    if (!overviewEl && panesMod) {
-      for (let pi = 0; pi < panes.length; pi++) {
-        const pn = panes[pi];
+    if (!overviewEl && pm) {
+      for (const pn of panes) {
         if (pn.id === 'chat' && viewportEl) continue;
-        const cap = pn.id === 'aux' ? 42 : pn.id === 'chat' ? 42 : 28;
-        const extra = panesMod.collectPaneTextLedges(d, w, pn, viewClipMod, computeScaleForLedge, buildRestZones, cap);
-        for (let ei = 0; ei < extra.length; ei++) textLedges.push(extra[ei]);
+        textLedges.push(...pm.collectPaneTextLedges(d, w, pn, vc, computeScaleForLedge, buildRestZones, pn.id === 'aux' || pn.id === 'chat' ? 42 : 28));
       }
     }
 
-    const setOccR = settingsEl ? safeRect(settingsEl) : null;
     const finalText = [];
-    for (let i = 0; i < textLedges.length; i++) {
-      const l = textLedges[i];
-      if (setOccR && l.paneId !== 'settings') {
-        const cl = clipSpanByRect(l.x1, l.x2, l.y, setOccR);
+    for (const l of textLedges) {
+      const mx = (l.x1 + l.x2) * 0.5;
+      if (composerBoxes.some((b) => { const br = b.rawRect || b.rect; return br && l.y >= br.top - 2 && l.y <= br.bottom + 2 && mx >= br.left - 2 && mx <= br.right + 2; })) continue;
+      if (setR && l.paneId !== 'settings') {
+        const cl = clipSpanByRect(l.x1, l.x2, l.y, setR);
         if (cl.clipped) {
-          for (const seg of cl.segs) finalText.push({ ...l, id: `${l.id}-${seg.side}`, x1: seg.x1, x2: seg.x2, spanWidth: round1(seg.x2 - seg.x1), clipOccluderEl: settingsEl, clipSide: seg.side });
+          for (const seg of cl.segs) finalText.push({ ...l, id: `${l.id}-${seg.side}`, x1: seg.x1, x2: seg.x2, spanWidth: r1(seg.x2 - seg.x1), clipOccluderEl: settingsEl, clipSide: seg.side });
           continue;
         }
       }
@@ -461,19 +292,19 @@
     }
     finalText.sort((a, b) => a.y - b.y || a.x1 - b.x1);
     for (let i = 0; i < finalText.length; i++) { finalText[i].lineIndex = i; finalText[i].scale = computeScaleForLedge(finalText[i]); ledges.push(finalText[i]); }
-    for (let i = 0; i < ledges.length; i++) if (ledges[i].scale === undefined) ledges[i].scale = computeScaleForLedge(ledges[i]);
+    for (const l of ledges) if (l.scale === undefined) l.scale = computeScaleForLedge(l);
 
     return {
       ts: Date.now(), winW, winH, viewMode, inOverview: Boolean(overviewEl), inSettingsModal: Boolean(settingsEl),
       panes, dividers, boundaries, stickyOccluders, viewportEl,
-      vpRect: vpRect ? { left: round1(vpRect.left), top: round1(vpRect.top), right: round1(vpRect.right), bottom: round1(vpRect.bottom), width: round1(vpRect.width), height: round1(vpRect.height) } : null,
-      composerRect, habitatRect, composerLedge, floorLedge, imageFrames: mediaRes.frames, textLedges: finalText, ledges, walls,
+      vpRect: vpRect ? { left: r1(vpRect.left), top: r1(vpRect.top), right: r1(vpRect.right), bottom: r1(vpRect.bottom), width: r1(vpRect.width), height: r1(vpRect.height) } : null,
+      composerRect, habitatRect, composerLedge, composerBoxes, floorLedge, imageFrames: mediaRes.frames, textLedges: finalText, ledges, walls,
     };
   }
 
   function isRealFullscreenBackdrop(el, cs) {
     if (!el || !cs) return false;
-    if (isNonTransparentColor(cs.backgroundColor)) return true;
+    if (isVisColor(cs.backgroundColor)) return true;
     const bf = String(cs.backdropFilter || cs.webkitBackdropFilter || '').trim().toLowerCase();
     if (bf && bf !== 'none') return true;
     const mr = safeRect(el.querySelector?.('img, video, [role="dialog"], [aria-modal="true"], [data-testid*="lightbox" i], [data-testid*="image" i]'));
@@ -481,18 +312,13 @@
   }
 
   function isMainWorkspaceOccluded(doc, win, opts) {
-    const d = doc || (typeof document !== 'undefined' ? document : null);
-    const w = win || (typeof window !== 'undefined' ? window : null);
+    const d = doc || (typeof document !== 'undefined' ? document : null), w = win || (typeof window !== 'undefined' ? window : null);
     if (!d) return false;
-    const winW = Math.max(320, Number(w?.innerWidth) || 1200);
-    const winH = Math.max(240, Number(w?.innerHeight) || 800);
-    const hasSettingsModal = Boolean(opts && 'settingsEl' in opts ? opts.settingsEl : findVisibleSettingsModalEl(d, w));
-
+    const winW = max(320, Number(w?.innerWidth) || 1200), winH = max(240, Number(w?.innerHeight) || 800);
+    const hasSet = Boolean(opts && 'settingsEl' in opts ? opts.settingsEl : findSettings(d, w));
     const vis = (cs) => !cs || (cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05);
     const getCs = (el) => (w?.getComputedStyle ? w.getComputedStyle(el) : null);
-    const explicit = safeQa(d, '[role="dialog"], [aria-modal="true"], [data-testid*="lightbox" i], [data-testid*="image-preview" i], [data-testid*="image-viewer" i], .ag-omni-pane, #ag-prism-side-stage');
-    for (let i = 0; i < explicit.length; i++) {
-      const el = explicit[i];
+    for (const el of safeQa(d, '[role="dialog"], [aria-modal="true"], [data-testid*="lightbox" i], [data-testid*="image-preview" i], [data-testid*="image-viewer" i], .ag-omni-pane, #ag-prism-side-stage')) {
       if (!el || el.hidden || el.closest?.('.settings-modal-backdrop')) continue;
       if (el.matches?.('[data-testid="interaction-takeover-card"], .agy-takeover-frame, .agy-takeover-card, [data-testid="side-question-panel"], [data-testid="overview-panel-host-overlay"], .settings-modal-container')) continue;
       const isMV = Boolean(el.getAttribute?.('aria-modal') === 'true' || el.matches?.('[data-testid*="lightbox" i], [data-testid*="image-preview" i], [data-testid*="image-viewer" i], .ag-omni-pane, #ag-prism-side-stage'));
@@ -503,11 +329,10 @@
     }
     const skipBk = (el) => {
       const c = el.classList;
-      return Boolean(c?.contains?.('agy-shell') || c?.contains?.('ag-roam-stage') || c?.contains?.('ag-pp-drag-ghost') || c?.contains?.('ag-pp-drop-line') || c?.contains?.('settings-modal-backdrop') || el.id === 'ag-prism-overlay-portal' || el.id === 'root' || (hasSettingsModal && el.getAttribute?.('data-testid') === 'modal-backdrop') || el.getAttribute?.('data-ag-prism-mascot-roam-owned') === '1' || el.getAttribute?.('data-ag-prism-wallpaper-owned') === '1' || el.getAttribute?.('data-testid') === 'holiday-snow-overlay');
+      return Boolean(c?.contains?.('agy-shell') || c?.contains?.('ag-roam-stage') || c?.contains?.('ag-pp-drag-ghost') || c?.contains?.('ag-pp-drop-line') || c?.contains?.('settings-modal-backdrop') || el.id === 'ag-prism-overlay-portal' || el.id === 'root' || (hasSet && el.getAttribute?.('data-testid') === 'modal-backdrop') || el.getAttribute?.('data-ag-prism-mascot-roam-owned') === '1' || el.getAttribute?.('data-ag-prism-wallpaper-owned') === '1' || el.getAttribute?.('data-testid') === 'holiday-snow-overlay');
     };
     const scanBk = (list, reqFixed) => {
-      for (let i = 0; i < list.length; i++) {
-        const el = list[i];
+      for (const el of list) {
         if (!el || el.hidden || skipBk(el)) continue;
         const r = safeRect(el);
         if (!r || r.width < winW * 0.55 || r.height < winH * 0.55) continue;
@@ -516,8 +341,7 @@
       }
       return false;
     };
-    if (scanBk(d.body?.children ? Array.from(d.body.children) : [], true)) return true;
-    return scanBk(safeQa(d, '.fixed.inset-0, [style*="position: fixed"][style*="inset: 0"]'), false);
+    return scanBk(d.body?.children ? Array.from(d.body.children) : [], true) || scanBk(safeQa(d, '.fixed.inset-0, [style*="position: fixed"][style*="inset: 0"]'), false);
   }
 
   function resolveAnchorPosition(ledge, checkStyle = false) {
@@ -532,12 +356,12 @@
     }
     let x1, x2, y;
     if (ledge.kind === 'composer') {
-      const ins = Math.min(12, Math.max(6, r.width * 0.05));
-      x1 = round1(r.left + ins); x2 = round1(r.right - ins); y = round1(r.top - 1);
+      const ins = min(12, max(6, r.width * 0.05));
+      x1 = r1(r.left + ins); x2 = r1(r.right - ins); y = r1(r.top - 1);
     } else {
       const ox = ledge.offsetXInAnchor || 0, isBox = Boolean(ledge.isBlockBox || ledge.kind === 'bubble' || ledge.kind === 'imageTop' || ledge.kind === 'imageFloor');
-      x1 = round1(r.left + ox); y = ledge.kind === 'imageFloor' ? round1(r.bottom - 2) : round1(r.top + (ledge.offsetYInAnchor || 0));
-      x2 = Math.max(x1 + 24, isBox ? round1(r.right - Math.max(0, ox)) : Math.min(round1(x1 + (ledge.spanWidth || Math.max(24, ledge.x2 - ledge.x1))), round1(r.right)));
+      x1 = r1(r.left + ox); y = ledge.kind === 'imageFloor' ? r1(r.bottom - 2) : r1(r.top + (ledge.offsetYInAnchor || 0));
+      x2 = max(x1 + 24, isBox ? r1(r.right - max(0, ox)) : min(r1(x1 + (ledge.spanWidth || max(24, ledge.x2 - ledge.x1))), r1(r.right)));
     }
     const oc = ledge.clipOccluderEl;
     if (oc && oc.isConnected !== false && !oc.hidden) {

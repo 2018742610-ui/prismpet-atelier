@@ -14,12 +14,8 @@
   const BASE_FOOT_Y = 78;
   const CANVAS_H = 84;
   const CONV_VIEW_SEL = '[data-testid="conversation-view"]';
-  const COMPOSER_TIERS = [
-    '[data-testid="agent-input-box"] .surface-composer-card',
-    '.surface-composer-card',
-    '[data-testid="agent-input-box"]',
-  ];
   const TAKEOVER_SEL = '[data-testid="interaction-takeover-card"], .agy-takeover-frame, .agy-takeover-card';
+  const COMP_SKIP_SEL = '.monaco-editor, .xterm, [role="dialog"]';
   const STICKY_HEADER_SEL = '[data-testid="step-plan"], [data-testid*="step-plan-header" i], [data-testid="worked-for-collapsible"]';
   const stMod = () => (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
   const safeRect = (el) => stMod()?.safeRect?.(el) ?? null;
@@ -55,67 +51,68 @@
     return null;
   }
 
-  /**
-   * Finds the truly active visible composer card (handling Overview floating pill, Home composer, and Chat composer).
-   */
-  function findActiveComposer(doc, win, overviewEl) {
-    if (!doc) return null;
-    const winH = max(240, Number(win?.innerHeight) || 800);
-    const scope = overviewEl || doc;
-
+  function findAllVisibleComposers(doc, win, overviewEl) {
+    const out = [];
+    if (!doc) return out;
+    const winH = max(240, Number(win?.innerHeight) || 800), scope = overviewEl || doc;
+    const add = (el, rect, extra) => {
+      if (!el || !rect || rect.width < 100 || rect.height < 24) return;
+      for (let i = 0; i < out.length; i++) {
+        const o = out[i];
+        if (o.el === el || o.el.contains?.(el) || el.contains?.(o.el)) {
+          if (el.contains?.(o.el)) return;
+          out[i] = { el, rect, ...extra }; return;
+        }
+        const ox = max(0, min(o.rect.right, rect.right) - max(o.rect.left, rect.left));
+        const oy = max(0, min(o.rect.bottom, rect.bottom) - max(o.rect.top, rect.top));
+        if (ox * oy > 0.6 * min(o.rect.width * o.rect.height, rect.width * rect.height)) return;
+      }
+      out.push({ el, rect, ...extra });
+    };
+    const sm = stMod(), tiers = [sm?.SEL?.COMP_CARD || '.surface-composer-card', sm?.SEL?.COMP_ALT || '[data-testid="agent-input-box"]'];
+    const hasVisBox = (el) => (sm?.hasVisBox ? sm.hasVisBox(el, win, 6) : false);
     try {
-      // If an inline ask_question / grill-me takeover card is open above/replacing the composer,
-      // use its top rim as the safe composer roof so pets stay clickable/draggable above the options!
       if (!overviewEl) {
-        const tkCards = Array.from(doc.querySelectorAll?.(TAKEOVER_SEL) || []);
-        for (let i = 0; i < tkCards.length; i++) {
-          const tk = tkCards[i];
-          if (!isElVisible(tk, win, 140, 40) || tk.closest?.(OVERVIEW_SEL)) continue;
-          return { el: tk, rect: safeRect(tk), inOverview: false, isTakeover: true };
+        for (const tk of (doc.querySelectorAll?.(TAKEOVER_SEL) || [])) {
+          if (isElVisible(tk, win, 140, 40) && !tk.closest?.(OVERVIEW_SEL)) add(tk, safeRect(tk), { inOverview: false, isTakeover: true });
         }
       }
-      // Strictly prefer inner visible .surface-composer-card over outer [data-testid="agent-input-box"]
-      // (On New Chat Home, agent-input-box wraps a 40px [本机][不关联项目] toolbar above .surface-composer-card!)
-      for (let ti = 0; ti < COMPOSER_TIERS.length; ti++) {
-        const cards = Array.from(scope.querySelectorAll?.(COMPOSER_TIERS[ti]) || []);
-        for (let i = 0; i < cards.length; i++) {
-          let el = cards[i];
-          if (!isElVisible(el, win, 100, 24)) continue;
-          if (!overviewEl && el.closest?.(OVERVIEW_SEL)) continue;
-          if (ti === 2) {
-            const inner = el.querySelector?.('.surface-composer-card');
-            if (inner && isElVisible(inner, win, 100, 24)) el = inner;
+      for (let ti = 0; ti < tiers.length; ti++) {
+        for (let el of (scope.querySelectorAll?.(tiers[ti]) || [])) {
+          if (!isElVisible(el, win, 100, 24) || (!overviewEl && el.closest?.(OVERVIEW_SEL))) continue;
+          if (ti === 1) { const inner = el.querySelector?.('.surface-composer-card, .agy-composer'); if (inner && isElVisible(inner, win, 100, 24)) el = inner; }
+          add(el, safeRect(el), { inOverview: Boolean(overviewEl) });
+        }
+      }
+      const edSel = overviewEl ? '[contenteditable="true"], textarea, input' : '[contenteditable="true"], textarea';
+      const eds = Array.from(scope.querySelectorAll?.(edSel) || []);
+      for (let i = eds.length - 1; i >= 0; i--) {
+        const inp = eds[i];
+        if (!inp || (!overviewEl && (inp.closest?.(COMP_SKIP_SEL) || inp.closest?.(OVERVIEW_SEL)))) continue;
+        if (out.some((o) => o.el === inp || o.el.contains?.(inp))) continue;
+        const ir = isElVisible(inp, win, 60, 14) ? safeRect(inp) : null;
+        if (!ir || ir.top < winH * 0.48) continue;
+        let box = inp, best = null;
+        for (let s = 0; s < 5 && box.parentElement && box.parentElement !== scope && box.parentElement.tagName !== 'BODY'; s++) {
+          const p = box.parentElement, pr = safeRect(p);
+          if (!pr || pr.width > (overviewEl ? 680 : 960) || pr.height > (overviewEl ? 170 : 260) || pr.top < winH * 0.40) break;
+          if (pr.width >= 120 && pr.height >= 34) {
+            box = p;
+            if (hasVisBox(p)) best = p;
           }
-          return { el, rect: safeRect(el), inOverview: Boolean(overviewEl) };
+        }
+        const pick = best || (overviewEl ? box : null), br = pick ? safeRect(pick) : null;
+        if (br && br.width >= (overviewEl ? 110 : 160) && br.height >= (overviewEl ? 28 : 42) && br.top >= winH * 0.42) {
+          add(pick, br, { inOverview: Boolean(overviewEl) });
+          if (overviewEl) break;
         }
       }
     } catch {}
+    return out;
+  }
 
-    // Fallback inside Overview Panel (图一): detect the bottom floating pill input box ("Ask anything")
-    if (overviewEl) {
-      try {
-        const inputs = Array.from(overviewEl.querySelectorAll?.('[contenteditable="true"], textarea, input') || []);
-        for (let i = inputs.length - 1; i >= 0; i--) {
-          const inp = inputs[i];
-          if (!isElVisible(inp, win, 60, 14)) continue;
-          const ir = safeRect(inp);
-          if (!ir || ir.top < winH * 0.52) continue;
-          let box = inp;
-          for (let step = 0; step < 4 && box.parentElement && box.parentElement !== overviewEl; step++) {
-            const p = box.parentElement;
-            const pr = safeRect(p);
-            if (!pr || pr.width > 680 || pr.height > 170) break;
-            if (pr.width >= 120 && pr.height >= 34) box = p;
-          }
-          const br = safeRect(box);
-          if (br && br.width >= 110 && br.height >= 28 && br.top >= winH * 0.45) {
-            return { el: box, rect: br, inOverview: true };
-          }
-        }
-      } catch {}
-    }
-
-    return null;
+  function findActiveComposer(doc, win, overviewEl) {
+    return findAllVisibleComposers(doc, win, overviewEl)[0] || null;
   }
 
   /**
@@ -146,37 +143,29 @@
    * Cleanly docks all pets onto the active composer roof (used on conversation/workspace switch,
    * returning from Settings/Plugins, or compactly stacking 2x2 on narrow Overview pills like 图一).
    */
-  function dockPetsOnComposer(pets, terrain, physics, now, opts = {}) {
-    if (!Array.isArray(pets) || !pets.length || !physics) return false;
-    const comp = terrain?.composerLedge;
-    if (!comp) return false;
-    const isNarrowMode = Boolean(opts.composerOnly);
-    const span = max(48, comp.x2 - comp.x1);
-    const desiredScale = isNarrowMode && span < 360 ? clamp(round1(span / 310), 0.72, 0.92) : 1;
-    const { lo, hi: rawHi } = physics.ledgeBoundsX(comp, desiredScale);
-    const hi = terrain?.habitatRect ? max(lo, min(rawHi, terrain.habitatRect.left - round(16 * desiredScale))) : rawHi;
-    const usable = max(0, hi - lo);
-    const slotWidth = round(64 * desiredScale);
-    const maxSingleRow = max(1, Math.floor(usable / max(36, slotWidth)));
-    const needStack = pets.length > maxSingleRow;
-    const cols = needStack ? max(1, Math.ceil(pets.length / 2)) : pets.length;
-    const headH = round(25 * desiredScale);
-
+  function dockPetsOnComposer(pets, t, phy, now, opts = {}) {
+    const comp = t?.composerLedge;
+    if (!Array.isArray(pets) || !pets.length || !phy || !comp) return false;
+    const nar = Boolean(opts.composerOnly), sp = max(48, comp.x2 - comp.x1);
+    const sc = nar && sp < 360 ? clamp(round1(sp / 310), 0.72, 0.92) : 1;
+    const { lo, hi: rHi } = phy.ledgeBoundsX(comp, sc);
+    const hi = t?.habitatRect ? max(lo, min(rHi, t.habitatRect.left - round(16 * sc))) : rHi, use = max(0, hi - lo);
+    const needSt = pets.length > max(1, Math.floor(use / max(36, round(64 * sc)))), cols = needSt ? max(1, Math.ceil(pets.length / 2)) : pets.length, hh = round(25 * sc);
     for (let i = 0; i < pets.length; i++) {
       const p = pets[i];
-      Object.assign(p, { routeQueue: [], jump: null, wall: null, imagePhoto: null, imageSwim: null, imagePeek: null, inImageFrameId: null, wantImageSwim: null, swimBubblesUntil: 0, photoFlashUntil: 0, inViewport: false, offscreenAt: 0, deepFadeAt: 0, clipEvacAt: 0, viewDocked: isNarrowMode, ledge: comp, state: physics.STATES.IDLE, targetScale: desiredScale, scale: desiredScale, vx: 0, vy: 0, rot: 0, lastActivityAt: now, stateChangedAt: now });
-      if (needStack) {
-        const colX = clamp(lo + (cols === 1 ? 0.5 : Math.floor(i / 2) / (cols - 1)) * usable, lo, hi);
-        if (i % 2 === 0) { p.stackedOn = null; p.stackUntil = 0; p.x = colX; p.y = comp.y; }
-        else { const h = pets[i - 1]; p.stackedOn = h.id; p.stackUntil = isNarrowMode ? 0 : now + 12000; p.x = h.x; p.y = h.y - headH; }
+      Object.assign(p, { routeQueue: [], jump: null, wall: null, imagePhoto: null, imageSwim: null, imagePeek: null, inImageFrameId: null, wantImageSwim: null, swimBubblesUntil: 0, photoFlashUntil: 0, inViewport: false, offscreenAt: 0, deepFadeAt: 0, clipEvacAt: 0, viewDocked: nar, ledge: comp, state: phy.STATES.IDLE, targetScale: sc, scale: sc, vx: 0, vy: 0, rot: 0, lastActivityAt: now, stateChangedAt: now });
+      if (needSt) {
+        const cx = clamp(lo + (cols === 1 ? 0.5 : Math.floor(i / 2) / (cols - 1)) * use, lo, hi);
+        if (i % 2 === 0) { p.stackedOn = null; p.stackUntil = 0; p.x = cx; p.y = comp.y; }
+        else { const h = pets[i - 1]; p.stackedOn = h.id; p.stackUntil = nar ? 0 : now + 12000; p.x = h.x; p.y = h.y - hh; }
       } else {
         p.stackedOn = null; p.stackUntil = 0;
-        const gap = pets.length > 1 ? min(round(48 * desiredScale), Math.floor(usable / (pets.length - 1))) : 48;
-        p.x = isNarrowMode ? clamp(lo + (pets.length === 1 ? 0.5 : (i + 0.5) / pets.length) * usable, lo, hi) : clamp(hi - (pets.length - 1 - i) * gap, lo, hi);
+        const g = pets.length > 1 ? min(round(48 * sc), Math.floor(use / (pets.length - 1))) : 48;
+        p.x = nar ? clamp(lo + (pets.length === 1 ? 0.5 : (i + 0.5) / pets.length) * use, lo, hi) : clamp(hi - (pets.length - 1 - i) * g, lo, hi);
         p.y = comp.y;
       }
-      if (opts.greet) { p.pose = 'gaze'; p.poseUntil = now + 950; p.sym = i === 0 ? 'spark' : null; p.symUntil = i === 0 ? now + 950 : 0; p.sqW = 1; p.sqH = -1; p.sqUntil = now + 130; }
-      p.nextDecisionAt = isNarrowMode ? now + 60000 : now + 4200 + i * 2400;
+      if (opts.greet) Object.assign(p, { pose: 'gaze', poseUntil: now + 950, sym: i === 0 ? 'spark' : null, symUntil: i === 0 ? now + 950 : 0, sqW: 1, sqH: -1, sqUntil: now + 130 });
+      p.nextDecisionAt = nar ? now + 60000 : now + 4200 + i * 2400;
     }
     return true;
   }
@@ -206,43 +195,28 @@
   /**
    * Walks up from anchorEl to viewportEl collecting all nested clipping/scrolling/masking ancestors.
    */
-  function collectClipAncestors(anchorEl, viewportEl, win) {
-    const ancestors = [];
-    let nestedScrollEl = null;
-    if (!anchorEl || !viewportEl) return { ancestors, nestedScrollEl };
-    let cur = anchorEl.parentElement;
-    let depth = 0;
-    while (cur && cur !== viewportEl && cur.tagName !== 'BODY' && depth < 36) {
-      depth++;
-      const cs = safeCs(cur, win);
+  function collectClipAncestors(el, vp, w) {
+    const a = [];
+    let ns = null;
+    if (!el || !vp) return { ancestors: a, nestedScrollEl: ns };
+    let c = el.parentElement, d = 0;
+    const isC = (v) => v === 'auto' || v === 'scroll' || v === 'hidden' || v === 'clip';
+    while (c && c !== vp && c.tagName !== 'BODY' && d++ < 36) {
+      const cs = safeCs(c, w);
       if (cs) {
-        const ovY = cs.overflowY || '';
-        const ovX = cs.overflowX || '';
-        const rawClipsY = ovY === 'auto' || ovY === 'scroll' || ovY === 'hidden' || ovY === 'clip';
-        const clipsX = ovX === 'auto' || ovX === 'scroll' || ovX === 'hidden' || ovX === 'clip';
-        const rawScrollY = ovY === 'auto' || ovY === 'scroll';
-        const mi = cs.maskImage || cs.webkitMaskImage || '';
-        const hasMask = Boolean(mi && mi !== 'none' && !String(cur.className || '').includes('shimmer'));
-        const op = Number(cs.opacity);
-        const hasOpacity = Number.isFinite(op) && op < 0.99;
-        const isBleedBox = String(cur.className || '').includes('bleed-contain');
-        const cr = safeRect(cur);
-        const sh = Number(cur.scrollHeight) || 0;
-        const ch = Number(cur.clientHeight) || (cr ? cr.height : 0);
-        // Ignore single-line .truncate / flex-row horizontal clips (< 48px tall) so they never clip a pet's headroom!
-        const clipsY = Boolean(isBleedBox || (rawClipsY && cr && cr.height >= 48 && (rawScrollY || sh > ch + 4)));
-        const scrollableY = Boolean(clipsY && (rawScrollY || isBleedBox));
-
-        if (clipsY || clipsX || hasMask || hasOpacity || isBleedBox) {
-          ancestors.push({ el: cur, clipsY, clipsX, scrollableY, hasMask, isBleedBox });
-          if ((scrollableY || isBleedBox) && sh > ch + 4 && !nestedScrollEl) {
-            nestedScrollEl = cur;
-          }
+        const oy = cs.overflowY || '', ox = cs.overflowX || '', rsy = oy === 'auto' || oy === 'scroll', cls = String(c.className || '');
+        const mi = cs.maskImage || cs.webkitMaskImage || '', hm = Boolean(mi && mi !== 'none' && !cls.includes('shimmer'));
+        const op = Number(cs.opacity), ho = Number.isFinite(op) && op < 0.99, ib = cls.includes('bleed-contain');
+        const cr = safeRect(c), sh = Number(c.scrollHeight) || 0, ch = Number(c.clientHeight) || (cr ? cr.height : 0);
+        const cy = Boolean(ib || (isC(oy) && cr && cr.height >= 48 && (rsy || sh > ch + 4))), cx = isC(ox), sy = Boolean(cy && (rsy || ib));
+        if (cy || cx || hm || ho || ib) {
+          a.push({ el: c, clipsY: cy, clipsX: cx, scrollableY: sy, hasMask: hm, isBleedBox: ib });
+          if ((sy || ib) && sh > ch + 4 && !ns) ns = c;
         }
       }
-      cur = cur.parentElement;
+      c = c.parentElement;
     }
-    return { ancestors, nestedScrollEl };
+    return { ancestors: a, nestedScrollEl: ns };
   }
 
   /**
@@ -266,113 +240,41 @@
     return out;
   }
 
-  /**
-   * Computes the live effective clip rectangle, fade band heights, and ancestor opacity for any ledge.
-   */
   function computeEffectiveClipInfo(ledge, terrain, win) {
     const vp = ledge?.paneScrollRect || terrain?.vpRect;
     if (!ledge || !ledge.inViewport || !vp) return null;
-    let left = vp.left;
-    let top = vp.top;
-    let right = vp.right;
-    let bottom = vp.bottom;
-    let fadeTopPx = 14;
-    let fadeBottomPx = 16;
-    let ancestorOpacity = 1;
-
-    // 1) Intersect with all nested clipping/scrolling/masking ancestors
-    const ancestors = Array.isArray(ledge.clipAncestors) ? ledge.clipAncestors : [];
-    for (let i = 0; i < ancestors.length; i++) {
-      const a = ancestors[i];
-      if (!a || !a.el || a.el.isConnected === false) continue;
+    let left = vp.left, top = vp.top, right = vp.right, bottom = vp.bottom, fadeTopPx = 14, fadeBottomPx = 16, ancestorOpacity = 1;
+    for (const a of (ledge.clipAncestors || [])) {
+      if (!a?.el || a.el.isConnected === false) continue;
       const r = safeRect(a.el);
       if (!r || r.width < 10 || r.height < 8) continue;
-      const cs = safeCs(a.el, win);
-      if (cs) {
-        const op = Number(cs.opacity);
-        if (Number.isFinite(op) && op < 1) ancestorOpacity *= clamp(op, 0, 1);
-      }
-
-      const mi = cs ? (cs.maskImage || cs.webkitMaskImage || '') : '';
-      const hasMask = Boolean(mi && mi !== 'none');
-      const sh = Number(a.el.scrollHeight) || 0;
-      const ch = Number(a.el.clientHeight) || r.height;
-      const st = Number(a.el.scrollTop) || 0;
-      const overflowsY = sh > ch + 4;
+      const cs = safeCs(a.el, win), op = cs ? Number(cs.opacity) : 1;
+      if (Number.isFinite(op) && op < 1) ancestorOpacity *= clamp(op, 0, 1);
+      const mi = cs ? (cs.maskImage || cs.webkitMaskImage || '') : '', hasMask = Boolean(mi && mi !== 'none');
+      const sh = Number(a.el.scrollHeight) || 0, ch = Number(a.el.clientHeight) || r.height, st = Number(a.el.scrollTop) || 0, ovY = sh > ch + 4;
       const parsed = hasMask ? parseVerticalMaskFade(mi, r.height) : null;
-      const hasTopMask = Boolean(parsed && parsed.fadeTopPx > 0);
-      const hasBotMask = Boolean(parsed && parsed.fadeBottomPx > 0);
-
-      // Only enforce a hard clip wall on edges that ACTUALLY clip/scroll or carry a CSS fade mask!
-      // Non-overflowing overflow-y:auto wrappers (e.g. step-plan wrapper with sh === ch, st === 0)
-      // must NEVER decapitate pets standing on the top border or trigger false evacuation drops.
       if (a.clipsY || a.scrollableY || a.isBleedBox) {
-        const activeTopClip = hasTopMask || (overflowsY && st > 1) || r.top > ledge.y + 2;
-        const activeBotClip = hasBotMask || (overflowsY && (sh - ch - st > 2)) || r.bottom < ledge.y - 2;
-        if (activeTopClip && r.top > top) {
-          top = r.top;
-          fadeTopPx = 0;
-        }
-        if (activeBotClip && r.bottom < bottom) {
-          bottom = r.bottom;
-          fadeBottomPx = 0;
-        }
+        if ((Boolean(parsed?.fadeTopPx > 0) || (ovY && st > 1) || r.top > ledge.y + 2) && r.top > top) { top = r.top; fadeTopPx = 0; }
+        if ((Boolean(parsed?.fadeBottomPx > 0) || (ovY && sh - ch - st > 2) || r.bottom < ledge.y - 2) && r.bottom < bottom) { bottom = r.bottom; fadeBottomPx = 0; }
       }
-      if (a.clipsX) {
-        if (r.left > left) left = r.left;
-        if (r.right < right) right = r.right;
-      }
-
-      // Parse explicit CSS mask-image fade bands
+      if (a.clipsX) { if (r.left > left) left = r.left; if (r.right < right) right = r.right; }
       if (parsed) {
         if (parsed.fadeTopPx > 0 && abs(r.top - top) <= 4) fadeTopPx = max(fadeTopPx, parsed.fadeTopPx);
         if (parsed.fadeBottomPx > 0 && abs(r.bottom - bottom) <= 4) fadeBottomPx = max(fadeBottomPx, parsed.fadeBottomPx);
       }
-
-      // Detect overflowing nested scrollable containers (e.g., Antigravity's detailed tool-call feed in 图二)
-      if ((a.scrollableY || a.isBleedBox) && overflowsY) {
-        if (st > 2 && abs(r.top - top) <= 4) {
-          fadeTopPx = max(fadeTopPx, round1(34 * min(1, st / 20)));
-        }
-        const remBottom = sh - ch - st;
-        if (remBottom > 2 && abs(r.bottom - bottom) <= 4) {
-          fadeBottomPx = max(fadeBottomPx, round1(44 * min(1, remBottom / 20)));
-        }
+      if ((a.scrollableY || a.isBleedBox) && ovY) {
+        if (st > 2 && abs(r.top - top) <= 4) fadeTopPx = max(fadeTopPx, round1(34 * min(1, st / 20)));
+        const rem = sh - ch - st;
+        if (rem > 2 && abs(r.bottom - bottom) <= 4) fadeBottomPx = max(fadeBottomPx, round1(44 * min(1, rem / 20)));
       }
     }
-
-    // Also include anchorEl's own opacity if faded
-    if (ledge.anchorEl) {
-      const acs = safeCs(ledge.anchorEl, win);
-      const aop = acs ? Number(acs.opacity) : 1;
-      if (Number.isFinite(aop) && aop < 1) ancestorOpacity *= clamp(aop, 0, 1);
+    if (ledge.anchorEl) { const aop = Number(safeCs(ledge.anchorEl, win)?.opacity); if (Number.isFinite(aop) && aop < 1) ancestorOpacity *= clamp(aop, 0, 1); }
+    for (const occ of (terrain.stickyOccluders || [])) {
+      if (!occ || (occ.el && ledge.anchorEl && occ.el.contains?.(ledge.anchorEl)) || occ.right <= ledge.x1 || occ.left >= ledge.x2) continue;
+      if (occ.bottom > top && occ.bottom < bottom - 8) { top = occ.bottom; fadeTopPx = max(fadeTopPx, 10); }
     }
-
-    // 2) Exclude any sticky/pinned header overlapping the top of this ledge
-    const occluders = Array.isArray(terrain.stickyOccluders) ? terrain.stickyOccluders : [];
-    for (let i = 0; i < occluders.length; i++) {
-      const occ = occluders[i];
-      if (!occ || (occ.el && ledge.anchorEl && occ.el.contains?.(ledge.anchorEl))) continue;
-      if (occ.right <= ledge.x1 || occ.left >= ledge.x2) continue;
-      if (occ.bottom > top && occ.bottom < bottom - 8) {
-        top = occ.bottom;
-        fadeTopPx = max(fadeTopPx, 10);
-      }
-    }
-
-    if (bottom <= top) {
-      return { left, top, right, bottom: top, fadeTopPx: 0, fadeBottomPx: 0, ancestorOpacity: 0, collapsed: true };
-    }
-    return {
-      left: round1(left),
-      top: round1(top),
-      right: round1(right),
-      bottom: round1(bottom),
-      fadeTopPx: round1(fadeTopPx),
-      fadeBottomPx: round1(fadeBottomPx),
-      ancestorOpacity: round1(ancestorOpacity * 100) / 100,
-      collapsed: false,
-    };
+    if (bottom <= top) return { left, top, right, bottom: top, fadeTopPx: 0, fadeBottomPx: 0, ancestorOpacity: 0, collapsed: true };
+    return { left: round1(left), top: round1(top), right: round1(right), bottom: round1(bottom), fadeTopPx: round1(fadeTopPx), fadeBottomPx: round1(fadeBottomPx), ancestorOpacity: round1(ancestorOpacity * 100) / 100, collapsed: false };
   }
 
   /**
@@ -424,8 +326,9 @@
     const vp = terrain.vpRect, curP = pet.ledge?.paneId || pet.paneId || 'chat', maxDx = Number(physics.MAX_SINGLE_HOP_DX) || 135;
     const hGap = (l) => (pet.x < l.x1 ? l.x1 - pet.x : pet.x > l.x2 ? pet.x - l.x2 : 0);
     const cands = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && !l.nestedScrollEl && (l.paneId || 'chat') === curP && (!vp || curP !== 'chat' || (l.y >= vp.top + 48 && l.y <= vp.bottom - 28)) && abs(l.y - pet.y) <= 150 && hGap(l) <= maxDx);
-    const compOk = curP === 'chat' && terrain.composerLedge && hGap(terrain.composerLedge) <= maxDx;
-    const tgt = cands.length ? cands.reduce((b, c) => (abs(c.y - pet.y) < abs(b.y - pet.y) ? c : b), cands[0]) : (compOk ? terrain.composerLedge : null);
+    const pComp = (terrain.composerBoxes || []).find((b) => b?.paneId === curP && b.ledge)?.ledge || (curP === 'chat' ? terrain.composerLedge : null);
+    const compOk = Boolean(pComp && hGap(pComp) <= maxDx);
+    const tgt = cands.length ? cands.reduce((b, c) => (abs(c.y - pet.y) < abs(b.y - pet.y) ? c : b), cands[0]) : (compOk ? pComp : null);
     const tx = tgt ? physics.pickRestX(tgt, pet.x, tgt.scale || 1, maxDx) : 0;
     if (tgt && abs(tx - pet.x) <= maxDx + 10) physics.startJumpToLedge(pet, tgt, tx, now, { durationMs: 320, onLandPose: needC ? 'wow' : 'idle', onLandSym: needC ? 'sweat' : null, onLandDur: needC ? 750 : 0 });
     else physics.startGentleFall(pet, now, { vx: 0, vy: 28, pose: 'balance', sym: 'sweat' });
@@ -464,9 +367,9 @@
         if (cMatch) { p.ledge = cMatch; p.x = physics.clampOnLedge(cMatch, p.x, p.scale); p.y = cMatch.y; continue; }
       }
       if (p.ledge?.kind === 'floor' && terrain.floorLedge) {
-        if (comp && cr && p.x >= cr.left - 14 && p.x <= cr.right + 14 && p.y > cr.top + 6) {
-          if (sm?.popPetOntoComposer?.(p, terrain, physics, now, 40 + popIdx++ * 55)) continue;
-        }
+        const boxes = Array.isArray(terrain.composerBoxes) && terrain.composerBoxes.length ? terrain.composerBoxes : (comp && cr ? [{ rect: cr, ledge: comp }] : []);
+        const hitB = boxes.find((b) => b?.rect && b.ledge && p.x >= b.rect.left - 14 && p.x <= b.rect.right + 14 && p.y > b.rect.top + 6);
+        if (hitB && sm?.popPetOntoComposer?.(p, terrain, physics, now, 40 + popIdx++ * 55, hitB.ledge)) continue;
         p.ledge = terrain.floorLedge;
         continue;
       }
@@ -518,5 +421,5 @@
     return { hidden: false, changed: false };
   }
 
-  return { findVisibleSettingsModal, findVisibleOverviewPanel, findActiveComposer, detectViewContext, dockPetsOnComposer, handleConversationSwitch, parseVerticalMaskFade, collectClipAncestors, collectStickyOccluders, computeEffectiveClipInfo, sampleAlphaAtY, computePetClipAndFade, applyPetClipVisuals, maybeEvacuateClippedPet, createNestedScrollWatcher, applyViewTransition };
+  return { findVisibleSettingsModal, findVisibleOverviewPanel, findAllVisibleComposers, findActiveComposer, detectViewContext, dockPetsOnComposer, handleConversationSwitch, parseVerticalMaskFade, collectClipAncestors, collectStickyOccluders, computeEffectiveClipInfo, sampleAlphaAtY, computePetClipAndFade, applyPetClipVisuals, maybeEvacuateClippedPet, createNestedScrollWatcher, applyViewTransition };
 });

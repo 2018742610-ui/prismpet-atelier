@@ -14,8 +14,9 @@
   const SIDEBAR_SPLIT_SEL = '[data-testid="sidebar-split"]';
   const AUX_SPLIT_SEL = '[data-testid="aux-pane-split"]';
   const CHAT_VP_SEL = '[data-testid="autoscroll-viewport"], [data-ag-autoscroll="true"], .agy-scroll-viewport';
-  const PANE_IGNORE_SEL = '.sr-only, [aria-hidden="true"], [hidden], [data-testid="agent-input-box"], .surface-composer-card, input, textarea, [contenteditable="true"], .xterm, .xterm-screen, canvas, svg, .ag-roam-stage, .ag-roam-scroll-layer, .ag-cs-crab, #ag-prism-overlay-portal, [role="dialog"], [role="menu"]';
-  const AUX_BOX_SEL = 'pre, [data-testid="user-message-bubble"], .agy-user-bubble, [data-testid*="search" i], input[type="search"], input[type="text"], input:not([type]), [role="searchbox"]';
+  const PANE_IGNORE_BASE = '.sr-only,[aria-hidden="true"],[hidden],input,textarea,[contenteditable="true"],.xterm,.xterm-screen,canvas,svg,.ag-roam-stage,.ag-roam-scroll-layer,.ag-cs-crab,#ag-prism-overlay-portal,[role="dialog"],[role="menu"]';
+  const paneIgnoreSel = () => `${PANE_IGNORE_BASE},${stMod()?.SEL?.COMP || '.surface-composer-card,[data-testid="agent-input-box"]'}`;
+  const AUX_BOX_SEL = 'pre, [data-testid="user-message-bubble"], .agy-user-bubble, [data-testid="step-plan"], [data-testid="changed-files-card"], [data-testid="input-box-notification-card"], [data-testid*="search" i], input[type="search"], input[type="text"], input:not([type]), [role="searchbox"]';
   const BOUNDARY_BOX_SEL = '[data-testid="step-plan"], [data-testid="user-message-bubble"], .agy-user-bubble, [data-testid="changed-files-card"], [data-testid="interaction-takeover-card"], [data-testid="input-box-notification-card"], .ag-cs-home-panel, .ag-cs-home-stat, .ag-cs-quota-card, .ag-cs-hs-side, .settings-modal-container, pre';
   const stMod = () => (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
   const safeRect = (el) => stMod()?.safeRect?.(el) ?? null;
@@ -121,159 +122,92 @@
    * Lets pets stand on ANY visible text line in the left/right columns while strictly skipping
    * typing inputs, active text selections, and terminal canvases (.xterm / canvas).
    */
-  function collectPaneTextLedges(doc, win, pane, viewClipMod, computeScaleFn, buildRestZonesFn, maxCount = 42) {
+  function collectPaneTextLedges(doc, win, pane, vc, scaleFn, restFn, maxC = 42) {
     const out = [];
-    if (!doc || !pane || !pane.el || !pane.rect) return out;
-    const pr = pane.rect;
-    const scrollEl = pane.scrollEl || null;
-    const sr = pane.scrollRect || pr;
-    const range = typeof doc.createRange === 'function' ? doc.createRange() : null;
-    if (!range || typeof doc.createTreeWalker !== 'function') return out;
+    if (!doc || !pane?.el || !pane.rect) return out;
+    const pr = pane.rect, scEl = pane.scrollEl || null, sr = pane.scrollRect || pr;
+    const rng = typeof doc.createRange === 'function' ? doc.createRange() : null;
+    if (!rng || typeof doc.createTreeWalker !== 'function') return out;
+    const tmp = { vpRect: sr, stickyOccluders: [] };
 
-    const tempTerrain = { vpRect: sr, stickyOccluders: [] };
-
-    // Optional visual box roofs inside right aux pane (e.g., top search bar "搜索或输入网址", code blocks)
     if (pane.id === 'aux') {
       try {
-        const boxes = Array.from(pane.el.querySelectorAll?.(AUX_BOX_SEL) || []);
-        for (let i = 0; i < boxes.length && out.length < 6; i++) {
-          const b = boxes[i];
+        const bs = Array.from(pane.el.querySelectorAll?.(AUX_BOX_SEL) || []);
+        for (let i = 0; i < bs.length && out.length < 6; i++) {
+          const b = bs[i];
           if (!b || b.closest?.('.xterm, .ag-roam-stage, .ag-roam-scroll-layer')) continue;
           const br = safeRect(b);
           if (!br || br.width < 80 || br.height < 18 || br.top < pr.top + 8 || br.top > pr.bottom - 36) continue;
-          const isSearch = b.tagName === 'INPUT' || /search/i.test(String(b.getAttribute?.('data-testid') || b.getAttribute?.('role') || ''));
-          let hostBox = b;
-          if (isSearch) {
-            for (let up = 0; up < 3 && hostBox.parentElement && hostBox.parentElement !== pane.el; up++) {
-              const phr = safeRect(hostBox.parentElement);
+          const isS = b.tagName === 'INPUT' || /search/i.test(String(b.getAttribute?.('data-testid') || b.getAttribute?.('role') || ''));
+          let hb = b;
+          if (isS) {
+            for (let up = 0; up < 3 && hb.parentElement && hb.parentElement !== pane.el; up++) {
+              const phr = safeRect(hb.parentElement);
               if (!phr || phr.height > 64 || phr.width > pr.width - 16) break;
-              hostBox = hostBox.parentElement;
+              hb = hb.parentElement;
             }
           }
-          const hr = safeRect(hostBox) || br;
-          const hcs = safeCs(hostBox, win);
-          const hasSurface = !hcs || (parseFloat(hcs.borderTopWidth) >= 0.5 && hcs.borderTopColor !== 'transparent' && !/,\s*0(?:\.0+)?\)/.test(hcs.borderTopColor || '')) || (hcs.backgroundColor && hcs.backgroundColor !== 'transparent' && !/,\s*0(?:\.0+)?\)/.test(hcs.backgroundColor));
-          if (!hasSurface) continue;
-          const x1 = clamp(hr.left + 8, pr.left + 8, pr.right - 28);
-          const x2 = clamp(hr.right - 8, x1 + 24, pr.right - 8);
-          const inScroll = Boolean(scrollEl && scrollEl.contains?.(hostBox));
-          const ledge = {
-            id: `${pane.id}-blk-${out.length}`,
-            kind: isSearch ? 'bubble' : 'code',
-            role: 'ui',
-            paneId: pane.id,
-            inViewport: inScroll,
-            paneScrollEl: inScroll ? scrollEl : null,
-            paneScrollRect: inScroll ? sr : null,
-            x1: round1(x1), x2: round1(x2), y: round1(hr.top - 1),
-            fontSize: 14, lineHeight: 28,
-            anchorEl: hostBox,
-            clipAncestors: [],
-            nestedScrollEl: null,
-            offsetXInAnchor: round1(x1 - hr.left),
-            offsetYInAnchor: -1,
-            spanWidth: round1(x2 - x1),
-            textSnippet: String(hostBox.textContent || '').trim().slice(0, 60),
-            restZones: buildRestZonesFn(x1, x2, 'bubble'),
+          const hr = safeRect(hb) || br;
+          if (stMod()?.hasVisBox && !stMod().hasVisBox(hb, win, 0)) continue;
+          const x1 = clamp(hr.left + 8, pr.left + 8, pr.right - 28), x2 = clamp(hr.right - 8, x1 + 24, pr.right - 8), inS = Boolean(scEl && scEl.contains?.(hb));
+          const l = {
+            id: `${pane.id}-blk-${out.length}`, kind: String(hb.tagName || '').toLowerCase() === 'pre' ? 'code' : 'bubble', isBlockBox: true, role: 'ui', paneId: pane.id,
+            inViewport: inS, paneScrollEl: inS ? scEl : null, paneScrollRect: inS ? sr : null,
+            x1: round1(x1), x2: round1(x2), y: round1(hr.top - 1), fontSize: 14, lineHeight: 28, anchorEl: hb,
+            clipAncestors: [], nestedScrollEl: null, offsetXInAnchor: round1(x1 - hr.left), offsetYInAnchor: -1,
+            spanWidth: round1(x2 - x1), textSnippet: String(hb.textContent || '').trim().slice(0, 60), restZones: restFn(x1, x2, 'bubble'),
           };
-          ledge.scale = computeScaleFn(ledge);
-          out.push(ledge);
+          l.scale = scaleFn(l); out.push(l);
         }
       } catch {}
     }
 
-    const walker = doc.createTreeWalker(pane.el, 4 /* NodeFilter.SHOW_TEXT */);
-    const groups = [];
-    let tn = walker.nextNode();
-    let scanned = 0;
-
-    while (tn && scanned < 220 && groups.length < maxCount) {
+    const wk = doc.createTreeWalker(pane.el, 4), gs = [], igSel = paneIgnoreSel();
+    let sc = 0;
+    for (let tn = wk.nextNode(); tn && sc < 220 && gs.length < maxC; tn = wk.nextNode()) {
       const raw = String(tn.nodeValue || '');
-      if (raw.trim().length >= 2) {
-        const pe = tn.parentElement || tn.parentNode;
-        const ig = pe?.closest?.(PANE_IGNORE_SEL);
-        const ignored = !pe || (ig && ig !== pane.el);
-        if (!ignored) {
-          const pRect = safeRect(pe);
-          if (pRect && pRect.width >= 18 && pRect.height >= 8 && pRect.bottom >= pr.top + 8 && pRect.top <= pr.bottom - 14) {
-            scanned++;
-            try {
-              range.selectNodeContents(tn);
-              const rects = typeof range.getClientRects === 'function' ? Array.from(range.getClientRects()) : [];
-              const cs = safeCs(pe, win);
-              const fs = cs ? parseFloat(cs.fontSize) : 13;
-              const lh = cs ? parseFloat(cs.lineHeight) : 0;
-              const fontSize = Number.isFinite(fs) && fs >= 8 && fs <= 72 ? round1(fs) : 13;
-              const aRect = pRect;
-              const inScroll = Boolean(scrollEl && scrollEl.contains?.(pe));
-              const clipTop = inScroll ? max(pr.top, sr.top) : pr.top;
-              const clipBot = inScroll ? min(pr.bottom, sr.bottom) : pr.bottom;
-
-              for (let ri = 0; ri < rects.length; ri++) {
-                const r = rects[ri];
-                if (!r || r.width < 22 || r.height < 8) continue;
-                if (r.top < clipTop + 8 || r.top > clipBot - 14) continue;
-                const rx1 = clamp(r.left, pr.left + 6, pr.right - 22);
-                const rx2 = clamp(r.right, rx1 + 18, pr.right - 6);
-                let merged = null;
-                for (let gi = groups.length - 1; gi >= max(0, groups.length - 4); gi--) {
-                  const g = groups[gi];
-                  if (abs(g.y - r.top) <= 5 && rx1 <= g.x2 + 24 && rx2 >= g.x1 - 24) { merged = g; break; }
-                }
-                if (merged) {
-                  merged.x1 = min(merged.x1, rx1);
-                  merged.x2 = max(merged.x2, rx2);
-                  merged.y = min(merged.y, r.top);
-                } else {
-                  groups.push({
-                    x1: rx1, x2: rx2, y: r.top,
-                    fontSize,
-                    lineHeight: round1(max(Number.isFinite(lh) && lh >= 10 ? lh : fontSize * 1.38, r.height)),
-                    anchorEl: pe,
-                    aRectLeft: aRect.left,
-                    aRectTop: aRect.top,
-                    inScroll,
-                    snippet: raw.replace(/\s+/g, ' ').trim().slice(0, 80),
-                  });
-                }
-              }
-            } catch {}
+      if (raw.trim().length < 2) continue;
+      const pe = tn.parentElement || tn.parentNode, ig = pe?.closest?.(igSel);
+      if (!pe || (ig && ig !== pane.el)) continue;
+      const pR = safeRect(pe);
+      if (!pR || pR.width < 18 || pR.height < 8 || pR.bottom < pr.top + 8 || pR.top > pr.bottom - 14) continue;
+      sc++;
+      try {
+        rng.selectNodeContents(tn);
+        const rs = typeof rng.getClientRects === 'function' ? Array.from(rng.getClientRects()) : [];
+        const cs = safeCs(pe, win), fs = cs ? parseFloat(cs.fontSize) : 13, lh = cs ? parseFloat(cs.lineHeight) : 0;
+        const fz = Number.isFinite(fs) && fs >= 8 && fs <= 72 ? round1(fs) : 13, inS = Boolean(scEl && scEl.contains?.(pe));
+        const cTop = inS ? max(pr.top, sr.top) : pr.top, cBot = inS ? min(pr.bottom, sr.bottom) : pr.bottom;
+        for (const r of rs) {
+          if (!r || r.width < 22 || r.height < 8 || r.top < cTop + 8 || r.top > cBot - 14) continue;
+          const rx1 = clamp(r.left, pr.left + 6, pr.right - 22), rx2 = clamp(r.right, rx1 + 18, pr.right - 6);
+          let mg = null;
+          for (let gi = gs.length - 1; gi >= max(0, gs.length - 4); gi--) {
+            const g = gs[gi];
+            if (abs(g.y - r.top) <= 5 && rx1 <= g.x2 + 24 && rx2 >= g.x1 - 24) { mg = g; break; }
           }
+          if (mg) { mg.x1 = min(mg.x1, rx1); mg.x2 = max(mg.x2, rx2); mg.y = min(mg.y, r.top); }
+          else gs.push({ x1: rx1, x2: rx2, y: r.top, fz, lh: round1(max(Number.isFinite(lh) && lh >= 10 ? lh : fz * 1.38, r.height)), pe, al: pR.left, at: pR.top, inS, snip: raw.replace(/\s+/g, ' ').trim().slice(0, 80) });
         }
-      }
-      tn = walker.nextNode();
+      } catch {}
     }
 
-    for (let i = 0; i < groups.length && out.length < maxCount; i++) {
-      const g = groups[i];
-      if (g.x2 - g.x1 < 28) continue;
-      if (out.some((e) => abs(e.y - g.y) < 10 && abs(e.x1 - g.x1) < 30)) continue;
-      const clipData = g.inScroll && viewClipMod ? viewClipMod.collectClipAncestors(g.anchorEl, scrollEl, win) : { ancestors: [], nestedScrollEl: null };
-      const ledge = {
-        id: `${pane.id}-ln-${out.length}`,
-        kind: pane.id === 'sidebar' ? 'sidebar' : 'textLine',
-        role: 'ui',
-        paneId: pane.id,
-        inViewport: g.inScroll,
-        paneScrollEl: g.inScroll ? scrollEl : null,
-        paneScrollRect: g.inScroll ? sr : null,
-        x1: round1(g.x1), x2: round1(g.x2), y: round1(g.y),
-        fontSize: g.fontSize, lineHeight: g.lineHeight,
-        anchorEl: g.anchorEl,
-        clipAncestors: clipData.ancestors,
-        nestedScrollEl: clipData.nestedScrollEl,
-        offsetXInAnchor: round1(g.x1 - g.aRectLeft),
-        offsetYInAnchor: round1(g.y - g.aRectTop),
-        spanWidth: round1(g.x2 - g.x1),
-        textSnippet: g.snippet,
-        restZones: buildRestZonesFn(g.x1, g.x2, 'textLine'),
+    for (let i = 0; i < gs.length && out.length < maxC; i++) {
+      const g = gs[i];
+      if (g.x2 - g.x1 < 28 || out.some((e) => abs(e.y - g.y) < 10 && abs(e.x1 - g.x1) < 30)) continue;
+      const cd = g.inS && vc ? vc.collectClipAncestors(g.pe, scEl, win) : { ancestors: [], nestedScrollEl: null };
+      const l = {
+        id: `${pane.id}-ln-${out.length}`, kind: pane.id === 'sidebar' ? 'sidebar' : 'textLine', role: 'ui', paneId: pane.id,
+        inViewport: g.inS, paneScrollEl: g.inS ? scEl : null, paneScrollRect: g.inS ? sr : null,
+        x1: round1(g.x1), x2: round1(g.x2), y: round1(g.y), fontSize: g.fz, lineHeight: g.lh, anchorEl: g.pe,
+        clipAncestors: cd.ancestors, nestedScrollEl: cd.nestedScrollEl, offsetXInAnchor: round1(g.x1 - g.al), offsetYInAnchor: round1(g.y - g.at),
+        spanWidth: round1(g.x2 - g.x1), textSnippet: g.snip, restZones: restFn(g.x1, g.x2, 'textLine'),
       };
-      if (g.inScroll && viewClipMod) {
-        const ci = viewClipMod.computeEffectiveClipInfo(ledge, tempTerrain, win);
-        if (ci && (ci.collapsed || ledge.y < ci.top + 6 || ledge.y > ci.bottom - 10)) continue;
+      if (g.inS && vc) {
+        const ci = vc.computeEffectiveClipInfo(l, tmp, win);
+        if (ci && (ci.collapsed || l.y < ci.top + 6 || l.y > ci.bottom - 10)) continue;
       }
-      ledge.scale = computeScaleFn(ledge);
-      out.push(ledge);
+      l.scale = scaleFn(l); out.push(l);
     }
     return out;
   }
@@ -466,52 +400,31 @@
    *    if the ground compressed away or vanished (empty space underneath), detach into pure vertical gravity fall
    *    (vx = 0) strictly inside the pet's current column until landing on text or the pane's bottom floor!
    */
-  function handlePaneLayoutChange(prevPanes, nextPanes, nextDividers, pets, terrain, physics, now) {
-    if (!Array.isArray(pets) || !pets.length || !physics || !terrain) return false;
-    const winW = max(320, Number(terrain.winW) || 1200);
-    const prevById = Object.fromEntries((prevPanes || []).map((pn) => [pn.id, pn]));
-    const nextById = Object.fromEntries((nextPanes || []).map((pn) => [pn.id, pn]));
-
-    // Compute divider sweep intervals [oldX, newX] for both right aux divider and left sidebar divider
-    const sweeps = [];
-    const oldAuxX = prevById.aux ? prevById.aux.rect.left : winW;
-    const newAuxX = nextById.aux ? nextById.aux.rect.left : winW;
-    if (abs(newAuxX - oldAuxX) >= 12) sweeps.push({ oldX: oldAuxX, newX: newAuxX });
-
-    const oldSbX = prevById.sidebar ? prevById.sidebar.rect.right : 0;
-    const newSbX = nextById.sidebar ? nextById.sidebar.rect.right : 0;
-    if (abs(newSbX - oldSbX) >= 12) sweeps.push({ oldX: oldSbX, newX: newSbX });
-
-    let adjusted = false;
-    for (let i = 0; i < pets.length; i++) {
-      const p = pets[i];
-      if (!p || p.state === physics.STATES.DRAG || p.state === 'SQUEEZE_DIVIDER') continue;
-
-      // Step 1: Did any moving divider sweep past this pet's screen x? -> Trigger in-place jelly effect!
-      for (let s = 0; s < sweeps.length; s++) {
-        const sw = sweeps[s];
-        const lo = min(sw.oldX, sw.newX) - 10;
-        const hi = max(sw.oldX, sw.newX) + 10;
-        if (p.x >= lo && p.x <= hi) {
-          const dir = sw.newX < sw.oldX ? 1 : -1;
-          p.jellyPop = { startAt: now, dur: 400, axis: 'v', dir, strength: 1.05 };
-          p.sym = 'spark';
-          p.symUntil = now + 720;
-          p.pose = 'wow';
-          p.poseUntil = now + 680;
-          adjusted = true;
-          break;
+  function handlePaneLayoutChange(prevP, nextP, _nd, pets, t, phy, now) {
+    if (!Array.isArray(pets) || !pets.length || !phy || !t) return false;
+    const winW = max(320, Number(t.winW) || 1200), pBy = Object.fromEntries((prevP || []).map((p) => [p.id, p])), nBy = Object.fromEntries((nextP || []).map((p) => [p.id, p]));
+    const sws = [];
+    const addSw = (a, b) => { if (abs(b - a) >= 12) sws.push({ o: a, n: b }); };
+    addSw(pBy.aux ? pBy.aux.rect.left : winW, nBy.aux ? nBy.aux.rect.left : winW);
+    addSw(pBy.sidebar ? pBy.sidebar.rect.right : 0, nBy.sidebar ? nBy.sidebar.rect.right : 0);
+    let adj = false;
+    const S = phy.STATES;
+    for (const p of pets) {
+      if (!p || p.state === S.DRAG || p.state === 'SQUEEZE_DIVIDER') continue;
+      for (const sw of sws) {
+        if (p.x >= min(sw.o, sw.n) - 10 && p.x <= max(sw.o, sw.n) + 10) {
+          p.jellyPop = { startAt: now, dur: 400, axis: 'v', dir: sw.n < sw.o ? 1 : -1, strength: 1.05 };
+          p.sym = 'spark'; p.symUntil = now + 720; p.pose = 'wow'; p.poseUntil = now + 680; adj = true; break;
         }
       }
-
-      const np = paneIdAtX(nextPanes, p.x);
+      const np = paneIdAtX(nextP, p.x);
       p.paneId = np;
-      if (p.state === physics.STATES.FALL_GLIDE || p.state === physics.STATES.TOSS_BALLISTIC || p.state === physics.STATES.JUMP_ARC) continue;
-      const live = physics.findLiveSupportLedge?.(p, terrain, np);
-      if (live) { if (p.ledge !== live) physics.landPetOnLedge(p, live, p.x, now, { terrain }); }
-      else { p.recalled = false; (physics.dropWithRiders ? physics.dropWithRiders(p, pets, now) : physics.startGentleFall(p, now, { vx: 0, vy: 28, pose: 'balance' })); adjusted = true; }
+      if (p.state === S.FALL_GLIDE || p.state === S.TOSS_BALLISTIC || p.state === S.JUMP_ARC) continue;
+      const live = phy.findLiveSupportLedge?.(p, t, np);
+      if (live) { if (p.ledge !== live) phy.landPetOnLedge(p, live, p.x, now, { terrain: t }); }
+      else { p.recalled = false; (phy.dropWithRiders ? phy.dropWithRiders(p, pets, now) : phy.startGentleFall(p, now, { vx: 0, vy: 28, pose: 'balance' })); adj = true; }
     }
-    return adjusted;
+    return adj;
   }
 
   function createPaneScrollLayerPool(doc, onPaneScroll) {
@@ -560,10 +473,12 @@
   }
 
   const gapOf = (l, x) => (l.x1 > x ? l.x1 - x : l.x2 < x ? x - l.x2 : 0);
+  const paneComp = (t, pid) => (t?.composerBoxes || []).find((b) => b?.paneId === pid && b.ledge)?.ledge || (pid === 'chat' ? t?.composerLedge : null);
   function measurePaneEdgeGap(t, div, pid) {
     let best = Infinity;
     for (const l of (t?.textLedges || [])) { if (l && (l.paneId || 'chat') === pid) best = min(best, gapOf(l, div.x)); }
-    if (pid === 'chat' && t?.composerLedge) best = min(best, gapOf(t.composerLedge, div.x));
+    const pc = paneComp(t, pid);
+    if (pc) best = min(best, gapOf(pc, div.x));
     return best;
   }
 
@@ -582,7 +497,8 @@
         const isMed = gap > 135, lim = isMed ? 235 : 145;
         const cs = (t.textLedges || []).filter((l) => (l.paneId || 'chat') === oth && abs(l.y - pet.y) <= 125 && gapOf(l, div.x) <= lim);
         let tgt = cs.length ? cs[Math.floor(Math.random() * cs.length)] : null;
-        if (!tgt && oth === 'chat' && t.composerLedge && abs(t.composerLedge.y - pet.y) <= 145 && gapOf(t.composerLedge, div.x) <= lim) tgt = t.composerLedge;
+        const othC = paneComp(t, oth);
+        if (!tgt && othC && abs(othC.y - pet.y) <= 145 && gapOf(othC, div.x) <= lim) tgt = othC;
         if (tgt) { const tx = phy.pickRestX(tgt, div.x, tgt.scale || 1, lim); if (abs(tx - pet.x) <= (isMed ? 300 : 210)) return startDividerSqueeze(pet, div, tgt, tx, now, { slingshot: isMed, otherPane: oth }); }
       }
       if (t.floorLedge) { pet.crossPlan = { targetPane: oth, divId: div.id, divX: div.x, mode: curP === 'chat' ? 'floor' : (Math.random() < 0.5 ? 'floor' : 'glide'), startedAt: now, until: now + 15000 }; return true; }

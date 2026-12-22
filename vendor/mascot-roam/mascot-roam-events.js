@@ -47,116 +47,73 @@
   }
 
   function createHostEventBridge(ctx) {
-    const getPets = ctx.getPets;
-    const getCfg = ctx.getCfg;
-    const getTick = ctx.getTick;
-    const isReducedMotion = ctx.isReducedMotion || (() => false);
-    const recordBond = ctx.recordBond || (() => {});
-    const scheduleSemantic = ctx.scheduleSemantic || (() => {});
+    const { getPets, getTick } = ctx, isRM = ctx.isReducedMotion || (() => false), recBond = ctx.recordBond || (() => {}), schSem = ctx.scheduleSemantic || (() => {});
+    let hs = { streaming: false, hasError: false, camp: 'gemini' }, lastAt = 0, stAt = 0, stTmr = 0, semTmr = 0, lastEv = { name: '', at: 0 };
 
-    let hostState = { streaming: false, hasError: false, camp: 'gemini' };
-    let lastCompleteAt = 0;
-    let streamStartedAt = 0;
-    let streamEndTimer = 0;
-    let semanticDelayTimer = 0;
-    let lastEvent = { name: '', at: 0 };
-
-    function triggerTurnCelebration(kind, now) {
+    function celeb(kind, now) {
       const pets = getPets();
-      if (!pets.length) return false;
-      if (now - lastCompleteAt < 700) return false;
-      lastCompleteAt = now;
-      clearTimeout(streamEndTimer);
-      streamEndTimer = 0;
-
-      const tick = getTick();
-      const rm = isReducedMotion();
-      const isLong = kind === 'aura-complete';
-      const dur = isLong ? 2400 : 1850;
-      const amp = isLong ? 17 : 13;
-      const bounces = isLong ? 2 : 1;
-
-      const actsMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamActs) || globalThis.__agPrismMascotRoamActs;
+      if (!pets.length || now - lastAt < 700) return false;
+      lastAt = now; clearTimeout(stTmr); stTmr = 0;
+      const tick = getTick(), rm = isRM(), lg = kind === 'aura-complete', dur = lg ? 2400 : 1850;
+      const am = (typeof window !== 'undefined' && window.__agPrismMascotRoamActs) || globalThis.__agPrismMascotRoamActs;
       for (let i = 0; i < pets.length; i++) {
-        const p = pets[i];
+        const p = pets[i], k = p.kind;
         if (p.state === 'DRAG') continue;
-        const k = p.kind;
-        const pose = k === 'whale' ? 'whaleSpout' : isLong ? 'cheerSticks' : k === 'dragon' ? 'dragonFlame' : k === 'clawd' ? 'salute' : 'happy';
+        const pose = k === 'whale' ? 'whaleSpout' : lg ? 'cheerSticks' : k === 'dragon' ? 'dragonFlame' : k === 'clawd' ? 'salute' : 'happy';
         const sym = k === 'clawd' ? 'heart' : (k === 'dragon' || k === 'whale' || k === 'cat') ? 'spark' : (i % 2 === 0 ? 'heart' : 'spark');
-        if (k === 'whale') actsMod?.triggerIdeaBulb?.(p, now, 950);
+        if (k === 'whale') am?.triggerIdeaBulb?.(p, now, 950);
         applyPoseClip(p, pose, dur, now, tick, { sym, symDur: dur, rot: 0 });
-        if (!rm) startInPlaceHop(p, now, { delayMs: i * 70, dur: isLong ? 420 : 400, amp, bounces });
+        if (!rm) startInPlaceHop(p, now, { delayMs: i * 70, dur: lg ? 420 : 400, amp: lg ? 17 : 13, bounces: lg ? 2 : 1 });
       }
-
-      recordBond(isLong ? 'aura-complete' : 'task_complete', pets.length > 2 ? 'multi' : pets[0].kind);
-
-      // Run semantic brain reaction AFTER the celebration finishes so it never overwrites the turn-complete show
-      clearTimeout(semanticDelayTimer);
-      semanticDelayTimer = setTimeout(() => {
-        semanticDelayTimer = 0;
-        scheduleSemantic('assistant-complete');
-      }, dur + 180);
+      recBond(lg ? 'aura-complete' : 'task_complete', pets.length > 2 ? 'multi' : pets[0].kind);
+      clearTimeout(semTmr);
+      semTmr = setTimeout(() => { semTmr = 0; schSem('assistant-complete'); }, dur + 180);
       return true;
     }
 
-    function runSlashTheater(rawCmd, now) {
-      const norm = String(rawCmd || '').replace(/^\/+/, '').trim().toLowerCase().replace(/^swarm$/, 'teamwork');
-      const pets = getPets();
-      if (!norm || !pets.length) return false;
-      const tick = getTick(), rm = isReducedMotion(), workers = resolveWorkers(pets, hostState.camp), ws = new Set(workers), partners = pets.filter((p) => !ws.has(p));
-      const spec = { plan: { w: 'slashPlan', p: 'tilt', pSym: 'q', dur: 2600 }, goal: { w: 'slashGoal', p: 'salute', pSym: 'spark', dur: 2600 }, boost: { w: 'slashBoost', p: 'wow', pSym: 'spark', dur: 2600, hop: 1 }, teamwork: { w: 'slashTeam', p: 'salute', pSym: 'spark', dur: 2800, hop: 1 }, browser: { w: 'slashBrowser', p: 'wow', pSym: 'spark', dur: 2600 }, compact: { w: 'slashCompact', p: 'slashCompact', pSym: 'spark', dur: 2600 }, schedule: { w: 'slashSchedule', p: 'lookNod', pSym: 'note', dur: 2600 }, 'grill-me': { w: 'slashGrill', p: 'lookNod', pSym: 'q', dur: 2600 }, learn: { w: 'slashLearnBulb', p: 'slashLearnBook', pSym: 'spark', dur: 2600 } }[norm];
-      if (!spec) return false;
-      const lp = (el, base) => (norm === 'learn' && (el.kind === 'cat' || el.kind === 'dragon') ? 'slashLearnBook' : base);
-      for (const w of workers) if (w.state !== 'DRAG') { applyPoseClip(w, lp(w, spec.w), spec.dur, now, tick, { sym: 'spark' }); if (spec.hop && !rm) startInPlaceHop(w, now, { dur: 420, amp: 15 }); }
-      for (const p of partners) if (p.state !== 'DRAG') applyPoseClip(p, lp(p, spec.p), spec.dur - 200, now, tick, { sym: spec.pSym });
-      recordBond('slash:' + norm, workers[0]?.kind || 'multi');
+    function runSlash(raw, now) {
+      const nm = String(raw || '').replace(/^\/+/, '').trim().toLowerCase().replace(/^swarm$/, 'teamwork'), pets = getPets();
+      if (!nm || !pets.length) return false;
+      const tick = getTick(), rm = isRM(), wks = resolveWorkers(pets, hs.camp), ws = new Set(wks), pts = pets.filter((p) => !ws.has(p));
+      const sp = { plan: { w: 'slashPlan', p: 'tilt', pSym: 'q', dur: 2600 }, goal: { w: 'slashGoal', p: 'salute', pSym: 'spark', dur: 2600 }, boost: { w: 'slashBoost', p: 'wow', pSym: 'spark', dur: 2600, hop: 1 }, teamwork: { w: 'slashTeam', p: 'salute', pSym: 'spark', dur: 2800, hop: 1 }, browser: { w: 'slashBrowser', p: 'wow', pSym: 'spark', dur: 2600 }, compact: { w: 'slashCompact', p: 'slashCompact', pSym: 'spark', dur: 2600 }, schedule: { w: 'slashSchedule', p: 'lookNod', pSym: 'note', dur: 2600 }, 'grill-me': { w: 'slashGrill', p: 'lookNod', pSym: 'q', dur: 2600 }, learn: { w: 'slashLearnBulb', p: 'slashLearnBook', pSym: 'spark', dur: 2600 } }[nm];
+      if (!sp) return false;
+      const lp = (el, b) => (nm === 'learn' && (el.kind === 'cat' || el.kind === 'dragon') ? 'slashLearnBook' : b);
+      for (const w of wks) if (w.state !== 'DRAG') { applyPoseClip(w, lp(w, sp.w), sp.dur, now, tick, { sym: 'spark' }); if (sp.hop && !rm) startInPlaceHop(w, now, { dur: 420, amp: 15 }); }
+      for (const p of pts) if (p.state !== 'DRAG') applyPoseClip(p, lp(p, sp.p), sp.dur - 200, now, tick, { sym: sp.pSym });
+      recBond('slash:' + nm, wks[0]?.kind || 'multi');
       return true;
     }
 
-    function onHostEvent(eventName, payload = {}) {
-      const name = String(eventName || '');
-      const now = Date.now();
-      const pets = getPets();
-      if (!name || !pets.length) return false;
-      lastEvent = { name, at: now };
-      const tick = getTick();
-      const rm = isReducedMotion();
-      const workers = resolveWorkers(pets, hostState.camp);
-      const workerSet = new Set(workers);
-      const partners = pets.filter((p) => !workerSet.has(p));
-
+    function onHostEvent(evName, pl = {}) {
+      const nm = String(evName || ''), now = Date.now(), pets = getPets();
+      if (!nm || !pets.length) return false;
+      lastEv = { name: nm, at: now };
+      const tick = getTick(), rm = isRM(), wks = resolveWorkers(pets, hs.camp), ws = new Set(wks), pts = pets.filter((p) => !ws.has(p));
       const act = (list, fn) => { for (const p of list) if (p.state !== 'DRAG') fn(p); return true; };
-      if (name === 'aura-complete') return triggerTurnCelebration('aura-complete', now);
-      if (name === 'complete' || name === 'streamDone') {
-        if (name === 'streamDone' && payload?.error) {
-          lastCompleteAt = now; clearTimeout(streamEndTimer); streamEndTimer = 0;
-          return act(pets, (p) => applyPoseClip(p, 'worry', 2000, now, tick, { sym: 'sweat', sqW: 2, sqH: -1 }));
-        }
-        return triggerTurnCelebration((Number(payload?.durationMs) || 0) >= 15000 ? 'aura-complete' : 'complete', now);
+      if (nm === 'aura-complete') return celeb('aura-complete', now);
+      if (nm === 'complete' || nm === 'streamDone') {
+        if (nm === 'streamDone' && pl?.error) { lastAt = now; clearTimeout(stTmr); stTmr = 0; return act(pets, (p) => applyPoseClip(p, 'worry', 2000, now, tick, { sym: 'sweat', sqW: 2, sqH: -1 })); }
+        return celeb((Number(pl?.durationMs) || 0) >= 15000 ? 'aura-complete' : 'complete', now);
       }
-      if (name === 'slash-cmd') return runSlashTheater(payload?.cmd, now) || onHostEvent('send', payload);
-      if (name === 'send') {
-        act(workers, (w) => { applyPoseClip(w, 'salute', 1100, now, tick, { sym: 'spark' }); if (!rm) startInPlaceHop(w, now, { dur: 320, amp: 9 }); });
-        return act(partners, (p) => applyPoseClip(p, 'lookNod', 1100, now, tick));
+      if (nm === 'slash-cmd') return runSlash(pl?.cmd, now) || onHostEvent('send', pl);
+      if (nm === 'send') {
+        act(wks, (w) => { applyPoseClip(w, 'salute', 1100, now, tick, { sym: 'spark' }); if (!rm) startInPlaceHop(w, now, { dur: 320, amp: 9 }); });
+        return act(pts, (p) => applyPoseClip(p, 'lookNod', 1100, now, tick));
       }
-      if (name === 'files-changed') return act(workers, (w) => applyPoseClip(w, 'salute', 950, now, tick, { sym: 'spark' }));
-      if (name === 'code-copied') return act(workers, (w) => applyPoseClip(w, w.pose || 'idle', 900, now, tick, { sym: 'note', sqW: 1, sqH: -1, sqDur: 180 }));
-      if (name === 'effort-tier') {
-        const tier = String(payload?.tier || '').toLowerCase();
-        if (tier !== 'high' && tier !== 'xhigh') return false;
-        return act(workers, (w) => { applyPoseClip(w, 'slashBoost', 2200, now, tick, { sym: 'spark' }); if (!rm) startInPlaceHop(w, now, { dur: 380, amp: 13 }); });
+      if (nm === 'files-changed') return act(wks, (w) => applyPoseClip(w, 'salute', 950, now, tick, { sym: 'spark' }));
+      if (nm === 'code-copied') return act(wks, (w) => applyPoseClip(w, w.pose || 'idle', 900, now, tick, { sym: 'note', sqW: 1, sqH: -1, sqDur: 180 }));
+      if (nm === 'effort-tier') {
+        const tr = String(pl?.tier || '').toLowerCase();
+        return (tr === 'high' || tr === 'xhigh') && act(wks, (w) => { applyPoseClip(w, 'slashBoost', 2200, now, tick, { sym: 'spark' }); if (!rm) startInPlaceHop(w, now, { dur: 380, amp: 13 }); });
       }
-      if (name === 'vial-high') {
+      if (nm === 'vial-high') {
         const lm = pets.reduce((b, c) => (c.x < b.x ? c : b), pets[0]);
         if (lm && lm.state !== 'DRAG') applyPoseClip(lm, 'worry', 2200, now, tick, { sym: 'sweat' });
         return true;
       }
-      if (name === 'model-shift' || name === 'orchestrator' || name === 'vial-opened') {
-        if (name === 'orchestrator' && !payload?.on) return false;
-        return act(name === 'model-shift' ? workers : pets, (p) => applyPoseClip(p, 'gaze', 900, now, tick, { sym: 'spark' }));
-      }
-      if (name === 'ripple') {
-        const rx = Number(payload?.x);
+      if (nm === 'model-shift' || nm === 'orchestrator' || nm === 'vial-opened') return (nm !== 'orchestrator' || Boolean(pl?.on)) && act(nm === 'model-shift' ? wks : pets, (p) => applyPoseClip(p, 'gaze', 900, now, tick, { sym: 'spark' }));
+      if (nm === 'ripple') {
+        const rx = Number(pl?.x);
         if (!Number.isFinite(rx)) return false;
         for (const p of pets) if (p.state === 'IDLE' && (!p.poseUntil || now >= p.poseUntil)) { p.mirror = rx < p.x; applyPoseClip(p, 'gaze', 650, now, tick); }
         return true;
@@ -164,65 +121,50 @@
       return false;
     }
 
-    function onHostState(nextState = {}) {
-      if (!nextState || typeof nextState !== 'object') return;
-      const now = Date.now();
-      const prevStreaming = hostState.streaming;
-      const nextStreaming = nextState.streaming !== undefined ? Boolean(nextState.streaming) : prevStreaming;
-      const nextError = nextState.hasError !== undefined ? Boolean(nextState.hasError) : hostState.hasError;
-      const nextCamp = nextState.camp ? String(nextState.camp) : hostState.camp;
-
-      hostState = { streaming: nextStreaming, hasError: nextError, camp: nextCamp };
-
-      if (nextStreaming && !prevStreaming) {
-        streamStartedAt = now; clearTimeout(streamEndTimer); streamEndTimer = 0;
+    function onHostState(ns = {}) {
+      if (!ns || typeof ns !== 'object') return;
+      const now = Date.now(), pSt = hs.streaming, nSt = ns.streaming !== undefined ? Boolean(ns.streaming) : pSt;
+      hs = { streaming: nSt, hasError: ns.hasError !== undefined ? Boolean(ns.hasError) : hs.hasError, camp: ns.camp ? String(ns.camp) : hs.camp };
+      if (nSt && !pSt) {
+        stAt = now; clearTimeout(stTmr); stTmr = 0;
         for (const p of getPets()) if (p.state === 'SLEEP_ON_LINE') Object.assign(p, { state: 'IDLE', pose: 'idle', sym: null, symUntil: 0 });
-      } else if (!nextStreaming && prevStreaming) {
-        const dur = streamStartedAt > 0 ? now - streamStartedAt : 0;
-        streamStartedAt = 0; clearTimeout(streamEndTimer);
-        streamEndTimer = setTimeout(() => {
-          streamEndTimer = 0;
-          const endNow = Date.now();
-          if (endNow - lastCompleteAt < 700) return;
-          if (hostState.hasError) onHostEvent('streamDone', { error: true, durationMs: dur });
-          else triggerTurnCelebration(dur >= 15000 ? 'aura-complete' : 'complete', endNow);
+      } else if (!nSt && pSt) {
+        const dur = stAt > 0 ? now - stAt : 0;
+        stAt = 0; clearTimeout(stTmr);
+        stTmr = setTimeout(() => {
+          stTmr = 0; const en = Date.now();
+          if (en - lastAt < 700) return;
+          if (hs.hasError) onHostEvent('streamDone', { error: true, durationMs: dur });
+          else celeb(dur >= 15000 ? 'aura-complete' : 'complete', en);
         }, 180);
       }
     }
 
-    function onStreamAttrChange(isStreamingNow) {
-      onHostState({ streaming: Boolean(isStreamingNow) });
-    }
-
+    const onStreamAttrChange = (s) => onHostState({ streaming: Boolean(s) });
     function onUserType(text = '') {
       const pets = getPets();
       if (!pets.length) return;
       const now = Date.now(), tick = getTick(), s = typeof text === 'string' ? text : '';
       const tail = (s.length > 16 ? s.slice(-16) : s).trimEnd().slice(-4), isQ = /[?？]$/.test(tail), isB = /[!！]$/.test(tail);
-      for (const w of resolveWorkers(pets, hostState.camp)) {
+      for (const w of resolveWorkers(pets, hs.camp)) {
         if (w.state !== 'IDLE' && w.state !== 'SLEEP_ON_LINE') continue;
         if (isQ) applyPoseClip(w, 'tilt', 780, now, tick, { sym: 'q', rot: -9 });
         else if (isB) applyPoseClip(w, 'wow', 750, now, tick, { sym: 'bang', rot: 0 });
         else if (!w.poseUntil || now >= w.poseUntil || w.pose === 'write') applyPoseClip(w, 'write', 1200, now, tick, { sqW: 1, sqH: -1, sqDur: 120, rot: 0 });
       }
     }
-
     function syncStreamingIdlePoses(now) {
       const pets = getPets();
       if (!pets.length) return;
-      if (!hostState.streaming && !hostState.hasError) {
+      if (!hs.streaming && !hs.hasError) {
         for (const p of pets) if (p.state === 'IDLE' && (!p.poseUntil || now >= p.poseUntil) && (p.pose === 'write' || p.pose === 'angry')) p.pose = 'idle';
         return;
       }
-      const ws = new Set(resolveWorkers(pets, hostState.camp));
-      for (const p of pets) {
-        if (p.state !== 'IDLE' || (p.poseUntil && now < p.poseUntil) || !ws.has(p)) continue;
-        p.pose = hostState.hasError ? 'angry' : 'write';
-      }
+      const ws = new Set(resolveWorkers(pets, hs.camp));
+      for (const p of pets) if (p.state === 'IDLE' && (!p.poseUntil || now >= p.poseUntil) && ws.has(p)) p.pose = hs.hasError ? 'angry' : 'write';
     }
-
-    function dispose() { clearTimeout(streamEndTimer); clearTimeout(semanticDelayTimer); streamEndTimer = semanticDelayTimer = 0; }
-    return { onHostEvent, onHostState, onStreamAttrChange, onUserType, syncStreamingIdlePoses, getHostState: () => ({ ...hostState, lastEvent: { ...lastEvent }, lastCompleteAt }), dispose };
+    const dispose = () => { clearTimeout(stTmr); clearTimeout(semTmr); stTmr = semTmr = 0; };
+    return { onHostEvent, onHostState, onStreamAttrChange, onUserType, syncStreamingIdlePoses, getHostState: () => ({ ...hs, lastEvent: { ...lastEv }, lastCompleteAt: lastAt }), dispose };
   }
 
   function planCozyRecallTargets(pets, comp, terrain, stackMod) {
@@ -261,8 +203,9 @@
     const comp = terrain?.composerLedge || terrain?.floorLedge;
     if (!comp) return false;
     const tx = stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(pet.recallTargetX, comp, terrain, pet.scale) : pet.recallTargetX;
+    const onHomeComp = Boolean(pet.ledge?.kind === 'composer' && (pet.ledge.paneId || 'chat') === (comp.paneId || 'chat'));
     if (pet.state === S.WALK_LEDGE) {
-      if (pet.ledge?.kind === 'composer' || (!terrain.composerLedge && pet.ledge?.kind === 'floor')) pet.walkTargetX = physics.clampOnLedge(pet.ledge, tx, pet.scale);
+      if (onHomeComp || (!terrain.composerLedge && pet.ledge?.kind === 'floor')) pet.walkTargetX = physics.clampOnLedge(pet.ledge, tx, pet.scale);
       return false;
     }
 
@@ -277,8 +220,8 @@
     }
     if (now < (pet.recallReactUntil || 0)) return false;
 
-    // 1) Already on composer roof (or window floor on composer-less pages like Automations/Plugins/Powertools) -> trot into cozy right-side huddle & salute!
-    if (pet.ledge?.kind === 'composer' || (!terrain.composerLedge && pet.ledge?.kind === 'floor')) {
+    // 1) Already on primary composer roof (or window floor on composer-less pages) -> trot into cozy right-side huddle & salute!
+    if (onHomeComp || (!terrain.composerLedge && pet.ledge?.kind === 'floor')) {
       pet.recallGapTries = 0; pet.recallWallPlan = null;
       if (abs(tx - pet.x) <= 10) {
         pet.recallSaluted = true;
@@ -405,107 +348,55 @@
     pet.recallReactUntil = now + 220; return true;
   }
 
-  /**
-   * Elastic multi-bounce jelly impact handler: each landing after a compressed release bounces
-   * again with diminishing height & a fresh pudding-like squash-stretch oscillation!
-   */
-  function handleRecoilBounce(pet, surfaceY, now) {
+  function handleRecoilBounce(pet, sy, now) {
     if (!pet || !(pet.recoilBounces > 0)) return false;
-    const impactVy = abs(pet.vy || 0);
-    const rem = pet.recoilBounces - 1;
-    pet.recoilBounces = rem;
-    const baseStr = clamp(Number(pet.recoilStrength) || 0.5, 0.2, 1);
-    const nextVy = -clamp(round(impactVy * 0.48), 64 + rem * 14, 210);
-    pet.y = surfaceY - 1;
-    pet.vy = nextVy;
-    pet.vx = (pet.vx || 0) * 0.65;
-    pet.state = 'TOSS_BALLISTIC';
-    const bStr = clamp(0.28 + baseStr * 0.36 * ((rem + 1) / 3), 0.28, 0.70);
-    pet.jellyPop = {
-      startAt: now,
-      dur: round(360 + rem * 80 + baseStr * 130),
-      axis: 'h',
-      dir: -1,
-      strength: bStr,
-      mode: 'recoil',
-      cycles: +(2.4 + rem * 0.5 + baseStr * 1.0).toFixed(2),
-    };
-    pet.recoilSettle = rem === 0 ? 1 : 0;
-    pet.pose = rem > 0 ? 'happy' : 'wow';
-    pet.poseUntil = now + 720;
+    const rem = --pet.recoilBounces, bs = clamp(Number(pet.recoilStrength) || 0.5, 0.2, 1);
+    Object.assign(pet, {
+      y: sy - 1, vy: -clamp(round(abs(pet.vy || 0) * 0.48), 64 + rem * 14, 210), vx: (pet.vx || 0) * 0.65,
+      state: 'TOSS_BALLISTIC', recoilSettle: rem === 0 ? 1 : 0, pose: rem > 0 ? 'happy' : 'wow', poseUntil: now + 720, stateChangedAt: now,
+      jellyPop: { startAt: now, dur: round(360 + rem * 80 + bs * 130), axis: 'h', dir: -1, strength: clamp(0.28 + bs * 0.36 * ((rem + 1) / 3), 0.28, 0.70), mode: 'recoil', cycles: +(2.4 + rem * 0.5 + bs).toFixed(2) },
+    });
     if (rem >= 1) { pet.sym = 'spark'; pet.symUntil = now + 620; }
-    pet.stateChangedAt = now;
     return true;
   }
 
-  /**
-   * Measures local text density & nearby pet crowding around (x, y) so pets organically spread out
-   * and occasionally seek quieter, sparser ledges (or right-side spots) to curl up and nap.
-   */
-  function measureLocalDensity(x, y, pet, allPets, terrain) {
+  function measureLocalDensity(x, y, pet, all, t) {
     let textDensity = 0, petCrowd = 0, leftCrowd = 0, rightCrowd = 0;
-    const ledges = terrain?.textLedges || [];
-    for (let i = 0; i < ledges.length; i++) {
-      const l = ledges[i];
-      if (l && abs(l.y - y) <= 68 && l.x1 <= x + 85 && l.x2 >= x - 85) textDensity += 1;
-    }
-    const list = Array.isArray(allPets) ? allPets : [];
-    for (let i = 0; i < list.length; i++) {
-      const o = list[i];
+    for (const l of (t?.textLedges || [])) if (l && abs(l.y - y) <= 68 && l.x1 <= x + 85 && l.x2 >= x - 85) textDensity++;
+    for (const o of (Array.isArray(all) ? all : [])) {
       if (!o || o === pet) continue;
       const dx = o.x - x;
-      if (abs(dx) <= 170 && abs(o.y - y) <= 130) petCrowd += 1;
-      if (dx < -24) leftCrowd += 1;
-      else if (dx > 24) rightCrowd += 1;
+      if (abs(dx) <= 170 && abs(o.y - y) <= 130) petCrowd++;
+      if (dx < -24) leftCrowd++; else if (dx > 24) rightCrowd++;
     }
     return { textDensity, petCrowd, leftCrowd, rightCrowd };
   }
 
-  function pickStrollTargetX(pet, ledge, allPets, terrain, ledgeBoundsX) {
-    const { lo, hi } = ledgeBoundsX(ledge, pet.scale);
-    const step = 26 + Math.random() * max(0, min(88, hi - lo) - 26);
-    const cur = measureLocalDensity(pet.x, pet.y, pet, allPets, terrain);
-    const leftDen = measureLocalDensity(max(lo, pet.x - 75), pet.y, pet, allPets, terrain).textDensity;
-    const rightDen = measureLocalDensity(min(hi, pet.x + 75), pet.y, pet, allPets, terrain).textDensity;
-    let rightProb = 0.5;
-    if (cur.leftCrowd > cur.rightCrowd) rightProb += 0.14;
-    else if (cur.rightCrowd > cur.leftCrowd) rightProb -= 0.14;
-    if (leftDen > rightDen + 1) rightProb += 0.12;
-    else if (rightDen > leftDen + 1) rightProb -= 0.10;
-    rightProb = clamp(rightProb, 0.30, 0.70);
-    const dir = Math.random() < rightProb ? 1 : -1;
-    const cand = clamp(pet.x + dir * step, lo, hi);
-    return abs(cand - pet.x) >= 16 ? cand : clamp(pet.x - dir * step, lo, hi);
+  function pickStrollTargetX(pet, l, all, t, lbX) {
+    const { lo, hi } = lbX(l, pet.scale), st = 26 + Math.random() * max(0, min(88, hi - lo) - 26);
+    const cur = measureLocalDensity(pet.x, pet.y, pet, all, t), lD = measureLocalDensity(max(lo, pet.x - 75), pet.y, pet, all, t).textDensity, rD = measureLocalDensity(min(hi, pet.x + 75), pet.y, pet, all, t).textDensity;
+    let rp = 0.5 + (cur.leftCrowd > cur.rightCrowd ? 0.14 : cur.rightCrowd > cur.leftCrowd ? -0.14 : 0) + (lD > rD + 1 ? 0.12 : rD > lD + 1 ? -0.10 : 0);
+    const dir = Math.random() < clamp(rp, 0.30, 0.70) ? 1 : -1, c = clamp(pet.x + dir * st, lo, hi);
+    return abs(c - pet.x) >= 16 ? c : clamp(pet.x - dir * st, lo, hi);
   }
 
-  function pickWeightedNearbyLedge(pet, allPets, terrain, pool, sleepy, maxDx, ledgeBoundsX) {
+  function pickWeightedNearbyLedge(pet, all, t, pool, sleepy, maxDx, lbX) {
     if (!Array.isArray(pool) || !pool.length) return null;
-    const cur = measureLocalDensity(pet.x, pet.y, pet, allPets, terrain);
-    const driftBias = cur.leftCrowd > cur.rightCrowd ? 1 : cur.rightCrowd > cur.leftCrowd ? -1 : 0;
-    const scored = [];
-    let totalW = 0;
-    for (let i = 0; i < pool.length; i++) {
-      const l = pool[i];
-      const { lo, hi } = ledgeBoundsX(l, l.scale || 1);
-      const minX = max(lo, pet.x - maxDx), maxX = min(hi, pet.x + maxDx);
-      if (minX > maxX) continue;
-      // Gently drift toward quieter/less-crowded side while strictly staying within <= maxDx!
-      const rawBias = (driftBias * 26) + (sleepy && driftBias >= 0 ? 22 : 0) + (Math.random() - 0.5) * 44;
-      const destX = clamp(pet.x + rawBias, minX, maxX);
-      const d = measureLocalDensity(destX, l.y, pet, allPets, terrain);
+    const cur = measureLocalDensity(pet.x, pet.y, pet, all, t), db = cur.leftCrowd > cur.rightCrowd ? 1 : cur.rightCrowd > cur.leftCrowd ? -1 : 0, sc = [];
+    let tw = 0;
+    for (const l of pool) {
+      const { lo, hi } = lbX(l, l.scale || 1), mn = max(lo, pet.x - maxDx), mx = min(hi, pet.x + maxDx);
+      if (mn > mx) continue;
+      const dx = clamp(pet.x + db * 26 + (sleepy && db >= 0 ? 22 : 0) + (Math.random() - 0.5) * 44, mn, mx), d = measureLocalDensity(dx, l.y, pet, all, t);
       let w = 1 / (1 + d.textDensity * (sleepy ? 0.44 : 0.16) + d.petCrowd * 0.92);
       if (sleepy && (l.kind === 'bubble' || l.role === 'user' || d.textDensity <= 2)) w *= 1.38;
-      if (driftBias !== 0 && (destX - pet.x) * driftBias > 12) w *= 1.22;
-      totalW += w;
-      scored.push({ ledge: l, destX, w });
+      if (db !== 0 && (dx - pet.x) * db > 12) w *= 1.22;
+      tw += w; sc.push({ ledge: l, destX: dx, w });
     }
-    if (!scored.length) return null;
-    let pick = Math.random() * totalW;
-    for (let i = 0; i < scored.length; i++) {
-      pick -= scored[i].w;
-      if (pick <= 0) return scored[i];
-    }
-    return scored[scored.length - 1];
+    if (!sc.length) return null;
+    let pk = Math.random() * tw;
+    for (const s of sc) { pk -= s.w; if (pk <= 0) return s; }
+    return sc[sc.length - 1];
   }
 
   return { CAMP_TO_KIND, evalInPlaceHop, createHostEventBridge, planCozyRecallTargets, startActiveRecall, stepRecallHoming, handleRecoilBounce, measureLocalDensity, pickStrollTargetX, pickWeightedNearbyLedge };

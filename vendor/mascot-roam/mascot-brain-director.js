@@ -19,59 +19,27 @@
   ]);
   const VALID_SYMS = new Set(['heart', 'spark', 'bang', 'q', 'sweat', 'vein', 'note', 'tilde', 'z1', 'fireSpark0']);
 
-  // Authentic internet-community personality matrix for the 4 AI mascots (Gemini / Claude / GPT / DeepSeek)
+  const mkRx = (m) => Object.fromEntries(Object.entries(m).map(([k, [move, pose, sym]]) => [k, { move, pose, sym }]));
   const PET_PROFILES = Object.freeze({
     cat: Object.freeze({
-      role: 'curious-sensitive', // Gemini: curious multimodal kitty + high-sensitivity empathy
+      role: 'curious-sensitive',
       affinities: { comfort: 3, curious: 4, frustrated: 3, tired: 3, excited: 2, focused: 1, chill: 2 },
-      reactions: {
-        frustrated: { move: 'nuzzle_line', pose: 'worry', sym: 'sweat' },
-        excited: { move: 'hop_to_line', pose: 'chaseDot', sym: 'spark' },
-        curious: { move: 'hop_to_line', pose: 'peek', sym: 'q' },
-        focused: { move: 'patrol_line', pose: 'tilt', sym: 'q' },
-        tired: { move: 'nuzzle_line', pose: 'catStretch', sym: 'tilde' },
-        relieved: { move: 'hop_to_line', pose: 'groom', sym: 'heart' },
-        neutral: { move: 'hop_to_line', pose: 'peek', sym: 'note' },
-      },
+      reactions: mkRx({ frustrated: ['nuzzle_line', 'worry', 'sweat'], excited: ['hop_to_line', 'chaseDot', 'spark'], curious: ['hop_to_line', 'peek', 'q'], focused: ['patrol_line', 'tilt', 'q'], tired: ['nuzzle_line', 'catStretch', 'tilde'], relieved: ['hop_to_line', 'groom', 'heart'], neutral: ['hop_to_line', 'peek', 'note'] }),
     }),
     clawd: Object.freeze({
-      role: 'gentle-craftsman', // Claude: warm, restrained, literary & code craftsman, coffee lover
+      role: 'gentle-craftsman',
       affinities: { inspect_bug: 4, comfort: 3, frustrated: 3, focused: 4, curious: 2, excited: 2, tired: 2, chill: 2 },
-      reactions: {
-        frustrated: { move: 'inspect_code', pose: 'write', sym: 'sweat' },
-        excited: { move: 'hop_to_line', pose: 'letter', sym: 'heart' },
-        curious: { move: 'inspect_code', pose: 'readAlong', sym: 'q' },
-        focused: { move: 'inspect_code', pose: 'write', sym: 'note' },
-        tired: { move: 'nuzzle_line', pose: 'nightSip', sym: 'tilde' },
-        relieved: { move: 'hop_to_line', pose: 'polish', sym: 'spark' },
-        neutral: { move: 'hop_to_line', pose: 'readAlong', sym: 'note' },
-      },
+      reactions: mkRx({ frustrated: ['inspect_code', 'write', 'sweat'], excited: ['hop_to_line', 'letter', 'heart'], curious: ['inspect_code', 'readAlong', 'q'], focused: ['inspect_code', 'write', 'note'], tired: ['nuzzle_line', 'nightSip', 'tilde'], relieved: ['hop_to_line', 'polish', 'spark'], neutral: ['hop_to_line', 'readAlong', 'note'] }),
     }),
     dragon: Object.freeze({
-      role: 'golden-hype', // GPT: enthusiastic golden-retriever hype & social cheerleader
+      role: 'golden-hype',
       affinities: { celebrate: 4, excited: 4, comfort: 3, startled: 2, frustrated: 2, focused: 2, curious: 2, chill: 1 },
-      reactions: {
-        frustrated: { move: 'nuzzle_line', pose: 'chatGreet', sym: 'heart' },
-        excited: { move: 'gather_line', pose: 'cheerSticks', sym: 'spark' },
-        curious: { move: 'hop_to_line', pose: 'wow', sym: 'spark' },
-        focused: { move: 'hop_to_line', pose: 'slashPlan', sym: 'spark' },
-        tired: { move: 'nuzzle_line', pose: 'chatGreet', sym: 'heart' },
-        relieved: { move: 'gather_line', pose: 'dragonFlame', sym: 'fireSpark0' },
-        neutral: { move: 'patrol_line', pose: 'wave', sym: 'note' },
-      },
+      reactions: mkRx({ frustrated: ['nuzzle_line', 'chatGreet', 'heart'], excited: ['gather_line', 'cheerSticks', 'spark'], curious: ['hop_to_line', 'wow', 'spark'], focused: ['hop_to_line', 'slashPlan', 'spark'], tired: ['nuzzle_line', 'chatGreet', 'heart'], relieved: ['gather_line', 'dragonFlame', 'fireSpark0'], neutral: ['patrol_line', 'wave', 'note'] }),
     }),
     whale: Object.freeze({
-      role: 'deep-thinker', // DeepSeek: deep-thinking poet, deadpan sharp thinker & chill napper
+      role: 'deep-thinker',
       affinities: { chill: 4, focused: 4, inspect_bug: 3, relieved: 3, tired: 3, excited: 2, curious: 3, frustrated: 1 },
-      reactions: {
-        frustrated: { move: 'inspect_code', pose: 'slashLearnBulb', sym: 'q' },
-        excited: { move: 'gather_line', pose: 'whaleSpout', sym: 'spark' },
-        curious: { move: 'patrol_line', pose: 'tilt', sym: 'q' },
-        focused: { move: 'patrol_line', pose: 'slashLearnBulb', sym: 'note' },
-        tired: { move: 'hop_to_line', pose: 'sleep', sym: 'z1' },
-        relieved: { move: 'hop_to_line', pose: 'whaleSpout', sym: 'heart' },
-        neutral: { move: 'patrol_line', pose: 'eatFish', sym: 'tilde' },
-      },
+      reactions: mkRx({ frustrated: ['inspect_code', 'slashLearnBulb', 'q'], excited: ['gather_line', 'whaleSpout', 'spark'], curious: ['patrol_line', 'tilt', 'q'], focused: ['patrol_line', 'slashLearnBulb', 'note'], tired: ['hop_to_line', 'sleep', 'z1'], relieved: ['hop_to_line', 'whaleSpout', 'heart'], neutral: ['patrol_line', 'eatFish', 'tilde'] }),
     }),
   });
 
@@ -257,141 +225,64 @@
     }));
   }
 
-  /**
-   * Translates a validated behavior plan into concrete physics actions across the 2D terrain.
-   */
   function executeBehaviorPlan(plan, pets, terrain, physics, now) {
     if (!plan || !Array.isArray(pets) || !pets.length || !terrain || !physics) return 0;
-    const ledges = (terrain.textLedges || []).filter((l) => l && (l.paneId || 'chat') === 'chat');
-    const maxDx = Number(physics.MAX_SINGLE_HOP_DX) || 135;
-    const targetLedge =
-      (plan.targetLineIndex >= 0 && ledges[plan.targetLineIndex]) ||
-      ledges[ledges.length - 1] ||
-      terrain.composerLedge ||
-      terrain.floorLedge;
+    const ledges = (terrain.textLedges || []).filter((l) => l && (l.paneId || 'chat') === 'chat'), maxDx = Number(physics.MAX_SINGLE_HOP_DX) || 135;
+    const targetLedge = (plan.targetLineIndex >= 0 && ledges[plan.targetLineIndex]) || ledges[ledges.length - 1] || terrain.composerLedge || terrain.floorLedge;
     if (!targetLedge) return 0;
-
+    const setAct = (p, d, t) => Object.assign(p, { pose: d.pose, poseUntil: now + t, sym: d.sym, symUntil: now + t, lastActivityAt: now });
     let acted = 0;
     const actors = plan.actors || [];
     for (let i = 0; i < actors.length; i++) {
-      const dir = actors[i];
-      const pet = pets.find((p) => p.kind === dir.pet && !p.recalled && p.state !== physics.STATES.DRAG);
+      const dir = actors[i], pet = pets.find((p) => p.kind === dir.pet && !p.recalled && p.state !== physics.STATES.DRAG);
       if (!pet) continue;
       const durMs = plan.intensity >= 0.8 ? 3400 : 2500;
-      const petPane = pet.ledge?.paneId || pet.paneId || 'chat';
-      if (petPane !== 'chat') {
-        pet.pose = dir.pose; pet.poseUntil = now + durMs; pet.sym = dir.sym; pet.symUntil = now + durMs; pet.lastActivityAt = now;
-        acted++;
-        continue;
-      }
-
-      // Pick a specific chat ledge suited to the move intent
+      if ((pet.ledge?.paneId || pet.paneId || 'chat') !== 'chat') { setAct(pet, dir, durMs); acted++; continue; }
       let destLedge = targetLedge;
-      if (dir.move === 'inspect_code') {
-        const codeLedge = [...ledges].reverse().find((l) => l.kind === 'code' || l.role === 'code');
-        if (codeLedge) destLedge = codeLedge;
-      } else if (dir.move === 'climb_away' && terrain.walls && terrain.walls.length) {
-        const wall = terrain.walls.reduce((best, w) => (Math.abs(w.x - pet.x) < Math.abs(best.x - pet.x) ? w : best), terrain.walls[0]);
-        const jx = wall.side === 'left' ? wall.x + 14 : wall.x - 14;
-        const jy = Math.max(wall.y1 + 36, Math.min(wall.y2 - 36, targetLedge.y - 30));
-        if (Math.abs(jx - pet.x) <= maxDx) {
-          physics.startJumpToLedge(pet, { id: wall.id, kind: 'wall', inViewport: false, x1: jx - 4, x2: jx + 4, y: jy, scale: 0.88, _attachWall: wall }, jx, now);
-          pet.sym = dir.sym; pet.symUntil = now + 2200;
-          acted++;
-          continue;
-        }
+      if (dir.move === 'inspect_code') { const cl = [...ledges].reverse().find((l) => l.kind === 'code' || l.role === 'code'); if (cl) destLedge = cl; }
+      else if (dir.move === 'climb_away' && terrain.walls?.length) {
+        const w = terrain.walls.reduce((b, c) => (Math.abs(c.x - pet.x) < Math.abs(b.x - pet.x) ? c : b), terrain.walls[0]);
+        const jx = w.side === 'left' ? w.x + 14 : w.x - 14, jy = Math.max(w.y1 + 36, Math.min(w.y2 - 36, targetLedge.y - 30));
+        if (Math.abs(jx - pet.x) <= maxDx) { physics.startJumpToLedge(pet, { id: w.id, kind: 'wall', inViewport: false, x1: jx - 4, x2: jx + 4, y: jy, scale: 0.88, _attachWall: w }, jx, now); pet.sym = dir.sym; pet.symUntil = now + 2200; acted++; continue; }
       }
-
-      // Compute non-overlapping horizontal landing spot STRICTLY inside actual rendered glyphs [x1+pad, x2-pad]
-      const scale = destLedge.scale || 1;
-      const bounds = typeof physics.ledgeBoundsX === 'function' ? physics.ledgeBoundsX(destLedge, scale) : { lo: destLedge.x1 + 10, hi: Math.max(destLedge.x1 + 10, destLedge.x2 - 10) };
-      let destX = physics.pickRestX(destLedge, pet.x, scale, maxDx);
-      if (dir.move === 'nuzzle_line') {
-        destX = bounds.hi;
-      } else if (dir.move === 'back_off') {
-        destX = bounds.lo;
-      } else if (i > 0) {
-        const spread = (i % 2 === 1 ? -1 : 1) * (32 + i * 14);
-        destX = Math.max(bounds.lo, Math.min(bounds.hi, destX + spread));
-      }
-
-      if (pet.ledge === destLedge && Math.abs(pet.x - destX) < 36) {
-        pet.pose = dir.pose; pet.poseUntil = now + durMs; pet.sym = dir.sym; pet.symUntil = now + durMs; pet.lastActivityAt = now;
-      } else if (typeof physics.navigateToLedge === 'function') {
-        // Step-by-step climbing (<= 1-2 lines vertically & <= MAX_SINGLE_HOP_DX horizontally!)
-        const moved = physics.navigateToLedge(pet, destLedge, destX, now, {
-          terrain,
-          onLandPose: dir.pose,
-          onLandSym: dir.sym,
-          onLandDur: durMs,
-        });
-        if (!moved) {
-          pet.pose = dir.pose; pet.poseUntil = now + durMs; pet.sym = dir.sym; pet.symUntil = now + durMs; pet.lastActivityAt = now;
-        }
-      } else if (Math.abs(destX - pet.x) <= maxDx) {
-        physics.startJumpToLedge(pet, destLedge, destX, now, {
-          onLandPose: dir.pose, onLandSym: dir.sym, onLandDur: durMs,
-        });
-      } else {
-        pet.pose = dir.pose; pet.poseUntil = now + durMs; pet.sym = dir.sym; pet.symUntil = now + durMs; pet.lastActivityAt = now;
-      }
+      const sc = destLedge.scale || 1, b = physics.ledgeBoundsX ? physics.ledgeBoundsX(destLedge, sc) : { lo: destLedge.x1 + 10, hi: Math.max(destLedge.x1 + 10, destLedge.x2 - 10) };
+      let dx = physics.pickRestX(destLedge, pet.x, sc, maxDx);
+      if (dir.move === 'nuzzle_line') dx = b.hi;
+      else if (dir.move === 'back_off') dx = b.lo;
+      else if (i > 0) dx = Math.max(b.lo, Math.min(b.hi, dx + (i % 2 === 1 ? -1 : 1) * (32 + i * 14)));
+      if (pet.ledge === destLedge && Math.abs(pet.x - dx) < 36) setAct(pet, dir, durMs);
+      else if (physics.navigateToLedge) { if (!physics.navigateToLedge(pet, destLedge, dx, now, { terrain, onLandPose: dir.pose, onLandSym: dir.sym, onLandDur: durMs })) setAct(pet, dir, durMs); }
+      else if (Math.abs(dx - pet.x) <= maxDx) physics.startJumpToLedge(pet, destLedge, dx, now, { onLandPose: dir.pose, onLandSym: dir.sym, onLandDur: durMs });
+      else setAct(pet, dir, durMs);
       acted++;
     }
     return acted;
   }
 
-  /**
-   * Creates the CDP binding RPC client for Tier 2 Daemon LLM Semantic Brain calls.
-   */
   function createBrainRpcBridge(win) {
-    const w = win || (typeof window !== 'undefined' ? window : globalThis);
+    const w = win || (typeof window !== 'undefined' ? window : globalThis), pending = new Map();
     let nextId = 1;
-    const pending = new Map();
-
-    const resolveFn = (reqId, payload) => {
-      const entry = pending.get(reqId);
-      if (!entry) return;
-      pending.delete(reqId);
-      clearTimeout(entry.timer);
-      entry.resolve(payload);
-    };
-
+    const resolveFn = (id, payload) => { const e = pending.get(id); if (!e) return; pending.delete(id); clearTimeout(e.timer); e.resolve(payload); };
     try { w.__agPrismMascotRoamResolve = resolveFn; } catch {}
     try { globalThis.__agPrismMascotRoamResolve = resolveFn; } catch {}
-
-    function call(action, data = {}, timeoutMs = 8500) {
-      const rpcFn = w?.__agPrismMascotRoamRpc || globalThis.__agPrismMascotRoamRpc;
-      if (typeof rpcFn !== 'function') {
-        return Promise.resolve({ ok: false, error: 'rpc_unavailable' });
-      }
-      const reqId = nextId++;
-      return new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          pending.delete(reqId);
-          resolve({ ok: false, error: 'timeout' });
-        }, timeoutMs);
-        pending.set(reqId, { resolve, timer });
-        try {
-          rpcFn(JSON.stringify({ reqId, action, ...data }));
-        } catch (err) {
-          pending.delete(reqId);
-          clearTimeout(timer);
-          resolve({ ok: false, error: String(err?.message || err || 'rpc_send_failed') });
-        }
-      });
-    }
-
-    function dispose() {
-      for (const [, entry] of pending) {
-        clearTimeout(entry.timer);
-        entry.resolve({ ok: false, error: 'disposed' });
-      }
-      pending.clear();
-      try { if (w.__agPrismMascotRoamResolve === resolveFn) delete w.__agPrismMascotRoamResolve; } catch {}
-      try { if (globalThis.__agPrismMascotRoamResolve === resolveFn) delete globalThis.__agPrismMascotRoamResolve; } catch {}
-    }
-
-    return { call, dispose };
+    return {
+      call(action, data = {}, timeoutMs = 8500) {
+        const rpcFn = w?.__agPrismMascotRoamRpc || globalThis.__agPrismMascotRoamRpc;
+        if (typeof rpcFn !== 'function') return Promise.resolve({ ok: false, error: 'rpc_unavailable' });
+        const reqId = nextId++;
+        return new Promise((resolve) => {
+          const timer = setTimeout(() => { pending.delete(reqId); resolve({ ok: false, error: 'timeout' }); }, timeoutMs);
+          pending.set(reqId, { resolve, timer });
+          try { rpcFn(JSON.stringify({ reqId, action, ...data })); } catch (err) { pending.delete(reqId); clearTimeout(timer); resolve({ ok: false, error: String(err?.message || err || 'rpc_send_failed') }); }
+        });
+      },
+      dispose() {
+        for (const [, e] of pending) { clearTimeout(e.timer); e.resolve({ ok: false, error: 'disposed' }); }
+        pending.clear();
+        try { if (w.__agPrismMascotRoamResolve === resolveFn) delete w.__agPrismMascotRoamResolve; } catch {}
+        try { if (globalThis.__agPrismMascotRoamResolve === resolveFn) delete globalThis.__agPrismMascotRoamResolve; } catch {}
+      },
+    };
   }
 
   return { VALID_POSES, analyzeLocalContext, validateBehaviorPlan, extractRecentTurns, compactLineCatalog, executeBehaviorPlan, createBrainRpcBridge };

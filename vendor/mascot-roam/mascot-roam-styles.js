@@ -8,14 +8,28 @@
   'use strict';
 
   const STYLE_ID = 'ag-prism-mascot-roam-css';
+  const COMP_CARD = '.surface-composer-card';
+  const COMP_ALT = '.agy-composer,.surface-composer,[data-testid="agent-input-box"],[data-testid="side-question-tab-composer"],[data-testid="subagent-tab-composer"],[data-testid="aux-pane-floating-composer"],[data-testid="composer"]';
+  const COMP_ALL = `${COMP_CARD},${COMP_ALT}`;
   const SEL = Object.freeze({
     SETTINGS: '.settings-modal-container, .settings-modal-backdrop [role="dialog"]',
-    COMP: '[data-testid="agent-input-box"] .surface-composer-card, .surface-composer-card, [data-testid="agent-input-box"]',
+    COMP_CARD, COMP_ALT, COMP: COMP_ALL,
     COMP_BOX: '[data-testid="agent-input-box"]',
     VP: '[data-testid="autoscroll-viewport"], [data-ag-autoscroll="true"], .agy-scroll-viewport',
     HAB: '.ag-v2-habitat-prop',
     OV: '[data-testid="overview-panel"]',
   });
+  const okColor = (c) => {
+    if (!c || c === 'transparent' || c === 'none') return false;
+    const m = String(c).match(/rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+(?:\s*,\s*([\d.]+))?\s*\)/i);
+    return !m || m[1] === undefined || parseFloat(m[1]) > 0.025;
+  };
+  const hasVisBox = (el, win, minRad = 0) => {
+    const cs = safeCs(el, win);
+    if (!cs) return minRad <= 0;
+    if (minRad > 0 && (parseFloat(cs.borderTopLeftRadius) || 0) < minRad) return false;
+    return ((parseFloat(cs.borderTopWidth) || 0) >= 0.5 && okColor(cs.borderTopColor)) || okColor(cs.backgroundColor);
+  };
   function safeRect(el) {
     try {
       const r = el?.getBoundingClientRect?.();
@@ -158,7 +172,7 @@
     };
     try {
       for (const b of doc.querySelectorAll('#ag-prism-pulse-bar, #ag-pulse-status-bar, [data-ag-pulse-bar="true"]')) collect(b?.shadowRoot || b, selC);
-      collect(doc, '[data-testid="agent-input-box"] [role="dialog"], [data-testid="agent-input-box"] [role="menu"]');
+      collect(doc, `:is(${COMP_ALL}) :is([role="dialog"],[role="menu"])`);
     } catch {}
     if (!rects.length) return '';
     const p = ['0px 0px', '100% 0px', '100% 100%', '0px 100%', '0px 0px'];
@@ -252,15 +266,18 @@
   const cl = (v, a, b) => (v < a ? a : v > b ? b : v);
   const walkTo = (pet, S, x, now) => { pet.state = S.WALK_LEDGE; pet.walkTargetX = x; pet.mirror = x < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; };
 
+  const boxForPane = (t, pId) => (t?.composerBoxes || []).find((b) => b?.paneId === pId && b.ledge) || (pId === 'chat' && t?.composerLedge ? { paneId: 'chat', rect: t.composerRect, ledge: t.composerLedge } : null);
+
   function stepFloorComposerAscent(pet, t, phy, sm, now, opts = {}) {
-    const c = t?.composerLedge;
+    const rec = Boolean(opts.recall), box = opts.box || boxForPane(t, rec ? 'chat' : (pet?.paneId || 'chat')) || (t?.composerLedge ? { paneId: 'chat', rect: t.composerRect, ledge: t.composerLedge } : null);
+    const c = box?.ledge;
     if (!pet || !c || !phy) return false;
-    const S = phy.STATES, rec = Boolean(opts.recall), cr = t.composerRect, L = cr ? cr.left : c.x1, R = cr ? cr.right : c.x2, inL = pet.x < L, inR = pet.x > R;
+    const S = phy.STATES, cr = box.rect, L = cr ? cr.left : c.x1, R = cr ? cr.right : c.x2, inL = pet.x < L, inR = pet.x > R;
     const walk = (x) => walkTo(pet, S, x, now);
     const safeX = (x) => (sm?.avoidHabitatX ? sm.avoidHabitatX(x, c, t, 1) : x);
     if (inL || inR) {
       const side = inL ? 'left' : 'right', H = max(0, pet.y - c.y);
-      const cp = (t.panes || []).find((pn) => pn?.id === 'chat');
+      const cp = (t.panes || []).find((pn) => pn?.id === (box.paneId || 'chat'));
       const divX = inL ? (cp?.rect ? cp.rect.left : 0) : (cp?.rect ? cp.rect.right : (t.winW || 1200));
       const sideGap = inL ? (L - divX) : (divX - R), useDivWall = rec && sideGap <= 125 && H <= 115, tries = pet.recallGapTries || 0;
       if (H > 175 || (useDivWall ? tries >= 2 : tries >= 1)) {
@@ -273,7 +290,7 @@
           return true;
         }
         if (abs(pet.x - attX) > 16) { pet.sym = 'spark'; pet.symUntil = now + 700; return walk(attX); }
-        const w = { id: `comp-wall-${side}`, side: wSide, x: wX, y1: useDivWall ? 40 : max(40, c.y - 24), y2: (t.winH || 900) - 4, compClimb: !useDivWall, fromRight: inR };
+        const w = { id: `comp-wall-${side}`, side: wSide, x: wX, y1: useDivWall ? 40 : max(40, c.y - 24), y2: (t.winH || 900) - 4, compClimb: !useDivWall, fromRight: inR, targetLedge: c };
         if (pet.recallWallPlan) pet.recallWallPlan.stage = 'climb_wall';
         pet.crossPlan = null; phy.startWallClimb(pet, w, pet.y, now, { dir: -1 });
         pet.climbUntil = now + 8000; pet.sym = 'spark'; pet.symUntil = now + 800;
@@ -321,7 +338,8 @@
     if (!div && cp !== pl.targetPane) { pet.crossPlan = null; return false; }
     if (cp === pl.targetPane) {
       if (pet.ledge?.kind !== 'floor') { pet.crossPlan = null; return false; }
-      if (pl.targetPane === 'chat' && t.composerLedge) return stepFloorComposerAscent(pet, t, phy, sm, now, { recall: false });
+      const tBox = boxForPane(t, pl.targetPane);
+      if (tBox) return stepFloorComposerAscent(pet, t, phy, sm, now, { recall: false, box: tBox });
       const low = (t.textLedges || []).filter((l) => (l.paneId || 'chat') === pl.targetPane && pet.y - l.y >= 14 && pet.y - l.y <= 180).sort((a, b) => b.y - a.y);
       if (low.length) {
         const d = low[0], tx = phy.pickRestX(d, pet.x, d.scale || 1, 130);
@@ -347,19 +365,22 @@
     if (pet.ledge) {
       const { lo, hi } = phy.ledgeBoundsX(pet.ledge, pet.scale), ex = dir > 0 ? hi : lo;
       if (abs(ex - pet.x) > 16) return walk(ex);
-      if (pet.ledge.kind === 'composer' && t.composerRect) {
-        const cr = t.composerRect, gap = dir < 0 ? (cr.left - div.x) : (div.x - cr.right);
-        if (gap < 48) {
-          pl.mode = 'floor';
-          return pm.startDividerSqueeze(pet, div, null, div.x + dir * 28, now, { glideAfterSqueeze: true, dur: 520, otherPane: pl.targetPane });
+      if (pet.ledge.kind === 'composer') {
+        const cr = boxForPane(t, pet.ledge.paneId || cp)?.rect || t.composerRect;
+        if (cr) {
+          const gap = dir < 0 ? (cr.left - div.x) : (div.x - cr.right);
+          if (gap < 48) {
+            pl.mode = 'floor';
+            return pm.startDividerSqueeze(pet, div, null, div.x + dir * 28, now, { glideAfterSqueeze: true, dur: 520, otherPane: pl.targetPane });
+          }
+          phy.startGentleFall(pet, now, { vx: dir * 260, vy: -95, pose: 'balance', ignoreLedge: pet.ledge });
+          return true;
         }
-        phy.startGentleFall(pet, now, { vx: dir * 260, vy: -95, pose: 'balance', ignoreLedge: pet.ledge });
-        return true;
       }
     }
     phy.startGentleFall(pet, now, { vx: dir * 135, vy: -82, pose: 'balance', ignoreLedge: pet.ledge });
     return true;
   }
 
-  return { STYLE_ID, SEL, safeRect, safeCs, isElVisible, findVisibleSettingsModal, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepFloorComposerAscent, stepCrossPanePlan };
+  return { STYLE_ID, SEL, safeRect, safeCs, isElVisible, findVisibleSettingsModal, okColor, hasVisBox, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepFloorComposerAscent, stepCrossPanePlan };
 });

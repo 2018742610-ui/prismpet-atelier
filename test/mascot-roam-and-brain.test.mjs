@@ -2458,4 +2458,82 @@ test('Real-time ground-support engine: Settings Wide->Narrow immediate drop, sta
   physicsMod.stepPet(midPet, 0.016, scTerrain, () => ({ x1: 420, x2: 880, y: 210, connected: true }), [midPet], { now: now + 316, paused: true });
   assert.equal(midPet.state, physicsMod.STATES.FALL_GLIDE, 'falls back to downward FALL_GLIDE only when no lower text exists');
   assert.ok(midPet.vy > 0, `aborted recall jump glides downward (vy=${midPet.vy})`);
+
+  // 9) Global multi-composer solid physics: side-conversation ('aux') composer gets FULL primary composer properties!
+  const mainCompR = { left: 300, right: 860, top: 804, bottom: 904, width: 560, height: 100, radius: 12 };
+  const auxCompR = { left: 900, right: 1450, top: 804, bottom: 904, width: 550, height: 100, radius: 12 };
+  const mainCompL = { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 312, x2: 848, y: 803, scale: 1 };
+  const auxCompL = { id: 'composer-aux-1', kind: 'composer', paneId: 'aux', inViewport: false, x1: 912, x2: 1438, y: 803, scale: 1 };
+  const dualDiv = { id: 'div-chat-aux', x: 880, y1: 0, y2: 920, leftPane: 'chat', rightPane: 'aux' };
+  const dualCompTerrain = {
+    winW: 1470, winH: 920,
+    panes: [{ id: 'chat', rect: { left: 260, top: 0, right: 880, bottom: 920 } }, { id: 'aux', rect: { left: 880, top: 0, right: 1470, bottom: 920 } }],
+    dividers: [dualDiv],
+    composerRect: mainCompR, composerLedge: mainCompL,
+    habitatRect: { left: 816, top: 774, right: 842, bottom: 804, width: 26, height: 30 },
+    composerBoxes: [
+      { id: 'composer-roof', paneId: 'chat', isPrimary: true, rect: mainCompR, ledge: mainCompL },
+      { id: 'composer-aux-1', paneId: 'aux', isPrimary: false, rect: auxCompR, ledge: auxCompL },
+    ],
+    floorLedge, textLedges: [], ledges: [mainCompL, auxCompL, floorLedge], walls: [],
+  };
+
+  // 9a) Falling whale in aux pane lands solidly ON TOP of side-chat composer roof (NEVER falls through onto toolbar!)
+  const auxWhale = physicsMod.createPetEntity('roam-whale', 'whale', 1180, 795, { now });
+  auxWhale.paneId = 'aux'; auxWhale.state = physicsMod.STATES.FALL_GLIDE; auxWhale.vy = 120;
+  auxWhale.y = 815;
+  assert.equal(stackMod.enforceComposerKeepOut(auxWhale, dualCompTerrain, physicsMod, now + 400, 1180, 795), true);
+  assert.equal(auxWhale.ledge, auxCompL, 'pet falling in aux pane lands on side-chat composer roof instead of toolbar');
+  assert.equal(auxWhale.y, 803);
+  assert.equal(physicsMod.findLiveSupportLedge(auxWhale, dualCompTerrain), auxCompL, 'findLiveSupportLedge supports aux composer ledge');
+
+  // 9b) Manual drag into side-chat composer squishes solidly & springs back with recoil!
+  const dragAux = physicsMod.createPetEntity('roam-cat', 'cat', 1180, 760, { now });
+  dragAux.state = physicsMod.STATES.DRAG;
+  const clAux = stackMod.clampDragOutsideComposer(dragAux, 1180, 845, dualCompTerrain, now + 450);
+  assert.equal(clAux.blocked, true, 'dragging into side-chat composer is blocked solidly');
+  assert.equal(dragAux.dragPress?.boxId, 'composer-aux-1');
+  assert.equal(stackMod.releaseCompressedDrag(dragAux, dualCompTerrain, physicsMod, now + 470), true, 'releasing squished pet on side-chat composer triggers elastic rebound');
+  assert.ok(dragAux.vy < -60, 'rebound springs upward off side-chat composer');
+
+  // 9c) Recall from side-chat composer returns HOME to primary chat composer (does NOT salute inside aux!)
+  auxWhale.recalled = true; auxWhale.recallTargetX = 780; auxWhale.recallSaluted = false; auxWhale.recallReactUntil = 0;
+  eventsMod.stepRecallHoming(auxWhale, dualCompTerrain, physicsMod, panesMod, stackMod, now + 500);
+  assert.equal(auxWhale.recallSaluted, false, 'recalled pet on aux composer must NOT salute in side chat');
+  assert.notEqual(auxWhale.state, physicsMod.STATES.IDLE, 'recalled pet on aux composer walks/crosses back toward primary chat composer');
+
+  // 9d) Global DOM discovery: side-question-tab-composer AND unnamed rounded bottom composer card are auto-detected!
+  const mkBox = (r, extra = {}) => ({
+    hidden: false, isConnected: true, tagName: 'DIV',
+    getBoundingClientRect: () => ({ ...r, width: r.right - r.left, height: r.bottom - r.top }),
+    closest: () => null, contains: (o) => o === extra.child, querySelector: () => null, querySelectorAll: () => [],
+    ...extra,
+  });
+  const mainCardEl = mkBox({ left: 300, right: 860, top: 804, bottom: 904 });
+  const sideTabEl = mkBox({ left: 900, right: 1450, top: 804, bottom: 904 });
+  const unnamedEd = mkBox({ left: 920, right: 1380, top: 820, bottom: 850 });
+  const unnamedCard = mkBox({ left: 900, right: 1450, top: 804, bottom: 904 }, { child: unnamedEd });
+  unnamedEd.parentElement = unnamedCard;
+  const mockWinGlob = {
+    innerWidth: 1470, innerHeight: 920,
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', borderTopLeftRadius: '14px', borderTopWidth: '1px', borderTopColor: 'rgb(80,80,80)', backgroundColor: 'rgb(24,24,24)' }),
+  };
+  const sideTabDoc = {
+    querySelectorAll: (sel) => {
+      if (sel.includes('surface-composer-card')) return [mainCardEl];
+      if (sel.includes('side-question-tab-composer')) return [sideTabEl];
+      return [];
+    },
+  };
+  const foundSide = viewClipMod.findAllVisibleComposers(sideTabDoc, mockWinGlob, null);
+  assert.equal(foundSide.length, 2, 'findAllVisibleComposers detects both main card and side-question-tab-composer');
+  const unnamedDoc = {
+    querySelectorAll: (sel) => {
+      if (sel.includes('surface-composer-card')) return [mainCardEl];
+      if (sel.includes('[contenteditable="true"]')) return [unnamedEd];
+      return [];
+    },
+  };
+  const foundFallback = viewClipMod.findAllVisibleComposers(unnamedDoc, mockWinGlob, null);
+  assert.equal(foundFallback.length, 2, 'structural bottom-composer fallback detects unnamed rounded composer card in side conversation');
 });
