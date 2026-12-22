@@ -422,7 +422,7 @@
       if (p.state === S.FALL_GLIDE || p.state === S.TOSS_BALLISTIC || p.state === S.JUMP_ARC) continue;
       const live = phy.findLiveSupportLedge?.(p, t, np);
       if (live) { if (p.ledge !== live) phy.landPetOnLedge(p, live, p.x, now, { terrain: t }); }
-      else { p.recalled = false; (phy.dropWithRiders ? phy.dropWithRiders(p, pets, now) : phy.startGentleFall(p, now, { vx: 0, vy: 28, pose: 'balance' })); adj = true; }
+      else { (phy.dropWithRiders ? phy.dropWithRiders(p, pets, now) : phy.startGentleFall(p, now, { vx: 0, vy: 28, pose: 'balance' })); adj = true; }
     }
     return adj;
   }

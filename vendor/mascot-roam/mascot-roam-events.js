@@ -188,7 +188,7 @@
     const ord = pets.slice().sort((a, b) => (b.x || 0) - (a.x || 0));
     for (let i = 0; i < ord.length; i++) {
       const p = ord[i], tx = targets.get(p.id) ?? comp.x2 - 36;
-      Object.assign(p, { recalled: true, recallTargetX: tx, recallSaluted: false, recallGapTries: 0, recallWallPlan: null, crossPlan: null, recallReactUntil: now + 90 + i * 85, routeQueue: [], stackedOn: null, stackUntil: 0, mirror: tx < p.x, pose: 'wow', poseUntil: now + 520, sym: 'bang', symUntil: now + 560, sqW: -1, sqH: 1, sqUntil: now + 110 });
+      Object.assign(p, { recalled: true, recallTargetX: tx, recallSaluted: false, recallGapTries: 0, recallWallPlan: null, crossPlan: null, offscreenAt: 0, recallReactUntil: now + 90 + i * 85, routeQueue: [], stackedOn: null, stackUntil: 0, mirror: tx < p.x, pose: 'wow', poseUntil: now + 520, sym: 'bang', symUntil: now + 560, sqW: -1, sqH: 1, sqUntil: now + 110 });
       if (p.state === S.SLEEP_ON_LINE || p.state === S.WALK_LEDGE || p.state === S.WAKE_ON_SCROLL) { p.state = S.IDLE; p.stateChangedAt = now; }
     }
     return true;
@@ -209,14 +209,17 @@
       return false;
     }
 
-    // 0) Actively climbing UP (floor-gap escape) OR sliding DOWN a side wall/divider (pole-slide recall)!
     if (pet.state === S.CLIMB_WALL) {
-      const plan = pet.recallWallPlan;
-      const isDownSlide = plan?.dir === 1;
-      pet.climbDir = isDownSlide ? 1 : -1;
-      pet.climbUntil = now + 4000;
+      const plan = pet.recallWallPlan, isDown = plan ? plan.dir === 1 : (!pet.wall?.compClimb && pet.y < comp.y - 12);
+      pet.climbDir = isDown ? 1 : -1; pet.climbUntil = now + 4000;
       const fromRight = plan ? plan.side === 'right' : (pet.wall?.compClimb ? Boolean(pet.wall.fromRight) : (pet.wall?.side === 'right' || pet.x > comp.x2));
-      return Boolean(physics.finishComposerWallClimb?.(pet, terrain, now, { recall: true, fromRight, isDownSlide }));
+      if (physics.finishComposerWallClimb?.(pet, terrain, now, { recall: true, fromRight, isDownSlide: isDown })) return true;
+      if (isDown && pet.y >= (terrain.winH || 900) - 34) {
+        pet.recallWallPlan = null;
+        physics.startGentleFall(pet, now, { vx: pet.x < comp.x1 ? 45 : pet.x > comp.x2 ? -45 : 0, vy: 28, pose: 'balance' });
+        return true;
+      }
+      return false;
     }
     if (now < (pet.recallReactUntil || 0)) return false;
 
@@ -260,8 +263,9 @@
           const { lo, hi } = physics.ledgeBoundsX(pet.ledge, pet.scale), nx = div.x > pet.x ? hi : lo;
           if (abs(div.x - pet.x) > 42 && abs(nx - pet.x) > 14) return go(nx);
         }
+        const nearDiv = abs(div.x - pet.x) <= 135;
         const compGap = comp.x1 > div.x ? comp.x1 - div.x : comp.x2 < div.x ? div.x - comp.x2 : 0;
-        const chatLines = (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat' && inVp(l, terrain.vpRect));
+        const chatLines = nearDiv ? (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat' && inVp(l, terrain.vpRect)) : [];
         let entry = null, bestScore = Infinity;
         for (let i = 0; i < chatLines.length; i++) {
           const l = chatLines[i], dy = l.y - pet.y;
@@ -271,7 +275,7 @@
           const sc = abs(dy) + gd * 0.4;
           if (sc < bestScore) { bestScore = sc; entry = l; }
         }
-        const destLedge = (compGap <= 135 && abs(comp.y - pet.y) <= 95) ? comp : entry;
+        const destLedge = nearDiv ? ((compGap <= 135 && abs(comp.y - pet.y) <= 95) ? comp : entry) : null;
         if (!destLedge) {
           const sp = (terrain.panes || []).find((pn) => pn?.id === curPane)?.scrollRect;
           const sb = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && (l.paneId || 'chat') === curPane && inVp(l, sp) && l.y - pet.y >= 16 && l.y - pet.y <= 84);
@@ -281,7 +285,8 @@
             pet.recallReactUntil = now + 330;
             return true;
           }
-          physics.startGentleFall(pet, now, { vx: 0, vy: -70, pose: 'balance', ignoreLedge: pet.ledge });
+          const offVx = pet.ledge?.kind === 'composer' ? (div.x >= pet.x ? 140 : -140) : 0;
+          physics.startGentleFall(pet, now, { vx: offVx, vy: offVx ? -95 : -70, pose: 'balance', ignoreLedge: pet.ledge });
           pet.recallReactUntil = now + 250;
           return true;
         }

@@ -404,8 +404,8 @@
 
     const modeChanged = !prevCtx || prevCtx.mode !== nextCtx.mode;
     const convChanged = Boolean(prevCtx && prevCtx.convKey !== nextCtx.convKey);
-    const isNarrowOverview = nextCtx.mode === 'composer-only' && (nextCtx.inOverview || (nextCtx.composerWidth > 0 && nextCtx.composerWidth < 460));
-    const wasNarrowOverview = Boolean(prevCtx && prevCtx.mode === 'composer-only' && (prevCtx.inOverview || (prevCtx.composerWidth > 0 && prevCtx.composerWidth < 460)));
+    const isNarrowOverview = nextCtx.mode === 'composer-only' && (nextCtx.inOverview || (nextCtx.composerWidth > 0 && nextCtx.composerWidth < 340));
+    const wasNarrowOverview = Boolean(prevCtx && prevCtx.mode === 'composer-only' && (prevCtx.inOverview || (prevCtx.composerWidth > 0 && prevCtx.composerWidth < 340)));
 
     if (isNarrowOverview || (modeChanged && wasNarrowOverview)) {
       dockPetsOnComposer(pets, terrain, physics, now, {

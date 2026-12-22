@@ -2536,4 +2536,43 @@ test('Real-time ground-support engine: Settings Wide->Narrow immediate drop, sta
   };
   const foundFallback = viewClipMod.findAllVisibleComposers(unnamedDoc, mockWinGlob, null);
   assert.equal(foundFallback.length, 2, 'structural bottom-composer fallback detects unnamed rounded composer card in side conversation');
+
+  // 10) Zero forced recall teleports: pets ONLY finish recall by physically running/sliding/hopping home!
+  // 10a) Climbing a wall high above composer when recalled slides DOWN instead of teleporting diagonally onto composer
+  const highWallPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 274, 180, { now });
+  highWallPet.state = physicsMod.STATES.CLIMB_WALL;
+  highWallPet.wall = { id: 'wall-div', side: 'left', x: 260, y1: 40, y2: 916 };
+  highWallPet.recalled = true; highWallPet.recallTargetX = 760; highWallPet.recallSaluted = false;
+  eventsMod.stepRecallHoming(highWallPet, dualCompTerrain, physicsMod, panesMod, stackMod, now + 600);
+  assert.equal(highWallPet.state, physicsMod.STATES.CLIMB_WALL, 'wall-climbing pet above composer must NOT teleport onto composer');
+  assert.equal(highWallPet.climbDir, 1, 'wall-climbing pet above composer slides DOWN smoothly');
+
+  // 10b) Sliding down a distant wall (>150px from composer) must NOT teleport sideways; it reaches bottom floor and walks!
+  const wideWallTerrain = {
+    ...dualCompTerrain,
+    composerRect: { left: 540, right: 1020, top: 804, bottom: 904, width: 480, height: 100 },
+    composerLedge: { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 552, x2: 1008, y: 803, scale: 1 },
+  };
+  const farSlidePet = physicsMod.createPetEntity('roam-cat', 'cat', 274, 800, { now });
+  farSlidePet.state = physicsMod.STATES.CLIMB_WALL;
+  farSlidePet.wall = { id: 'recall-slide-left', side: 'left', x: 260, y1: 40, y2: 916 };
+  farSlidePet.recalled = true; farSlidePet.recallTargetX = 960; farSlidePet.recallWallPlan = { stage: 'slide_wall', side: 'left', wallX: 260, dir: 1 };
+  eventsMod.stepRecallHoming(farSlidePet, wideWallTerrain, physicsMod, panesMod, stackMod, now + 650);
+  assert.equal(farSlidePet.state, physicsMod.STATES.CLIMB_WALL, 'sliding down a wall 280px from composer must NOT teleport sideways onto composer');
+  farSlidePet.y = 890;
+  eventsMod.stepRecallHoming(farSlidePet, wideWallTerrain, physicsMod, panesMod, stackMod, now + 700);
+  assert.equal(farSlidePet.state, physicsMod.STATES.FALL_GLIDE, 'at bottom of distant wall pet steps onto window-floor to walk over');
+
+  // 10c) Recalled pet in aux pane far from divider (>135px) must NOT squeeze-teleport across 400px!
+  const farAuxLedge = { id: 'aux-far', kind: 'textLine', paneId: 'aux', inViewport: false, x1: 1280, x2: 1420, y: 780, scale: 0.8 };
+  const farAuxPet = physicsMod.createPetEntity('roam-dragon', 'dragon', 1292, 780, { ledge: farAuxLedge, now });
+  farAuxPet.paneId = 'aux'; farAuxPet.recalled = true; farAuxPet.recallTargetX = 760; farAuxPet.recallSaluted = false; farAuxPet.recallReactUntil = 0;
+  eventsMod.stepRecallHoming(farAuxPet, dualCompTerrain, physicsMod, panesMod, stackMod, now + 750);
+  assert.notEqual(farAuxPet.state, 'SQUEEZE_DIVIDER', 'recalled pet 412px from divider must NOT teleport-squeeze across aux pane');
+
+  // 10d) Recalled pet scrolled offscreen must NEVER trigger the offscreenGraceMs forced teleport!
+  const offPet = physicsMod.createPetEntity('roam-whale', 'whale', 640, 360, { ledge: lineCurr, now });
+  offPet.recalled = true; offPet.offscreenAt = now; offPet.offscreenGraceMs = 1500;
+  physicsMod.stepPet(offPet, 0.016, scTerrain, () => ({ x1: 420, x2: 880, y: 360, connected: true }), [offPet], { now: now + 5000, paused: true });
+  assert.equal(offPet.y, 360, 'recalled pet never force-teleports via offscreenGraceMs timeout');
 });

@@ -94,9 +94,10 @@
     const rec = Boolean(opts.recall), fr = Boolean(opts.fromRight), isC = Boolean(pet.wall?.compClimb), hasC = Boolean(fr && ownsH);
     const rdy = opts.isDownSlide ? pet.y >= c.y - (hasC ? 24 : 18) : (isC ? pet.y <= c.y + 10 : pet.y <= c.y - (hasC ? 18 : 12));
     if (!rdy) return false;
-    if (rec) { pet.recallWallPlan = null; pet.recallGapTries = 0; }
     const sm = hasC ? getMod('__agPrismMascotRoamStack') : null, m = isC && !hasC;
     const lx = hasC ? (sm?.avoidHabitatX ? sm.avoidHabitatX(c.x2 - 28, c, t, pet.scale) : c.x2 - 28) : (fr ? c.x2 - (m ? 18 : 22) : c.x1 + (m ? 18 : 26));
+    if (!isC && abs(pet.x - lx) > MAX_DX + 35) return false;
+    if (rec) { pet.recallWallPlan = null; pet.recallGapTries = 0; }
     const dur = m ? 185 : (hasC ? 300 : 240), minApex = m ? 7 : (hasC ? max(42, round((pet.y - hr.top) + 22)) : 18);
     pet.popUpUntil = now + dur + 35;
     jumpTo(pet, c, lx, now, { durationMs: dur, minApex, mantle: m, recall: rec, allowWide: true, onLandPose: !rec && hasC ? 'happy' : null, onLandSym: hasC ? 'spark' : null, onLandDur: 700 });
@@ -220,7 +221,7 @@
         Object.assign(pet, { state: S.WAKE_ON_SCROLL, wakeScrollSpeed: spd, wakeUntil: now + (fast ? 320 : 620), pose: fast ? 'wow' : 'yawn', poseUntil: now + (fast ? 320 : 620), sym: fast ? 'bang' : 'q', symUntil: now + 1100, stateChangedAt: now, lastActivityAt: now });
         continue;
       }
-      if ((fast && (ab || bel)) || (pet.recalled && !pet.recallSaluted && ab)) {
+      if ((fast && (ab || bel)) || (pet.recalled && !pet.recallSaluted && (ab || bel))) {
         pet.y = clamp(pet.y, vp.top + 18, vp.bottom - 18);
         if (ab && hopDown(pet, t, now, { recall: pet.recalled })) continue;
         fall(pet, now, { vx: rndR(-38, 38), vy: dy > 0 || pet.recalled ? 24 : -16, pose: pet.recalled ? 'balance' : 'wow', sym: pet.recalled ? null : 'sweat' }); continue;
@@ -378,7 +379,7 @@
       }
     }
 
-    if (pet.offscreenAt && now - pet.offscreenAt >= pet.offscreenGraceMs) {
+    if (pet.offscreenAt && !pet.recalled && now - pet.offscreenAt >= pet.offscreenGraceMs) {
       pet.offscreenAt = 0;
       const vp = t?.vpRect;
       if (vp) { pet.x = clamp(pet.x, vp.left + 32, vp.right - 32); pet.y = vp.top + 14; }
