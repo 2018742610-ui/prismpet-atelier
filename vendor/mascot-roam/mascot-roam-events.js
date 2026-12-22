@@ -21,29 +21,19 @@
 
   function startInPlaceHop(pet, now, opts = {}) {
     if (!pet) return;
-    const delayMs = max(0, Number(opts.delayMs) || 0);
-    const dur = max(240, Number(opts.dur) || 440);
-    const amp = max(6, min(24, Number(opts.amp) || 14));
-    const bounces = max(1, min(2, Number(opts.bounces) || 1));
-    pet.hop = { startAt: now + delayMs, dur, amp, bounces };
+    pet.hop = { startAt: now + max(0, Number(opts.delayMs) || 0), dur: max(240, Number(opts.dur) || 440), amp: clamp(Number(opts.amp) || 14, 6, 24), bounces: clamp(Number(opts.bounces) || 1, 1, 2) };
   }
 
   function evalInPlaceHop(pet, now) {
-    const h = pet?.hop;
-    if (!h) return { offsetY: 0, sqW: 0, sqH: 0 };
-    const elapsed = now - h.startAt;
-    if (elapsed < 0) return { offsetY: 0, sqW: 0, sqH: 0 };
-    const totalDur = h.dur * h.bounces;
-    if (elapsed >= totalDur) {
-      pet.hop = null;
-      return { offsetY: 0, sqW: 0, sqH: 0 };
-    }
-    const localT = (elapsed % h.dur) / h.dur;
-    const bounceIdx = Math.floor(elapsed / h.dur);
-    const ampScale = bounceIdx === 0 ? 1 : 0.72;
-    if (localT < 0.14 || localT > 0.86) return { offsetY: 0, sqW: 2, sqH: -1 };
-    const airT = (localT - 0.14) / 0.72;
-    return { offsetY: -sin(airT * PI) * h.amp * ampScale, sqW: airT < 0.25 ? -1 : 0, sqH: airT < 0.25 ? 1 : 0 };
+    const h = pet?.hop, z = { offsetY: 0, sqW: 0, sqH: 0 };
+    if (!h) return z;
+    const el = now - h.startAt;
+    if (el < 0) return z;
+    if (el >= h.dur * h.bounces) { pet.hop = null; return z; }
+    const lt = (el % h.dur) / h.dur, sc = floor(el / h.dur) === 0 ? 1 : 0.72;
+    if (lt < 0.14 || lt > 0.86) return { offsetY: 0, sqW: 2, sqH: -1 };
+    const at = (lt - 0.14) / 0.72;
+    return { offsetY: -sin(at * PI) * h.amp * sc, sqW: at < 0.25 ? -1 : 0, sqH: at < 0.25 ? 1 : 0 };
   }
 
   function applyPoseClip(pet, pose, durMs, now, tickIdx, opts = {}) {
@@ -90,26 +80,12 @@
       for (let i = 0; i < pets.length; i++) {
         const p = pets[i];
         if (p.state === 'DRAG') continue;
-        let pose = isLong ? 'cheerSticks' : 'happy';
-        let sym = i % 2 === 0 ? 'heart' : 'spark';
-        if (p.kind === 'dragon') {
-          pose = isLong ? 'cheerSticks' : 'dragonFlame';
-          sym = 'spark';
-        } else if (p.kind === 'whale') {
-          pose = 'whaleSpout';
-          sym = 'spark';
-          actsMod?.triggerIdeaBulb?.(p, now, 950);
-        } else if (p.kind === 'cat') {
-          pose = isLong ? 'cheerSticks' : 'happy';
-          sym = 'spark';
-        } else if (p.kind === 'clawd') {
-          pose = isLong ? 'cheerSticks' : 'salute';
-          sym = 'heart';
-        }
+        const k = p.kind;
+        const pose = k === 'whale' ? 'whaleSpout' : isLong ? 'cheerSticks' : k === 'dragon' ? 'dragonFlame' : k === 'clawd' ? 'salute' : 'happy';
+        const sym = k === 'clawd' ? 'heart' : (k === 'dragon' || k === 'whale' || k === 'cat') ? 'spark' : (i % 2 === 0 ? 'heart' : 'spark');
+        if (k === 'whale') actsMod?.triggerIdeaBulb?.(p, now, 950);
         applyPoseClip(p, pose, dur, now, tick, { sym, symDur: dur, rot: 0 });
-        if (!rm) {
-          startInPlaceHop(p, now, { delayMs: i * 70, dur: isLong ? 420 : 400, amp, bounces });
-        }
+        if (!rm) startInPlaceHop(p, now, { delayMs: i * 70, dur: isLong ? 420 : 400, amp, bounces });
       }
 
       recordBond(isLong ? 'aura-complete' : 'task_complete', pets.length > 2 ? 'multi' : pets[0].kind);
@@ -124,41 +100,15 @@
     }
 
     function runSlashTheater(rawCmd, now) {
-      const cmd = String(rawCmd || '').replace(/^\/+/, '').trim().toLowerCase();
-      const norm = cmd === 'swarm' ? 'teamwork' : cmd;
+      const norm = String(rawCmd || '').replace(/^\/+/, '').trim().toLowerCase().replace(/^swarm$/, 'teamwork');
       const pets = getPets();
       if (!norm || !pets.length) return false;
-      const tick = getTick();
-      const rm = isReducedMotion();
-      const workers = resolveWorkers(pets, hostState.camp);
-      const workerSet = new Set(workers);
-      const partners = pets.filter((p) => !workerSet.has(p));
-
-      const map = {
-        plan: { w: 'slashPlan', p: 'tilt', pSym: 'q', dur: 2600 },
-        goal: { w: 'slashGoal', p: 'salute', pSym: 'spark', dur: 2600 },
-        boost: { w: 'slashBoost', p: 'wow', pSym: 'spark', dur: 2600, hop: true },
-        teamwork: { w: 'slashTeam', p: 'salute', pSym: 'spark', dur: 2800, hop: true },
-        browser: { w: 'slashBrowser', p: 'wow', pSym: 'spark', dur: 2600 },
-        compact: { w: 'slashCompact', p: 'slashCompact', pSym: 'spark', dur: 2600 },
-        schedule: { w: 'slashSchedule', p: 'lookNod', pSym: 'note', dur: 2600 },
-        'grill-me': { w: 'slashGrill', p: 'lookNod', pSym: 'q', dur: 2600 },
-        learn: { w: 'slashLearnBulb', p: 'slashLearnBook', pSym: 'spark', dur: 2600 },
-      };
-      const spec = map[norm];
+      const tick = getTick(), rm = isReducedMotion(), workers = resolveWorkers(pets, hostState.camp), ws = new Set(workers), partners = pets.filter((p) => !ws.has(p));
+      const spec = { plan: { w: 'slashPlan', p: 'tilt', pSym: 'q', dur: 2600 }, goal: { w: 'slashGoal', p: 'salute', pSym: 'spark', dur: 2600 }, boost: { w: 'slashBoost', p: 'wow', pSym: 'spark', dur: 2600, hop: 1 }, teamwork: { w: 'slashTeam', p: 'salute', pSym: 'spark', dur: 2800, hop: 1 }, browser: { w: 'slashBrowser', p: 'wow', pSym: 'spark', dur: 2600 }, compact: { w: 'slashCompact', p: 'slashCompact', pSym: 'spark', dur: 2600 }, schedule: { w: 'slashSchedule', p: 'lookNod', pSym: 'note', dur: 2600 }, 'grill-me': { w: 'slashGrill', p: 'lookNod', pSym: 'q', dur: 2600 }, learn: { w: 'slashLearnBulb', p: 'slashLearnBook', pSym: 'spark', dur: 2600 } }[norm];
       if (!spec) return false;
-
-      for (const w of workers) {
-        if (w.state === 'DRAG') continue;
-        const wPose = norm === 'learn' && (w.kind === 'cat' || w.kind === 'dragon') ? 'slashLearnBook' : spec.w;
-        applyPoseClip(w, wPose, spec.dur, now, tick, { sym: 'spark' });
-        if (spec.hop && !rm) startInPlaceHop(w, now, { dur: 420, amp: 15 });
-      }
-      for (const p of partners) {
-        if (p.state === 'DRAG') continue;
-        const pPose = norm === 'learn' && (p.kind === 'cat' || p.kind === 'dragon') ? 'slashLearnBook' : spec.p;
-        applyPoseClip(p, pPose, spec.dur - 200, now, tick, { sym: spec.pSym });
-      }
+      const lp = (el, base) => (norm === 'learn' && (el.kind === 'cat' || el.kind === 'dragon') ? 'slashLearnBook' : base);
+      for (const w of workers) if (w.state !== 'DRAG') { applyPoseClip(w, lp(w, spec.w), spec.dur, now, tick, { sym: 'spark' }); if (spec.hop && !rm) startInPlaceHop(w, now, { dur: 420, amp: 15 }); }
+      for (const p of partners) if (p.state !== 'DRAG') applyPoseClip(p, lp(p, spec.p), spec.dur - 200, now, tick, { sym: spec.pSym });
       recordBond('slash:' + norm, workers[0]?.kind || 'multi');
       return true;
     }
@@ -175,91 +125,40 @@
       const workerSet = new Set(workers);
       const partners = pets.filter((p) => !workerSet.has(p));
 
-      if (name === 'aura-complete') {
-        return triggerTurnCelebration('aura-complete', now);
-      }
-      if (name === 'complete') {
-        const dur = Number(payload?.durationMs) || 0;
-        return triggerTurnCelebration(dur >= 15000 ? 'aura-complete' : 'complete', now);
-      }
-      if (name === 'streamDone') {
-        if (payload?.error) {
-          lastCompleteAt = now;
-          clearTimeout(streamEndTimer);
-          streamEndTimer = 0;
-          for (const p of pets) {
-            if (p.state === 'DRAG') continue;
-            applyPoseClip(p, 'worry', 2000, now, tick, { sym: 'sweat', sqW: 2, sqH: -1 });
-          }
-          return true;
+      const act = (list, fn) => { for (const p of list) if (p.state !== 'DRAG') fn(p); return true; };
+      if (name === 'aura-complete') return triggerTurnCelebration('aura-complete', now);
+      if (name === 'complete' || name === 'streamDone') {
+        if (name === 'streamDone' && payload?.error) {
+          lastCompleteAt = now; clearTimeout(streamEndTimer); streamEndTimer = 0;
+          return act(pets, (p) => applyPoseClip(p, 'worry', 2000, now, tick, { sym: 'sweat', sqW: 2, sqH: -1 }));
         }
-        const dur = Number(payload?.durationMs) || 0;
-        return triggerTurnCelebration(dur >= 15000 ? 'aura-complete' : 'complete', now);
+        return triggerTurnCelebration((Number(payload?.durationMs) || 0) >= 15000 ? 'aura-complete' : 'complete', now);
       }
-      if (name === 'slash-cmd') {
-        if (runSlashTheater(payload?.cmd, now)) return true;
-        return onHostEvent('send', payload);
-      }
+      if (name === 'slash-cmd') return runSlashTheater(payload?.cmd, now) || onHostEvent('send', payload);
       if (name === 'send') {
-        for (const w of workers) {
-          if (w.state === 'DRAG') continue;
-          applyPoseClip(w, 'salute', 1100, now, tick, { sym: 'spark' });
-          if (!rm) startInPlaceHop(w, now, { dur: 320, amp: 9 });
-        }
-        for (const p of partners) {
-          if (p.state === 'DRAG') continue;
-          applyPoseClip(p, 'lookNod', 1100, now, tick);
-        }
-        return true;
+        act(workers, (w) => { applyPoseClip(w, 'salute', 1100, now, tick, { sym: 'spark' }); if (!rm) startInPlaceHop(w, now, { dur: 320, amp: 9 }); });
+        return act(partners, (p) => applyPoseClip(p, 'lookNod', 1100, now, tick));
       }
-      if (name === 'files-changed') {
-        for (const w of workers) {
-          if (w.state === 'DRAG') continue;
-          applyPoseClip(w, 'salute', 950, now, tick, { sym: 'spark' });
-        }
-        return true;
-      }
-      if (name === 'code-copied') {
-        for (const w of workers) {
-          if (w.state === 'DRAG') continue;
-          applyPoseClip(w, w.pose || 'idle', 900, now, tick, { sym: 'note', sqW: 1, sqH: -1, sqDur: 180 });
-        }
-        return true;
-      }
+      if (name === 'files-changed') return act(workers, (w) => applyPoseClip(w, 'salute', 950, now, tick, { sym: 'spark' }));
+      if (name === 'code-copied') return act(workers, (w) => applyPoseClip(w, w.pose || 'idle', 900, now, tick, { sym: 'note', sqW: 1, sqH: -1, sqDur: 180 }));
       if (name === 'effort-tier') {
         const tier = String(payload?.tier || '').toLowerCase();
         if (tier !== 'high' && tier !== 'xhigh') return false;
-        for (const w of workers) {
-          if (w.state === 'DRAG') continue;
-          applyPoseClip(w, 'slashBoost', 2200, now, tick, { sym: 'spark' });
-          if (!rm) startInPlaceHop(w, now, { dur: 380, amp: 13 });
-        }
-        return true;
+        return act(workers, (w) => { applyPoseClip(w, 'slashBoost', 2200, now, tick, { sym: 'spark' }); if (!rm) startInPlaceHop(w, now, { dur: 380, amp: 13 }); });
       }
       if (name === 'vial-high') {
-        const leftmost = pets.reduce((best, cur) => (cur.x < best.x ? cur : best), pets[0]);
-        if (leftmost && leftmost.state !== 'DRAG') {
-          applyPoseClip(leftmost, 'worry', 2200, now, tick, { sym: 'sweat' });
-        }
+        const lm = pets.reduce((b, c) => (c.x < b.x ? c : b), pets[0]);
+        if (lm && lm.state !== 'DRAG') applyPoseClip(lm, 'worry', 2200, now, tick, { sym: 'sweat' });
         return true;
       }
       if (name === 'model-shift' || name === 'orchestrator' || name === 'vial-opened') {
         if (name === 'orchestrator' && !payload?.on) return false;
-        const targets = name === 'model-shift' ? workers : pets;
-        for (const p of targets) {
-          if (p.state === 'DRAG') continue;
-          applyPoseClip(p, 'gaze', 900, now, tick, { sym: 'spark' });
-        }
-        return true;
+        return act(name === 'model-shift' ? workers : pets, (p) => applyPoseClip(p, 'gaze', 900, now, tick, { sym: 'spark' }));
       }
       if (name === 'ripple') {
         const rx = Number(payload?.x);
         if (!Number.isFinite(rx)) return false;
-        for (const p of pets) {
-          if (p.state !== 'IDLE' || (p.poseUntil && now < p.poseUntil)) continue;
-          p.mirror = rx < p.x;
-          applyPoseClip(p, 'gaze', 650, now, tick);
-        }
+        for (const p of pets) if (p.state === 'IDLE' && (!p.poseUntil || now >= p.poseUntil)) { p.mirror = rx < p.x; applyPoseClip(p, 'gaze', 650, now, tick); }
         return true;
       }
       return false;
@@ -276,33 +175,17 @@
       hostState = { streaming: nextStreaming, hasError: nextError, camp: nextCamp };
 
       if (nextStreaming && !prevStreaming) {
-        streamStartedAt = now;
-        clearTimeout(streamEndTimer);
-        streamEndTimer = 0;
-        // Wake sleeping pets gently when AI begins working
-        for (const p of getPets()) {
-          if (p.state === 'SLEEP_ON_LINE') {
-            p.state = 'IDLE';
-            p.pose = 'idle';
-            p.sym = null;
-            p.symUntil = 0;
-          }
-        }
+        streamStartedAt = now; clearTimeout(streamEndTimer); streamEndTimer = 0;
+        for (const p of getPets()) if (p.state === 'SLEEP_ON_LINE') Object.assign(p, { state: 'IDLE', pose: 'idle', sym: null, symUntil: 0 });
       } else if (!nextStreaming && prevStreaming) {
         const dur = streamStartedAt > 0 ? now - streamStartedAt : 0;
-        streamStartedAt = 0;
-        clearTimeout(streamEndTimer);
-        // Wait 180ms so native aura-complete/complete/streamDone takes priority if it arrives;
-        // otherwise trigger celebration reliably on streaming stop!
+        streamStartedAt = 0; clearTimeout(streamEndTimer);
         streamEndTimer = setTimeout(() => {
           streamEndTimer = 0;
           const endNow = Date.now();
           if (endNow - lastCompleteAt < 700) return;
-          if (hostState.hasError) {
-            onHostEvent('streamDone', { error: true, durationMs: dur });
-          } else {
-            triggerTurnCelebration(dur >= 15000 ? 'aura-complete' : 'complete', endNow);
-          }
+          if (hostState.hasError) onHostEvent('streamDone', { error: true, durationMs: dur });
+          else triggerTurnCelebration(dur >= 15000 ? 'aura-complete' : 'complete', endNow);
         }, 180);
       }
     }
@@ -415,6 +298,7 @@
     // 2) Strategy 2B: In left sidebar or right aux pane -> if chat text/composer is within <=135px across divider,
     // jelly-cross at matching height; on wide screens (>135px blank margin), descend cleanly to bottom floor,
     // squeeze across divider at floor level (0px air gap!), then trot across floor to composer!
+    const inVp = (l, r) => !l.inViewport || !r || (l.y >= r.top + 8 && l.y <= r.bottom - 6);
     const curPane = pet.ledge?.kind === 'floor'
       ? (panesMod?.paneIdAtX?.(terrain.panes, pet.x) || pet.paneId || 'chat')
       : (pet.ledge?.paneId || pet.paneId || panesMod?.paneIdAtX?.(terrain.panes, pet.x) || 'chat');
@@ -434,7 +318,7 @@
           if (abs(div.x - pet.x) > 42 && abs(nx - pet.x) > 14) return go(nx);
         }
         const compGap = comp.x1 > div.x ? comp.x1 - div.x : comp.x2 < div.x ? div.x - comp.x2 : 0;
-        const chatLines = (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat');
+        const chatLines = (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat' && inVp(l, terrain.vpRect));
         let entry = null, bestScore = Infinity;
         for (let i = 0; i < chatLines.length; i++) {
           const l = chatLines[i], dy = l.y - pet.y;
@@ -446,7 +330,8 @@
         }
         const destLedge = (compGap <= 135 && abs(comp.y - pet.y) <= 95) ? comp : entry;
         if (!destLedge) {
-          const sb = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && (l.paneId || 'chat') === curPane && l.y - pet.y >= 16 && l.y - pet.y <= 84);
+          const sp = (terrain.panes || []).find((pn) => pn?.id === curPane)?.scrollRect;
+          const sb = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && (l.paneId || 'chat') === curPane && inVp(l, sp) && l.y - pet.y >= 16 && l.y - pet.y <= 84);
           if (sb.length) {
             const nxt = sb[sb.length - 1], { lo: sLo, hi: sHi } = physics.ledgeBoundsX(nxt, nxt.scale || 1);
             physics.startJumpToLedge(pet, nxt, clamp(div.x > pet.x ? sHi : sLo, sLo, sHi), now, { durationMs: 265, recall: true });
@@ -472,7 +357,7 @@
       if (stMod?.stepFloorComposerAscent?.(pet, terrain, physics, stackMod, now, { recall: true })) return true;
     }
 
-    const chatLines = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && (l.paneId || 'chat') === 'chat');
+    const chatLines = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && (l.paneId || 'chat') === 'chat' && inVp(l, terrain.vpRect));
     if (comp.y - pet.y <= 95 && pet.x >= comp.x1 - 125 && pet.x <= comp.x2 + 125) {
       const sx = physics.clampOnLedge(comp, pet.x + clamp(tx - pet.x, -125, 125), pet.scale);
       physics.startJumpToLedge(pet, comp, stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(sx, comp, terrain, pet.scale) : sx, now, { durationMs: 285, recall: true });

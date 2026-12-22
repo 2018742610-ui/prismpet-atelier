@@ -2400,4 +2400,62 @@ test('Real-time ground-support engine: Settings Wide->Narrow immediate drop, sta
   catNarrow.crossPlan = { targetPane: 'sidebar', divId: hopDiv.id, divX: hopDiv.x, mode: 'floor', startedAt: now, until: now + 15000 };
   assert.equal(stylesMod.stepCrossPanePlan(catNarrow, narrowTerrain, physicsMod, panesMod, stackMod, now + 50), true);
   assert.equal(catNarrow.state, 'SQUEEZE_DIVIDER', 'narrow-gap composer (<48px) squeezes straight across divider instead of bouncing');
+
+  // 8) Regression: scrolling DOWN during recall must NEVER make pets jump UPWARDS or randomly drop on gentle scroll!
+  const scVp = { left: 260, top: 60, right: 1180, bottom: 760, width: 920, height: 700 };
+  const lineAbove = { id: 'sc-a', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 880, y: 300, scale: 0.72, anchorEl: { isConnected: true } };
+  const lineCurr = { id: 'sc-b', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 880, y: 360, scale: 0.72, anchorEl: { isConnected: true } };
+  const lineBelow = { id: 'sc-c', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 880, y: 420, scale: 0.72, anchorEl: { isConnected: true } };
+  const scTerrain = {
+    winW: 1470, winH: 920, vpRect: scVp, composerLedge: cpLedge, floorLedge,
+    panes: [{ id: 'chat', rect: { left: 260, top: 0, right: 1470, bottom: 920 }, scrollRect: scVp }],
+    dividers: [], textLedges: [lineAbove, lineCurr, lineBelow], ledges: [cpLedge, floorLedge, lineAbove, lineCurr, lineBelow], walls: [],
+  };
+  const scPet = physicsMod.createPetEntity('roam-clawd', 'clawd', 640, 360, { ledge: lineCurr, now });
+  scPet.recalled = true; scPet.recallTargetX = 1100; scPet.recallReactUntil = 0;
+  // User scrolls down by 120px (text moves UP by 120px): ledges shift synchronously, pet stays grounded (NO false drop!), and next recall hop goes DOWN to lineBelow (y=300), NEVER UP to lineAbove (y=180)!
+  physicsMod.handleViewportScroll([scPet], scTerrain, null, 120, 420, now + 100, 'chat');
+  assert.equal(lineAbove.y, 180, 'inViewport ledges shift synchronously with scrollTop');
+  assert.equal(lineBelow.y, 300, 'lineBelow shifts synchronously to y=300');
+  assert.equal(scPet.state, physicsMod.STATES.IDLE, 'gentle scroll during recall keeps pet grounded instead of forcing a drop');
+  assert.equal(scPet.y, 240);
+  eventsMod.stepRecallHoming(scPet, scTerrain, physicsMod, panesMod, stackMod, now + 110);
+  assert.equal(scPet.state, physicsMod.STATES.RECALL_COMPOSER, 'recalled pet continues normal downward stepping-stone hop');
+  assert.equal(scPet.jump?.targetLedge, lineBelow, 'recalled pet hops DOWN to lineBelow (y=300), NEVER UP to lineAbove (y=180)');
+  assert.ok(scPet.jump.y1 > scPet.jump.y0, `recall hop must go strictly downward (${scPet.jump.y0} -> ${scPet.jump.y1})`);
+
+  // Scrolling UP (+45px downward text shift) while walking on an inViewport line must NOT falsely drop the pet!
+  const walkPet = physicsMod.createPetEntity('roam-cat', 'cat', 640, 240, { ledge: lineCurr, now });
+  walkPet.state = physicsMod.STATES.WALK_LEDGE; walkPet.walkTargetX = 720;
+  physicsMod.stepPet(walkPet, 0.016, scTerrain, () => ({ x1: 420, x2: 880, y: 285, connected: true }), [walkPet], { now: now + 130, paused: true });
+  assert.equal(walkPet.state, physicsMod.STATES.WALK_LEDGE, 'walking pet rides downward-scrolling inViewport text without dropping');
+  assert.equal(walkPet.y, 285);
+
+  // Mid-air recall jump whose stepping-stone target scrolls UP above takeoff:
+  // a) If another visible text line exists below -> retargets & HOPS DOWN onto that text line instead of falling!
+  const lineFresh = { id: 'sc-d', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 880, y: 390, scale: 0.72, anchorEl: { isConnected: true } };
+  const scTerrainWithBelow = { ...scTerrain, textLedges: [lineAbove, lineCurr, lineBelow, lineFresh], ledges: [cpLedge, floorLedge, lineAbove, lineCurr, lineBelow, lineFresh] };
+  const midPetHop = physicsMod.createPetEntity('roam-dragon', 'dragon', 640, 320, { ledge: lineCurr, now });
+  midPetHop.recalled = true; midPetHop.recallTargetX = 1100;
+  physicsMod.startJumpToLedge(midPetHop, lineBelow, 680, now + 200, { durationMs: 270, recall: true });
+  physicsMod.stepPet(midPetHop, 0.016, scTerrainWithBelow, () => ({ x1: 420, x2: 880, y: 210, connected: true }), [midPetHop], { now: now + 216, paused: true });
+  assert.equal(midPetHop.state, physicsMod.STATES.RECALL_COMPOSER, 'mid-air recall jump retargets to lower visible text line instead of falling');
+  assert.equal(midPetHop.jump?.targetLedge, lineFresh, 'retargets cleanly onto fresh lower text line (y=390)');
+
+  // b) Fast scroll pushing pet to top edge while text exists below -> hops down onto lower text line instead of FALL_GLIDE!
+  const topFastPet = physicsMod.createPetEntity('roam-whale', 'whale', 640, 140, { ledge: lineAbove, now });
+  topFastPet.recalled = true; topFastPet.recallTargetX = 1100;
+  const fastTextBelow = { id: 'sc-e', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 880, y: 240, scale: 0.72 };
+  const fastTerrain = { ...scTerrain, textLedges: [lineAbove, fastTextBelow], ledges: [cpLedge, floorLedge, lineAbove, fastTextBelow] };
+  physicsMod.handleViewportScroll([topFastPet], fastTerrain, null, 100, 950, now + 250, 'chat');
+  assert.equal(topFastPet.state, physicsMod.STATES.RECALL_COMPOSER, 'fast scroll to top edge hops down onto visible text below instead of falling');
+  assert.equal(topFastPet.jump?.targetLedge, fastTextBelow);
+
+  // c) Only when truly NO text exists below -> falls back cleanly to downward FALL_GLIDE!
+  const midPet = physicsMod.createPetEntity('roam-dragon', 'dragon', 640, 320, { ledge: lineCurr, now });
+  midPet.recalled = true; midPet.recallTargetX = 1100;
+  physicsMod.startJumpToLedge(midPet, lineBelow, 680, now + 300, { durationMs: 270, recall: true });
+  physicsMod.stepPet(midPet, 0.016, scTerrain, () => ({ x1: 420, x2: 880, y: 210, connected: true }), [midPet], { now: now + 316, paused: true });
+  assert.equal(midPet.state, physicsMod.STATES.FALL_GLIDE, 'falls back to downward FALL_GLIDE only when no lower text exists');
+  assert.ok(midPet.vy > 0, `aborted recall jump glides downward (vy=${midPet.vy})`);
 });

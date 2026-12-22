@@ -62,14 +62,14 @@
     const rpcBridge = brainMod.createBrainRpcBridge(win);
     let terrain = terrainMod.scanTerrain(doc, win);
     let pets = [], petNodes = new Map(), recalledMode = false, selectingText = false, occluded = false, viewHidden = false, paused = false;
-    let rafId = 0, lastFrameAt = 0, tickIdx = 0, lastTickAt = 0, lastTerrainAt = 0, lastOccludeAt = 0, toastTimer = 0, lastViewCtx = null, lastPaneSig = '', prevPanes = [], lastStageCutout = '', domDirty = true, lastUiDrag = false;
+    let rafId = 0, lastFrameAt = 0, tickIdx = 0, lastTickAt = 0, lastTerrainAt = 0, lastOccludeAt = 0, toastTimer = 0, lastViewCtx = null, lastPaneSig = '', prevPanes = [], lastStageCutout = '', domDirty = true, lastUiDrag = false, scrollDirty = false, scrollAccumY = 0;
     let watchedVp = null, vpCleanup = null, lastScrollTop = 0, lastScrollAt = 0, lastScrollActiveAt = 0;
     let chatObserver = null, lastUserMsgCount = 0, wasStreaming = false, lastStreamChaseAt = 0, llmReqSeq = 0, lastLlmAt = 0, llmBackoffUntil = 0;
     let lastBrainStatus = { mode: 'tier1-local', latencyMs: 0, lastMood: 'neutral', lastError: '' };
     const cursor = { x: NaN, y: NaN, movedAt: 0 };
     const panePool = panesMod?.createPaneScrollLayerPool?.(doc, (paneId, host, dy, vel, now) => {
       if (destroyed) return;
-      lastScrollActiveAt = now;
+      lastScrollActiveAt = now; scrollDirty = true; scrollAccumY += Math.abs(dy || 0);
       physicsMod.handleViewportScroll(pets, terrain, terrainMod.resolveAnchorPosition, dy, vel, now, paneId);
     }) || null;
     const eventBridge = eventsMod?.createHostEventBridge?.({
@@ -167,13 +167,13 @@
         if (wasMoved) {
           terrain = terrainMod.scanTerrain(doc, win);
           if (!stackMod?.releaseCompressedDrag?.(pet, terrain, physicsMod, now)) {
-            pet.jellySx = 1; pet.jellySy = 1; pet.jellySkew = 0;
+            pet.jellySx = pet.jellySy = 1; pet.jellySkew = 0;
             if (!mediaMod?.tryHandleImageDrop?.(pet, terrain, pet.vx, pet.vy, now, physicsMod)) physicsMod.releaseDrag(pet, pet.vx, pet.vy, terrain, now);
           }
           recordBond('drag_social', pet.kind);
-        } else if (!petHoldFired && ev && ev.type === 'pointerup') {
+        } else if (!petHoldFired && ev?.type === 'pointerup') {
           const pk = actsMod?.handlePoke?.(pet, now, tickIdx);
-          if (!pk) { pet.pose = 'wow'; pet.poseUntil = now + 900; pet.sym = 'spark'; pet.symUntil = now + 900; pet.lastActivityAt = now; }
+          if (!pk) Object.assign(pet, { pose: 'wow', poseUntil: now + 900, sym: 'spark', symUntil: now + 900, lastActivityAt: now });
           recordBond(pk?.bondId || 'poke', pet.kind);
         }
       };
@@ -243,12 +243,8 @@
         return;
       }
       const vpEl = terrain?.viewportEl || null;
-      if (vpEl && scrollLayerEl.parentElement !== vpEl) {
-        if (scrollLayerEl.parentElement) try { scrollLayerEl.parentElement.removeAttribute?.('data-ag-roam-scroll-host'); } catch {}
-        try { vpEl.setAttribute('data-ag-roam-scroll-host', '1'); vpEl.appendChild(scrollLayerEl); } catch {}
-      } else if (!vpEl && scrollLayerEl.parentElement) {
-        try { scrollLayerEl.parentElement.removeAttribute?.('data-ag-roam-scroll-host'); scrollLayerEl.remove(); } catch {}
-      }
+      if (scrollLayerEl.parentElement && scrollLayerEl.parentElement !== vpEl) { try { scrollLayerEl.parentElement.removeAttribute?.('data-ag-roam-scroll-host'); } catch {} if (!vpEl) try { scrollLayerEl.remove(); } catch {} }
+      if (vpEl && scrollLayerEl.parentElement !== vpEl) try { vpEl.setAttribute('data-ag-roam-scroll-host', '1'); vpEl.appendChild(scrollLayerEl); } catch {}
     }
 
     function syncStageCutout() {
@@ -317,7 +313,7 @@
         if (destroyed || !watchedVp) return;
         const now = Date.now(), curTop = watchedVp.scrollTop || 0, dy = curTop - lastScrollTop;
         const vel = dy / Math.max(0.016, (now - lastScrollAt) / 1000);
-        lastScrollTop = curTop; lastScrollAt = now; lastScrollActiveAt = now;
+        lastScrollTop = curTop; lastScrollAt = now; lastScrollActiveAt = now; scrollDirty = true; scrollAccumY += Math.abs(dy || 0);
         physicsMod.handleViewportScroll(pets, terrain, terrainMod.resolveAnchorPosition, dy, vel, now, 'chat');
       };
       vpEl.addEventListener('scroll', onScroll, { passive: true });
@@ -416,7 +412,7 @@
       recalledMode = true;
       const now = Date.now();
       lastTerrainAt = now;
-      domDirty = true;
+      domDirty = true; scrollDirty = false; scrollAccumY = 0;
       terrain = terrainMod.scanTerrain(doc, win);
       eventsMod?.startActiveRecall?.(pets, terrain, physicsMod, panesMod, stackMod, now);
       const sc = stylesMod?.formatShortcutLabel ? stylesMod.formatShortcutLabel(cfg.mascotRoamShortcut, win?.navigator) : (cfg.mascotRoamShortcut || 'Alt+Shift+M');
@@ -510,12 +506,12 @@
       }
       if (occluded || viewHidden) return;
 
-      // Defer heavy full-DOM terrain rescan while pets are actively mid-air / recalling to keep 60/120fps silky smooth
-      const isActivelyScrolling = now - lastScrollActiveAt < 180;
-      if (!isActivelyScrolling && now - lastTerrainAt >= (anyMoving ? 2600 : 900)) {
-        lastTerrainAt = now;
-        rescanTerrain(true, now);
-        checkChatActivity(now);
+      const isActivelyScrolling = now - lastScrollActiveAt < 180, idleSc = !isActivelyScrolling;
+      if ((scrollAccumY >= 70 && now - lastTerrainAt >= 120) || (idleSc && now - lastTerrainAt >= (anyMoving ? (scrollDirty ? 160 : 2600) : 900))) {
+        lastTerrainAt = now; scrollAccumY = 0;
+        if (idleSc) scrollDirty = false;
+        rescanTerrain(idleSc, now);
+        if (idleSc) checkChatActivity(now);
       }
 
       const tickChanged = now - lastTickAt >= 100;

@@ -39,28 +39,17 @@
 
   function findVisibleOverviewPanel(doc, win) {
     try {
-      // If the middle chat conversation-view is visibly open alongside a right aux pane,
-      // an overview-panel inside the right aux pane is Pane 2 ('aux'), NOT a fullscreen takeover!
-      const conv = doc?.querySelector?.(CONV_VIEW_SEL);
-      const chatVp = conv?.querySelector?.('[data-testid="autoscroll-viewport"]');
-      if (isElVisible(conv, win, 180, 140) && isElVisible(chatVp, win, 140, 100)) {
-        const list = doc?.querySelectorAll?.(OVERVIEW_SEL);
-        if (!list) return null;
-        const cvr = safeRect(conv);
-        for (let i = 0; i < list.length; i++) {
-          const ov = list[i];
-          if (!isElVisible(ov, win, 220, 160)) continue;
-          const ovr = safeRect(ov);
-          // Only treat as fullscreen overview if it actually overlaps/covers the chat viewport horizontally!
-          const overlapW = cvr && ovr ? min(cvr.right, ovr.right) - max(cvr.left, ovr.left) : 0;
-          if (cvr && overlapW > cvr.width * 0.5) return ov;
-        }
-        return null;
-      }
       const list = doc?.querySelectorAll?.(OVERVIEW_SEL);
-      if (!list) return null;
+      if (!list?.length) return null;
+      const conv = doc?.querySelector?.(CONV_VIEW_SEL);
+      const hasChat = isElVisible(conv, win, 180, 140) && isElVisible(conv?.querySelector?.('[data-testid="autoscroll-viewport"]'), win, 140, 100);
+      const cvr = hasChat ? safeRect(conv) : null;
       for (let i = 0; i < list.length; i++) {
-        if (isElVisible(list[i], win, 220, 160)) return list[i];
+        const ov = list[i];
+        if (!isElVisible(ov, win, 220, 160)) continue;
+        if (!cvr) return ov;
+        const ovr = safeRect(ov);
+        if (ovr && min(cvr.right, ovr.right) - max(cvr.left, ovr.left) > cvr.width * 0.5) return ov;
       }
     } catch {}
     return null;
@@ -199,26 +188,17 @@
     const out = { fadeTopPx: 0, fadeBottomPx: 0 };
     if (!maskImage || maskImage === 'none' || !maskImage.includes('gradient')) return out;
     const low = maskImage.toLowerCase();
-    // Skip horizontal-only gradients (90deg / to right / to left)
     if (/(?:90deg|270deg|to\s+right|to\s+left)/.test(low)) return out;
-    const h = max(1, Number(boxHeight) || 100);
-    const hasTransparentStart = /gradient\(\s*(?:[^,]*,\s*)?(?:transparent|rgba?\([^)]*,\s*0(?:\.0+)?\s*\))/.test(low) ||
-      /(?:transparent|rgba?\([^)]*,\s*0(?:\.0+)?\s*\))\s*0(?:%|px)/.test(low);
-    const hasTransparentEnd = /(?:transparent|rgba?\([^)]*,\s*0(?:\.0+)?\s*\))\s*(?:100%|calc\(100%|\))/.test(low);
-
-    if (hasTransparentStart) {
-      const mPx = low.match(/(?:rgb|black|#[0-9a-f]{3,6})[^,]*?\s+(\d+(?:\.\d+)?)px/);
-      const mPct = low.match(/(?:rgb|black|#[0-9a-f]{3,6})[^,]*?\s+(\d+(?:\.\d+)?)%/);
-      if (mPx) out.fadeTopPx = clamp(parseFloat(mPx[1]), 12, min(80, h * 0.45));
-      else if (mPct) out.fadeTopPx = clamp((parseFloat(mPct[1]) / 100) * h, 12, min(80, h * 0.45));
-      else out.fadeTopPx = clamp(h * 0.2, 18, 44);
+    const h = max(1, Number(boxHeight) || 100), cap = min(80, h * 0.45);
+    const t0 = /gradient\(\s*(?:[^,]*,\s*)?(?:transparent|rgba?\([^)]*,\s*0(?:\.0+)?\s*\))|(?:transparent|rgba?\([^)]*,\s*0(?:\.0+)?\s*\))\s*0(?:%|px)/.test(low);
+    const t1 = /(?:transparent|rgba?\([^)]*,\s*0(?:\.0+)?\s*\))\s*(?:100%|calc\(100%|\))/.test(low);
+    if (t0) {
+      const mp = low.match(/(?:rgb|black|#[0-9a-f]{3,6})[^,]*?\s+(\d+(?:\.\d+)?)(px|%)/);
+      out.fadeTopPx = mp ? clamp(mp[2] === 'px' ? parseFloat(mp[1]) : (parseFloat(mp[1]) / 100) * h, 12, cap) : clamp(h * 0.2, 18, 44);
     }
-    if (hasTransparentEnd) {
-      const mCalc = low.match(/calc\(100%\s*-\s*(\d+(?:\.\d+)?)px\)/);
-      const mPctEnd = low.match(/(\d+(?:\.\d+)?)%\s*,\s*(?:transparent|rgba?\([^)]*,\s*0(?:\.0+)?\s*\))/);
-      if (mCalc) out.fadeBottomPx = clamp(parseFloat(mCalc[1]), 12, min(80, h * 0.45));
-      else if (mPctEnd) out.fadeBottomPx = clamp(((100 - parseFloat(mPctEnd[1])) / 100) * h, 12, min(80, h * 0.45));
-      else out.fadeBottomPx = clamp(h * 0.24, 22, 48);
+    if (t1) {
+      const mc = low.match(/calc\(100%\s*-\s*(\d+(?:\.\d+)?)px\)/), mp = low.match(/(\d+(?:\.\d+)?)%\s*,\s*(?:transparent|rgba?\([^)]*,\s*0(?:\.0+)?\s*\))/);
+      out.fadeBottomPx = mc ? clamp(parseFloat(mc[1]), 12, cap) : mp ? clamp(((100 - parseFloat(mp[1])) / 100) * h, 12, cap) : clamp(h * 0.24, 22, 48);
     }
     return out;
   }
@@ -270,35 +250,20 @@
    * (such as the stationary "整体流程完成情况" step-plan checklist header).
    */
   function collectStickyOccluders(doc, win, viewportEl, vpRect) {
-    const occluders = [];
-    if (!doc || !viewportEl || !vpRect) return occluders;
-    const scope = viewportEl.closest?.(CONV_VIEW_SEL) || viewportEl;
-    const seen = new Set();
-
+    const out = [];
+    if (!doc || !viewportEl || !vpRect) return out;
+    const scope = viewportEl.closest?.(CONV_VIEW_SEL) || viewportEl, seen = new Set();
     const consider = (el) => {
       if (!el || seen.has(el) || el.closest?.('.ag-roam-stage, .ag-roam-scroll-layer')) return;
       seen.add(el);
       const cs = safeCs(el, win);
-      if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05) return;
-      const isSticky = cs.position === 'sticky' || cs.position === 'fixed';
-      const isStepPlan = Boolean(el.matches?.(STICKY_HEADER_SEL));
-      if (!isSticky && !isStepPlan) return;
-      // Only treat as top occluder if it is actually sticky/fixed (non-sticky step headers already clip via nestedScrollEl)
-      if (!isSticky) return;
+      if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05 || (cs.position !== 'sticky' && cs.position !== 'fixed')) return;
       const r = safeRect(el);
-      if (!r || r.width < 100 || r.height < 16) return;
-      if (r.bottom <= vpRect.top + 2 || r.top >= vpRect.bottom - 40) return;
-      if (r.right <= vpRect.left + 10 || r.left >= vpRect.right - 10) return;
-      occluders.push({ el, left: round1(r.left), top: round1(r.top), right: round1(r.right), bottom: round1(r.bottom) });
+      if (!r || r.width < 100 || r.height < 16 || r.bottom <= vpRect.top + 2 || r.top >= vpRect.bottom - 40 || r.right <= vpRect.left + 10 || r.left >= vpRect.right - 10) return;
+      out.push({ el, left: round1(r.left), top: round1(r.top), right: round1(r.right), bottom: round1(r.bottom) });
     };
-
-    try {
-      const explicit = scope.querySelectorAll?.(STICKY_HEADER_SEL) || [];
-      for (let i = 0; i < explicit.length; i++) consider(explicit[i]);
-      const stickyEls = scope.querySelectorAll?.('.sticky, [style*="sticky"]') || [];
-      for (let i = 0; i < stickyEls.length; i++) consider(stickyEls[i]);
-    } catch {}
-    return occluders;
+    try { for (const el of (scope.querySelectorAll?.(`${STICKY_HEADER_SEL}, .sticky, [style*="sticky"]`) || [])) consider(el); } catch {}
+    return out;
   }
 
   /**
@@ -413,16 +378,11 @@
   /**
    * Computes pixel-level vertical alpha at a screen Y coordinate within clipInfo.
    */
-  function sampleAlphaAtY(screenY, clip) {
-    if (!clip || clip.collapsed) return 0;
-    if (screenY <= clip.top || screenY >= clip.bottom) return 0;
-    let a = clip.ancestorOpacity ?? 1;
-    if (clip.fadeTopPx > 0 && screenY < clip.top + clip.fadeTopPx) {
-      a *= clamp((screenY - clip.top) / clip.fadeTopPx, 0, 1);
-    }
-    if (clip.fadeBottomPx > 0 && screenY > clip.bottom - clip.fadeBottomPx) {
-      a *= clamp((clip.bottom - screenY) / clip.fadeBottomPx, 0, 1);
-    }
+  function sampleAlphaAtY(y, c) {
+    if (!c || c.collapsed || y <= c.top || y >= c.bottom) return 0;
+    let a = c.ancestorOpacity ?? 1;
+    if (c.fadeTopPx > 0 && y < c.top + c.fadeTopPx) a *= clamp((y - c.top) / c.fadeTopPx, 0, 1);
+    if (c.fadeBottomPx > 0 && y > c.bottom - c.fadeBottomPx) a *= clamp((c.bottom - y) / c.fadeBottomPx, 0, 1);
     return clamp(a, 0, 1);
   }
 
@@ -431,66 +391,25 @@
    * AND pixel-level vertical mask-image (smooth fade-gradient harmony like 图二).
    */
   function computePetClipAndFade(pet, clip, hopOffsetY = 0) {
-    if (!pet || !clip) {
-      return { clipPath: '', maskImage: '', footAlpha: 1, clippedOut: false, nearTopClip: false, nearBottomClip: false };
-    }
-    if (clip.collapsed) {
-      return { clipPath: 'inset(100% 0 0 0)', maskImage: '', footAlpha: 0, clippedOut: true, nearTopClip: true, nearBottomClip: false };
-    }
-    const sc = max(0.45, Number(pet.scale) || 1);
-    const footScreenY = pet.y + hopOffsetY;
-    const screenAtLocal = (ly) => footScreenY - (BASE_FOOT_Y - ly) * sc;
-
-    // Exact local inset pixels for hard boundary clipping (0 frames of bleed over sticky headers!)
-    const rawTopLocal = BASE_FOOT_Y - (footScreenY - clip.top) / sc;
-    const topInset = clamp(round1(rawTopLocal), 0, CANVAS_H);
-    const rawBotLocal = BASE_FOOT_Y + (clip.bottom - footScreenY) / sc;
-    const bottomInset = clamp(round1(CANVAS_H - rawBotLocal), 0, CANVAS_H);
-
-    const clipPath = (topInset > 0.5 || bottomInset > 0.5)
-      ? `inset(${topInset}px 0px ${bottomInset}px 0px)`
-      : '';
-
-    const a30 = sampleAlphaAtY(screenAtLocal(30), clip);
-    const a48 = sampleAlphaAtY(screenAtLocal(48), clip);
-    const a64 = sampleAlphaAtY(screenAtLocal(64), clip);
-    const a78 = sampleAlphaAtY(screenAtLocal(78), clip);
-    const a84 = sampleAlphaAtY(screenAtLocal(84), clip);
-
-    const isFaded = a30 < 0.99 || a48 < 0.99 || a64 < 0.99 || a78 < 0.99;
-    let maskImage = '';
-    if (isFaded) {
-      const f = (v) => v.toFixed(2);
-      maskImage = `linear-gradient(to bottom, rgba(0,0,0,${f(a30)}) 36%, rgba(0,0,0,${f(a48)}) 57%, rgba(0,0,0,${f(a64)}) 76%, rgba(0,0,0,${f(a78)}) 93%, rgba(0,0,0,${f(a84)}) 100%)`;
-    }
-
-    const nearTopClip = footScreenY <= clip.top + 16 * sc;
-    const nearBottomClip = footScreenY >= clip.bottom + 6;
-    const clippedOut = topInset >= 76 || bottomInset >= 40 || (a48 <= 0.04 && a78 <= 0.04);
-
-    return {
-      clipPath,
-      maskImage,
-      footAlpha: a78,
-      clippedOut,
-      nearTopClip,
-      nearBottomClip,
-    };
+    if (!pet || !clip) return { clipPath: '', maskImage: '', footAlpha: 1, clippedOut: false, nearTopClip: false, nearBottomClip: false };
+    if (clip.collapsed) return { clipPath: 'inset(100% 0 0 0)', maskImage: '', footAlpha: 0, clippedOut: true, nearTopClip: true, nearBottomClip: false };
+    const sc = max(0.45, Number(pet.scale) || 1), fy = pet.y + hopOffsetY;
+    const sat = (ly) => sampleAlphaAtY(fy - (BASE_FOOT_Y - ly) * sc, clip);
+    const ti = clamp(round1(BASE_FOOT_Y - (fy - clip.top) / sc), 0, CANVAS_H);
+    const bi = clamp(round1(CANVAS_H - (BASE_FOOT_Y + (clip.bottom - fy) / sc)), 0, CANVAS_H);
+    const a = [30, 48, 64, 78, 84].map(sat);
+    const f = (v) => v.toFixed(2);
+    const maskImage = (a[0] < 0.99 || a[1] < 0.99 || a[2] < 0.99 || a[3] < 0.99)
+      ? `linear-gradient(to bottom, rgba(0,0,0,${f(a[0])}) 36%, rgba(0,0,0,${f(a[1])}) 57%, rgba(0,0,0,${f(a[2])}) 76%, rgba(0,0,0,${f(a[3])}) 93%, rgba(0,0,0,${f(a[4])}) 100%)` : '';
+    return { clipPath: (ti > 0.5 || bi > 0.5) ? `inset(${ti}px 0px ${bi}px 0px)` : '', maskImage, footAlpha: a[3], clippedOut: ti >= 76 || bi >= 40 || (a[1] <= 0.04 && a[3] <= 0.04), nearTopClip: fy <= clip.top + 16 * sc, nearBottomClip: fy >= clip.bottom + 6 };
   }
 
   function applyPetClipVisuals(node, fx) {
-    if (!node || !node.wrap || !node.wrap.style) return;
-    const nextClip = fx ? fx.clipPath || '' : '';
-    const nextMask = fx ? fx.maskImage || '' : '';
-    if (node.lastClip !== nextClip) {
-      node.lastClip = nextClip;
-      node.wrap.style.clipPath = nextClip;
-    }
-    if (node.lastMask !== nextMask) {
-      node.lastMask = nextMask;
-      node.wrap.style.maskImage = nextMask;
-      node.wrap.style.webkitMaskImage = nextMask;
-    }
+    const s = node?.wrap?.style;
+    if (!s) return;
+    const c = fx?.clipPath || '', m = fx?.maskImage || '';
+    if (node.lastClip !== c) { node.lastClip = c; s.clipPath = c; }
+    if (node.lastMask !== m) { node.lastMask = m; s.maskImage = s.webkitMaskImage = m; }
   }
 
   function maybeEvacuateClippedPet(pet, fx, terrain, physics, now) {
