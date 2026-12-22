@@ -662,5 +662,5 @@
     }
   }
 
-  return { syncPetScrollCoords, screenFromScrollCoords, clampDragOutsideComposer, releaseCompressedDrag, buildActorTransform, avoidHabitatX, enforceHabitatObstacle, startGapWedge, stepGapWedge, popPetOntoComposer, enforceComposerKeepOut, dismountRidersOf, resolvePetOverlapAndStacking };
+  return { syncPetScrollCoords, screenFromScrollCoords, clampDragOutsideComposer, releaseCompressedDrag, buildActorTransform, avoidHabitatX, enforceHabitatObstacle, stepGapWedge, popPetOntoComposer, enforceComposerKeepOut, dismountRidersOf, resolvePetOverlapAndStacking };
 });

@@ -62,7 +62,7 @@
     const rpcBridge = brainMod.createBrainRpcBridge(win);
     let terrain = terrainMod.scanTerrain(doc, win);
     let pets = [], petNodes = new Map(), recalledMode = false, selectingText = false, occluded = false, viewHidden = false, paused = false;
-    let rafId = 0, lastFrameAt = 0, tickIdx = 0, lastTickAt = 0, lastTerrainAt = 0, lastOccludeAt = 0, toastTimer = 0, lastViewCtx = null, lastPaneSig = '', prevPanes = [], lastStageCutout = '';
+    let rafId = 0, lastFrameAt = 0, tickIdx = 0, lastTickAt = 0, lastTerrainAt = 0, lastOccludeAt = 0, toastTimer = 0, lastViewCtx = null, lastPaneSig = '', prevPanes = [], lastStageCutout = '', domDirty = true, lastUiDrag = false;
     let watchedVp = null, vpCleanup = null, lastScrollTop = 0, lastScrollAt = 0, lastScrollActiveAt = 0;
     let chatObserver = null, lastUserMsgCount = 0, wasStreaming = false, lastStreamChaseAt = 0, llmReqSeq = 0, lastLlmAt = 0, llmBackoffUntil = 0;
     let lastBrainStatus = { mode: 'tier1-local', latencyMs: 0, lastMood: 'neutral', lastError: '' };
@@ -258,7 +258,9 @@
 
     function syncWorkspaceOcclusion() {
       syncStageCutout();
-      const next = Boolean(terrainMod.isMainWorkspaceOccluded?.(doc, win));
+      const settingsEl = stylesMod?.findVisibleSettingsModal?.(doc, win) || null;
+      const snapOpts = { settingsEl };
+      const next = Boolean(terrainMod.isMainWorkspaceOccluded?.(doc, win, snapOpts));
       if (next !== occluded) {
         occluded = next;
         panePool?.setFlag?.('data-occluded', occluded);
@@ -266,13 +268,13 @@
         else { stageEl.removeAttribute('data-occluded'); scrollLayerEl.removeAttribute('data-occluded'); }
       }
       if (!viewClipMod) return;
-      const nextCtx = viewClipMod.detectViewContext(doc, win, terrain);
+      const nextCtx = viewClipMod.detectViewContext(doc, win, terrain, snapOpts);
       const overModal = Boolean(!occluded && (nextCtx.inSettingsModal || terrain?.inSettingsModal));
       if (overModal) stageEl.setAttribute('data-over-modal', '1'); else stageEl.removeAttribute('data-over-modal');
-      const livePanes = panesMod?.detectPanesAndDividers?.(doc, win)?.panes || [];
-      const q2 = (el) => { const r = el?.getBoundingClientRect?.(); return r ? `${Math.round(r.left / 2)}:${Math.round(r.right / 2)}:${Math.round(r.top / 2)}` : '0'; };
-      const cSig = q2(doc.querySelector?.('[data-testid="agent-input-box"] .surface-composer-card, .surface-composer-card, [data-testid="agent-input-box"]'));
-      const sSig = q2(doc.querySelector?.('.settings-modal-container'));
+      const livePanes = panesMod?.detectPanesAndDividers?.(doc, win, snapOpts)?.panes || [];
+      const q2 = (el) => { const r = stylesMod?.safeRect ? stylesMod.safeRect(el) : el?.getBoundingClientRect?.(); return r ? `${Math.round(r.left / 2)}:${Math.round(r.right / 2)}:${Math.round(r.top / 2)}` : '0'; };
+      const cSig = q2(doc.querySelector?.(stylesMod?.SEL?.COMP || '[data-testid="agent-input-box"] .surface-composer-card, .surface-composer-card, [data-testid="agent-input-box"]'));
+      const sSig = q2(settingsEl);
       const nextPaneSig = `${livePanes.map((p) => `${p.id}:${Math.round(p.rect.left / 8)}:${Math.round(p.rect.width / 8)}`).join('|')}|c=${cSig}|s=${sSig}`;
       const viewChanged = !lastViewCtx || lastViewCtx.mode !== nextCtx.mode || lastViewCtx.convKey !== nextCtx.convKey;
       const layoutChanged = Boolean(lastPaneSig && nextPaneSig && nextPaneSig !== lastPaneSig);
@@ -412,8 +414,11 @@
 
     function recallToComposer() {
       recalledMode = true;
+      const now = Date.now();
+      lastTerrainAt = now;
+      domDirty = true;
       terrain = terrainMod.scanTerrain(doc, win);
-      eventsMod?.startActiveRecall?.(pets, terrain, physicsMod, panesMod, stackMod, Date.now());
+      eventsMod?.startActiveRecall?.(pets, terrain, physicsMod, panesMod, stackMod, now);
       const sc = stylesMod?.formatShortcutLabel ? stylesMod.formatShortcutLabel(cfg.mascotRoamShortcut, win?.navigator) : (cfg.mascotRoamShortcut || 'Alt+Shift+M');
       stylesMod?.syncHabitatToggleUi?.(doc, true, isZh(), cfg.mascotRoamShortcut, win?.navigator);
       emitRoamState();
@@ -443,8 +448,8 @@
       } catch {}
     };
     on(doc, 'selectionchange', syncSelecting, { passive: true });
-    on(doc, 'pointerup', () => setTimeout(() => { syncSelecting(); syncStageCutout(); }, 30), { passive: true });
-    on(doc, 'click', () => { syncStageCutout(); setTimeout(() => { if (!destroyed) { syncStageCutout(); syncWorkspaceOcclusion(); } }, 50); }, { passive: true, capture: true });
+    on(doc, 'pointerup', () => setTimeout(() => { domDirty = true; syncSelecting(); syncStageCutout(); }, 30), { passive: true });
+    on(doc, 'click', () => { domDirty = true; syncStageCutout(); setTimeout(() => { if (!destroyed) { domDirty = true; syncStageCutout(); syncWorkspaceOcclusion(); } }, 50); }, { passive: true, capture: true });
 
     // Recall shortcut (default Alt+Shift+M)
     on(win, 'keydown', (ev) => {
@@ -459,16 +464,18 @@
     });
 
     on(win, 'pointermove', (ev) => { cursor.x = ev.clientX; cursor.y = ev.clientY; cursor.movedAt = Date.now(); }, { passive: true });
-    on(win, 'resize', () => { if (!destroyed) { rescanTerrain(true); syncWorkspaceOcclusion(); } }, { passive: true });
-    on(win, 'popstate', () => { if (!destroyed) setTimeout(() => { if (!destroyed) syncWorkspaceOcclusion(); }, 60); }, { passive: true });
-    on(win, 'hashchange', () => { if (!destroyed) syncWorkspaceOcclusion(); }, { passive: true });
-    on(doc, 'visibilitychange', () => { paused = Boolean(doc.hidden); });
+    on(win, 'resize', () => { if (!destroyed) { domDirty = true; rescanTerrain(true); syncWorkspaceOcclusion(); } }, { passive: true });
+    on(win, 'popstate', () => { if (!destroyed) setTimeout(() => { if (!destroyed) { domDirty = true; syncWorkspaceOcclusion(); } }, 60); }, { passive: true });
+    on(win, 'hashchange', () => { if (!destroyed) { domDirty = true; syncWorkspaceOcclusion(); } }, { passive: true });
+    on(doc, 'visibilitychange', () => { paused = Boolean(doc.hidden); if (!paused) domDirty = true; });
 
     // MutationObserver for chat turns + stream-active attr
     if (typeof MutationObserver === 'function' && doc.body) {
       let mutTimer = 0;
       chatObserver = new MutationObserver(() => {
-        if (destroyed || mutTimer) return;
+        if (destroyed) return;
+        domDirty = true;
+        if (mutTimer) return;
         mutTimer = setTimeout(() => { mutTimer = 0; if (!destroyed) checkChatActivity(Date.now()); }, 280);
       });
       chatObserver.observe(doc.body, { childList: true, subtree: true });
@@ -494,15 +501,18 @@
       const dtSec = lastFrameAt ? (ts - lastFrameAt) / 1000 : 0.016;
       lastFrameAt = ts;
 
-      if (now - lastOccludeAt >= 60) {
+      const anyMoving = pets.some((p) => (p.recalled && !p.recallSaluted) || p.state === S.JUMP_ARC || p.state === S.RECALL_COMPOSER || p.state === S.FALL_GLIDE || p.state === S.TOSS_BALLISTIC || p.state === S.SQUEEZE_DIVIDER || p.state === S.CLIMB_WALL || p.state === S.WEDGE_GAP);
+      const occInterval = domDirty ? 60 : (anyMoving ? 450 : 220);
+      if (now - lastOccludeAt >= occInterval) {
         lastOccludeAt = now;
+        domDirty = false;
         syncWorkspaceOcclusion();
       }
       if (occluded || viewHidden) return;
 
-      // Refresh terrain periodically when idle
+      // Defer heavy full-DOM terrain rescan while pets are actively mid-air / recalling to keep 60/120fps silky smooth
       const isActivelyScrolling = now - lastScrollActiveAt < 180;
-      if (!isActivelyScrolling && now - lastTerrainAt >= 900) {
+      if (!isActivelyScrolling && now - lastTerrainAt >= (anyMoving ? 2600 : 900)) {
         lastTerrainAt = now;
         rescanTerrain(true, now);
         checkChatActivity(now);
@@ -543,15 +553,35 @@
       nestedWatcher?.sync?.(pets);
 
       const uiDragging = Boolean(uiDragTracker?.isActive?.());
-      if (uiDragging) stageEl.setAttribute('data-ui-drag', '1'); else stageEl.removeAttribute('data-ui-drag');
+      if (uiDragging !== lastUiDrag) {
+        lastUiDrag = uiDragging;
+        if (uiDragging) stageEl.setAttribute('data-ui-drag', '1'); else stageEl.removeAttribute('data-ui-drag');
+      }
+      // 2-Pass Read-Then-Write batch across all pets (0 Forced Synchronous Layouts!)
+      const framePlan = [];
       for (let i = 0; i < pets.length; i++) {
-        const pet = pets[i];
-        const node = petNodes.get(pet.id);
+        const pet = pets[i], node = petNodes.get(pet.id);
         if (!node) continue;
         const pPaneId = pet.paneId || pet.ledge?.paneId || 'chat';
         const pLayer = panePool?.getLayer?.(pPaneId) || (pPaneId === 'chat' && hasLegacyScrollHost && vp ? scrollLayerEl : null);
-        const wantVp = Boolean(!uiDragging && pet.inViewport && pLayer && pet.state !== S.DRAG && pet.state !== S.JUMP_ARC && pet.state !== S.FALL_GLIDE && pet.state !== S.TOSS_BALLISTIC && pet.state !== S.SQUEEZE_DIVIDER && pet.state !== S.WEDGE_GAP);
+        const isRec = Boolean(pet.recalled && !pet.recallSaluted);
+        const wantVp = Boolean(!uiDragging && !isRec && pet.inViewport && pLayer && pet.state !== S.DRAG && pet.state !== S.JUMP_ARC && pet.state !== S.FALL_GLIDE && pet.state !== S.TOSS_BALLISTIC && pet.state !== S.SQUEEZE_DIVIDER && pet.state !== S.WEDGE_GAP);
         const targetParent = wantVp ? pLayer : stageEl;
+        const hopFx = eventsMod?.evalInPlaceHop?.(pet, now) || { offsetY: 0, sqW: 0, sqH: 0 };
+        const pop = panesMod?.evalJellyPop?.(pet, now) || { sx: 1, sy: 1, skew: 0 };
+        let clipFx = null;
+        if (viewClipMod && wantVp) {
+          const clipLedge = pet.ledge || mediaMod?.resolveMediaClipLedge?.(pet, terrain);
+          if (clipLedge) {
+            const clipInfo = viewClipMod.computeEffectiveClipInfo(clipLedge, terrain, win);
+            clipFx = viewClipMod.computePetClipAndFade(pet, clipInfo, hopFx.offsetY);
+            if (pet.ledge) viewClipMod.maybeEvacuateClippedPet(pet, clipFx, terrain, physicsMod, now);
+          }
+        }
+        framePlan.push({ pet, node, wantVp, targetParent, hopFx, pop, clipFx });
+      }
+      for (let i = 0; i < framePlan.length; i++) {
+        const { pet, node, wantVp, targetParent, hopFx, pop, clipFx } = framePlan[i];
         if (node.parentEl !== targetParent) {
           node.parentEl = targetParent;
           node.inVpParent = wantVp;
@@ -559,9 +589,6 @@
           else { stackMod?.screenFromScrollCoords?.(pet, terrain); node.wrap.removeAttribute('data-in-vp'); }
           targetParent.appendChild(node.wrap);
         }
-
-        const hopFx = eventsMod?.evalInPlaceHop?.(pet, now) || { offsetY: 0, sqW: 0, sqH: 0 };
-        const pop = panesMod?.evalJellyPop?.(pet, now) || { sx: 1, sy: 1, skew: 0 };
         const drawX = (wantVp ? pet.scrollX : pet.x) - CANVAS_W * 0.5;
         const whaleBob = (pet.kind === 'whale' && pet.state === S.IDLE && (!pet.poseUntil || now >= pet.poseUntil))
           ? -(0.5 - 0.5 * Math.cos(((now % 2000) / 2000) * Math.PI * 2)) * 2.5 : 0;
@@ -570,22 +597,11 @@
           ? stackMod.buildActorTransform(pet, drawX, drawY, pop, hopFx)
           : `translate3d(${drawX.toFixed(1)}px,${drawY.toFixed(1)}px,0) scale(${(pet.scale || 1).toFixed(3)})`;
         if (node.lastTf !== tf) { node.lastTf = tf; node.wrap.style.transform = tf; }
-        if (viewClipMod) {
-          const clipLedge = pet.ledge || mediaMod?.resolveMediaClipLedge?.(pet, terrain);
-          if (wantVp && clipLedge) {
-            const clipInfo = viewClipMod.computeEffectiveClipInfo(clipLedge, terrain, win);
-            const fx = viewClipMod.computePetClipAndFade(pet, clipInfo, hopFx.offsetY);
-            viewClipMod.applyPetClipVisuals(node, fx);
-            if (pet.ledge) viewClipMod.maybeEvacuateClippedPet(pet, fx, terrain, physicsMod, now);
-          } else {
-            viewClipMod.applyPetClipVisuals(node, null);
-          }
-        }
-
+        if (viewClipMod) viewClipMod.applyPetClipVisuals(node, clipFx);
         mediaMod?.applyPetMediaVisuals?.(pet, node, terrain, doc, now);
         const animOverlay = Boolean(actsMod?.hasActiveOverlay?.(pet, now) || mediaMod?.hasActiveMediaOverlay?.(pet, now));
-        const frameKey = `${pet.pose}|${pet.sym || ''}|${pet.mirror ? 1 : 0}|${pet.eyeScan || 0}|${tickChanged ? tickIdx : -1}`;
-        if (tickChanged || frameKey !== node.lastKey || (animOverlay && ((pet.dizzyUntil || 0) > now || (pet.bubblePopUntil || 0) > now || mediaMod?.hasActiveMediaOverlay?.(pet, now)))) {
+        const frameKey = `${pet.pose}|${pet.sym || ''}|${pet.mirror ? 1 : 0}|${pet.eyeScan || 0}|${tickIdx}`;
+        if (frameKey !== node.lastKey || (animOverlay && ((pet.dizzyUntil || 0) > now || (pet.bubblePopUntil || 0) > now || mediaMod?.hasActiveMediaOverlay?.(pet, now)))) {
           node.lastKey = frameKey;
           drawPetCanvas(pet, node);
         }

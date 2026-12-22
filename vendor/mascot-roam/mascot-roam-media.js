@@ -16,12 +16,7 @@
   const sampleCache = typeof WeakMap === 'function' ? new WeakMap() : null;
   let sampleCv = null;
 
-  function safeRect(el) {
-    try {
-      const r = el?.getBoundingClientRect?.();
-      return r && Number.isFinite(r.width) && Number.isFinite(r.height) ? r : null;
-    } catch { return null; }
-  }
+  const safeRect = (el) => ((typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles)?.safeRect?.(el) ?? null;
 
   function isMediaEl(el, r, win) {
     if (!el || !r || r.width < MIN_IMG_W || r.height < MIN_IMG_H || el.hidden) return false;
@@ -397,5 +392,5 @@
     }
   }
 
-  return { MIN_IMG_W, MIN_IMG_H, collectImageFrames, getLiveFrameRect, findImageFrameById, findImageFrameAt, sampleImageAmbient, clearPetImageState, resolveMediaClipLedge, triggerBorderRipple, tryHandleImageDrop, startWhaleAquariumSwim, tryAutonomousImageAction, stepPetMedia, applyPetMediaVisuals, hasActiveMediaOverlay, drawMediaOverlays };
+  return { collectImageFrames, findImageFrameById, sampleImageAmbient, clearPetImageState, resolveMediaClipLedge, tryHandleImageDrop, tryAutonomousImageAction, stepPetMedia, applyPetMediaVisuals, hasActiveMediaOverlay, drawMediaOverlays };
 });

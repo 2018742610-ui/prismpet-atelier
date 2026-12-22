@@ -22,19 +22,11 @@
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
   const round1 = (v) => Math.round(v * 10) / 10;
 
-  function safeQ(rootEl, sel) {
-    try { return rootEl && typeof rootEl.querySelector === 'function' ? rootEl.querySelector(sel) : null; } catch { return null; }
-  }
-  function safeQa(rootEl, sel) {
-    try { return rootEl && typeof rootEl.querySelectorAll === 'function' ? Array.from(rootEl.querySelectorAll(sel)) : []; } catch { return []; }
-  }
-  function safeRect(el) {
-    try {
-      if (!el || typeof el.getBoundingClientRect !== 'function') return null;
-      const r = el.getBoundingClientRect();
-      return r && Number.isFinite(r.width) && Number.isFinite(r.height) ? r : null;
-    } catch { return null; }
-  }
+  const stMod = () => (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
+  const safeQ = (r, s) => { try { return r && typeof r.querySelector === 'function' ? r.querySelector(s) : null; } catch { return null; } };
+  const safeQa = (r, s) => { try { return r && typeof r.querySelectorAll === 'function' ? Array.from(r.querySelectorAll(s)) : []; } catch { return []; } };
+  const safeRect = (el) => stMod()?.safeRect?.(el) ?? null;
+  const findVisibleSettingsModalEl = (d, w) => stMod()?.findVisibleSettingsModal?.(d, w) ?? null;
 
   function readTypography(el, win, fallbackH) {
     let fontSize = 14;
@@ -342,12 +334,10 @@
     let composerLedge = null;
     let composerRect = null;
     const activeComp = viewClipMod?.findActiveComposer?.(d, w, overviewEl);
-    const compEl = activeComp
-      ? activeComp.el
-      : (safeQ(d, '[data-testid="agent-input-box"] .surface-composer-card') || safeQ(d, '.surface-composer-card') || safeQ(d, '[data-testid="agent-input-box"]'));
+    const compEl = activeComp ? activeComp.el : safeQ(d, stMod()?.SEL?.COMP || '[data-testid="agent-input-box"] .surface-composer-card, .surface-composer-card, [data-testid="agent-input-box"]');
     const compRect = activeComp ? activeComp.rect : safeRect(compEl);
     let habitatRect = null;
-    const habEl = d.querySelector?.('.ag-v2-habitat-prop');
+    const habEl = d.querySelector?.(stMod()?.SEL?.HAB || '.ag-v2-habitat-prop');
     if (habEl && !habEl.hidden) {
       const hr = safeRect(habEl);
       if (hr && hr.width >= 8 && hr.height >= 8 && hr.right > 0 && hr.left < winW) {
@@ -481,41 +471,22 @@
     };
   }
 
-  function findVisibleSettingsModalEl(d, w) {
-    const el = safeQ(d, '.settings-modal-container, .settings-modal-backdrop [role="dialog"]');
-    if (!el || el.hidden || el.isConnected === false) return null;
-    const r = safeRect(el);
-    if (!r || r.width < 260 || r.height < 200) return null;
-    const cs = w && typeof w.getComputedStyle === 'function' ? w.getComputedStyle(el) : null;
-    if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05)) return null;
-    return el;
-  }
-
   function isRealFullscreenBackdrop(el, cs) {
     if (!el || !cs) return false;
     if (isNonTransparentColor(cs.backgroundColor)) return true;
     const bf = String(cs.backdropFilter || cs.webkitBackdropFilter || '').trim().toLowerCase();
     if (bf && bf !== 'none') return true;
-    const media = el.querySelector?.('img, video, [role="dialog"], [aria-modal="true"], [data-testid*="lightbox" i], [data-testid*="image" i]');
-    if (media) {
-      const mr = safeRect(media);
-      if (mr && mr.width >= 160 && mr.height >= 120) return true;
-    }
-    return false;
+    const mr = safeRect(el.querySelector?.('img, video, [role="dialog"], [aria-modal="true"], [data-testid*="lightbox" i], [data-testid*="image" i]'));
+    return Boolean(mr && mr.width >= 160 && mr.height >= 120);
   }
 
-  /**
-   * Detects whether an image lightbox, modal dialog, or fullscreen overlay is covering the main workspace.
-   * Ensures pets stay strictly on the main workspace and never bleed across opened images/modals,
-   * while NEVER hiding pets for transparent DnD / conversation-drag capture layers.
-   */
-  function isMainWorkspaceOccluded(doc, win) {
+  function isMainWorkspaceOccluded(doc, win, opts) {
     const d = doc || (typeof document !== 'undefined' ? document : null);
     const w = win || (typeof window !== 'undefined' ? window : null);
     if (!d) return false;
     const winW = Math.max(320, Number(w?.innerWidth) || 1200);
     const winH = Math.max(240, Number(w?.innerHeight) || 800);
-    const hasSettingsModal = Boolean(findVisibleSettingsModalEl(d, w));
+    const hasSettingsModal = Boolean(opts && 'settingsEl' in opts ? opts.settingsEl : findVisibleSettingsModalEl(d, w));
 
     const vis = (cs) => !cs || (cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05);
     const getCs = (el) => (w?.getComputedStyle ? w.getComputedStyle(el) : null);
@@ -549,18 +520,15 @@
     return scanBk(safeQa(d, '.fixed.inset-0, [style*="position: fixed"][style*="inset: 0"]'), false);
   }
 
-  /**
-   * Fast O(1) coordinate refresh for an anchored ledge during scroll without re-running Range scanning.
-   */
-  function resolveAnchorPosition(ledge) {
+  function resolveAnchorPosition(ledge, checkStyle = false) {
     if (!ledge) return null;
     const el = ledge.anchorEl, dead = { x1: ledge.x1, x2: ledge.x2, y: ledge.y, connected: false };
     if (!el || el.isConnected === false || el.hidden) return { ...dead, connected: !el };
     const r = safeRect(el);
     if (!r || r.width < 12 || r.height < 4) return dead;
-    const w = typeof window !== 'undefined' ? window : null;
-    if (w?.getComputedStyle) {
-      try { const cs = w.getComputedStyle(el); if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05)) return dead; } catch {}
+    if (checkStyle) {
+      const cs = stMod()?.safeCs?.(el, typeof window !== 'undefined' ? window : null);
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05)) return dead;
     }
     let x1, x2, y;
     if (ledge.kind === 'composer') {
@@ -580,13 +548,5 @@
     return { x1, x2, y, connected: true };
   }
 
-  return {
-    BASE_PET_H,
-    MIN_SCALE,
-    MAX_SCALE,
-    computeScaleForLedge,
-    scanTerrain,
-    resolveAnchorPosition,
-    isMainWorkspaceOccluded,
-  };
+  return { MIN_SCALE, MAX_SCALE, computeScaleForLedge, scanTerrain, resolveAnchorPosition, isMainWorkspaceOccluded };
 });

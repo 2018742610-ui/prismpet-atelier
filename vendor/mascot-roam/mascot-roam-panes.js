@@ -17,27 +17,10 @@
   const PANE_IGNORE_SEL = '.sr-only, [aria-hidden="true"], [hidden], [data-testid="agent-input-box"], .surface-composer-card, input, textarea, [contenteditable="true"], .xterm, .xterm-screen, canvas, svg, .ag-roam-stage, .ag-roam-scroll-layer, .ag-cs-crab, #ag-prism-overlay-portal, [role="dialog"], [role="menu"]';
   const AUX_BOX_SEL = 'pre, [data-testid="user-message-bubble"], .agy-user-bubble, [data-testid*="search" i], input[type="search"], input[type="text"], input:not([type]), [role="searchbox"]';
   const BOUNDARY_BOX_SEL = '[data-testid="step-plan"], [data-testid="user-message-bubble"], .agy-user-bubble, [data-testid="changed-files-card"], [data-testid="interaction-takeover-card"], [data-testid="input-box-notification-card"], .ag-cs-home-panel, .ag-cs-home-stat, .ag-cs-quota-card, .ag-cs-hs-side, .settings-modal-container, pre';
-
-  function safeRect(el) {
-    try {
-      if (!el || typeof el.getBoundingClientRect !== 'function') return null;
-      const r = el.getBoundingClientRect();
-      return r && Number.isFinite(r.width) && Number.isFinite(r.height) ? r : null;
-    } catch { return null; }
-  }
-
-  function safeCs(el, win) {
-    try { return el && win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(el) : null; } catch { return null; }
-  }
-
-  function isVisibleBox(el, win, minW = 60, minH = 80) {
-    if (!el || el.hidden || el.isConnected === false) return false;
-    const r = safeRect(el);
-    if (!r || r.width < minW || r.height < minH) return false;
-    const cs = safeCs(el, win);
-    if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05)) return false;
-    return true;
-  }
+  const stMod = () => (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
+  const safeRect = (el) => stMod()?.safeRect?.(el) ?? null;
+  const safeCs = (el, w) => stMod()?.safeCs?.(el, w) ?? null;
+  const isVisibleBox = (el, w, mw = 60, mh = 80) => Boolean(stMod()?.isElVisible?.(el, w, mw, mh));
 
   function findPaneScrollContainer(paneEl, paneId, win) {
     if (!paneEl) return null;
@@ -84,7 +67,7 @@
    * Detects the 3 Antigravity workspace columns ('sidebar', 'chat', 'aux')
    * and the vertical divider seams separating them.
    */
-  function detectPanesAndDividers(doc, win) {
+  function detectPanesAndDividers(doc, win, opts) {
     const panes = [];
     const dividers = [];
     if (!doc) return { panes, dividers };
@@ -93,8 +76,7 @@
     let sbEl = null, chatEl = null, auxEl = null, setEl = null;
 
     try {
-      const setDlg = doc.querySelector?.('.settings-modal-container, .settings-modal-backdrop [role="dialog"]');
-      if (isVisibleBox(setDlg, win, 260, 200)) setEl = setDlg;
+      setEl = opts && 'settingsEl' in opts ? opts.settingsEl : (stMod()?.findVisibleSettingsModal?.(doc, win) || null);
       const sbSplit = doc.querySelector?.(SIDEBAR_SPLIT_SEL);
       const sbKids = sbSplit && sbSplit.children ? Array.from(sbSplit.children) : [];
       if (sbKids.length >= 1 && isVisibleBox(sbKids[0], win, 100, 160)) sbEl = sbKids[0];
@@ -608,5 +590,5 @@
     return false;
   }
 
-  return { detectPanesAndDividers, collectPaneTextLedges, collectBoundaries, findDividerBetween, paneIdAtX, measurePaneEdgeGap, startDividerSqueeze, stepDividerSqueeze, evalUniversalBoundaryJelly, evalDragDividerJelly, evalJellyPop, handlePaneLayoutChange, createPaneScrollLayerPool, tryCrossPaneSqueeze };
+  return { detectPanesAndDividers, collectPaneTextLedges, collectBoundaries, findDividerBetween, paneIdAtX, startDividerSqueeze, stepDividerSqueeze, evalUniversalBoundaryJelly, evalDragDividerJelly, evalJellyPop, handlePaneLayoutChange, createPaneScrollLayerPool, tryCrossPaneSqueeze };
 });

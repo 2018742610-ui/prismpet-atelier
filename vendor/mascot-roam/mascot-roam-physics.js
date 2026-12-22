@@ -49,27 +49,20 @@
     };
   }
 
-  function pickRestX(ledge, preferredX = null, scale = 1, maxDx = MAX_SINGLE_HOP_DX) {
+  function pickRestX(ledge, prefX = null, scale = 1, maxDx = MAX_SINGLE_HOP_DX) {
     if (!ledge) return 200;
-    const { lo, hi } = ledgeBoundsX(ledge, scale);
-    if (Number.isFinite(preferredX)) {
-      const lim = Number.isFinite(maxDx) && maxDx > 0 ? maxDx : MAX_SINGLE_HOP_DX;
-      const base = clamp(preferredX, lo, hi);
-      const minX = max(lo, preferredX - lim), maxX = min(hi, preferredX + lim);
-      if (Array.isArray(ledge.restZones) && ledge.restZones.length) {
-        let best = null, bestD = 64;
-        for (let i = 0; i < ledge.restZones.length; i++) {
-          const zx = ledge.restZones[i].x;
-          if (zx < minX || zx > maxX) continue;
-          const d = abs(zx - preferredX);
-          if (d < bestD) { best = zx; bestD = d; }
-        }
+    const { lo, hi } = ledgeBoundsX(ledge, scale), rz = Array.isArray(ledge.restZones) ? ledge.restZones : null;
+    if (Number.isFinite(prefX)) {
+      const lim = Number.isFinite(maxDx) && maxDx > 0 ? maxDx : MAX_SINGLE_HOP_DX, minX = max(lo, prefX - lim), maxX = min(hi, prefX + lim);
+      if (rz?.length) {
+        let best = null, bd = 64;
+        for (const z of rz) { const d = abs(z.x - prefX); if (z.x >= minX && z.x <= maxX && d < bd) { best = z.x; bd = d; } }
         if (best !== null) return clamp(best, lo, hi);
       }
-      return clamp(base + randRange(-20, 20), minX <= maxX ? minX : lo, minX <= maxX ? maxX : hi);
+      return clamp(clamp(prefX, lo, hi) + randRange(-20, 20), minX <= maxX ? minX : lo, minX <= maxX ? maxX : hi);
     }
-    if (Array.isArray(ledge.restZones) && ledge.restZones.length) {
-      const pool = ledge.restZones.filter((z) => z.x >= lo - 1 && z.x <= hi + 1);
+    if (rz?.length) {
+      const pool = rz.filter((z) => z.x >= lo - 1 && z.x <= hi + 1);
       if (pool.length) return clamp(pool[Math.floor(random() * pool.length)].x, lo, hi);
     }
     return randRange(lo, hi);
@@ -402,9 +395,12 @@
       if (!pet || pet.stackedOn || pet.imagePhoto || pet.imageSwim || pet.offscreenAt) continue;
       if (pet.state !== STATES.IDLE && pet.state !== STATES.SLEEP_ON_LINE && pet.state !== STATES.WALK_LEDGE) continue;
       const live = findLiveSupportLedge(pet, terrain);
-      if (live) { pet.ledge = live; pet.y = live.y; pet.inViewport = Boolean(live.inViewport); pet.x = clampOnLedge(live, pet.x, pet.scale); syncScroll(pet, live, terrain); continue; }
+      if (live) {
+        if (live.anchorEl && typeof resolveAnchor === 'function' && !resolveAnchor(live, true)?.connected) { dropWithRiders(pet, pets, now); continue; }
+        pet.ledge = live; pet.y = live.y; pet.inViewport = Boolean(live.inViewport); pet.x = clampOnLedge(live, pet.x, pet.scale); syncScroll(pet, live, terrain); continue;
+      }
       if (pet.ledge?.kind === 'textLine' && pet.ledge.anchorEl && terrain.textLedges?.length >= 40 && typeof resolveAnchor === 'function') {
-        const res = resolveAnchor(pet.ledge);
+        const res = resolveAnchor(pet.ledge, true);
         if (res?.connected && res.x2 - res.x1 >= 18 && pet.x >= res.x1 - 4 && pet.x <= res.x2 + 4 && abs(res.y - pet.y) <= 12) continue;
       }
       dropWithRiders(pet, pets, now);
@@ -493,95 +489,71 @@
     if (pet.state === STATES.JUMP_ARC || pet.state === STATES.RECALL_COMPOSER) {
       const j = pet.jump;
       if (!j) { pet.state = STATES.IDLE; return; }
-      // Keep moving/shrinking anchored target fresh (both viewport text and non-viewport composer/cards)
-      if (j.targetLedge && j.targetLedge.anchorEl) {
+      if (j.targetLedge?.anchorEl) {
         const res = resolveAnchorPosition(j.targetLedge);
-        if (!res || !res.connected) { pet.jump = null; pet.routeQueue = []; startGentleFall(pet, now, { vx: 0, vy: 26, pose: 'balance' }); return; }
-        j.y1 = res.y; j.targetLedge.y = res.y; j.targetLedge.x1 = res.x1; j.targetLedge.x2 = res.x2;
+        if (!res?.connected) { pet.jump = null; pet.routeQueue = []; startGentleFall(pet, now, { vx: 0, vy: 26, pose: 'balance' }); return; }
+        j.y1 = j.targetLedge.y = res.y; j.targetLedge.x1 = res.x1; j.targetLedge.x2 = res.x2;
         j.x1 = clampOnLedge(j.targetLedge, j.x1, j.targetLedge.scale || 1);
       }
-      const elapsed = now - j.startAt;
-      if (j.chargeMs > 0 && elapsed < j.chargeMs) {
-        const cp = clamp(elapsed / j.chargeMs, 0, 1);
-        pet.x = j.x0 + sin(cp * PI * 6) * 1.4; pet.y = j.y0;
-        pet.jellySx = 1 + 0.30 * cp; pet.jellySy = 1 - 0.34 * cp; pet.rot = 0;
-        return;
+      const el = now - j.startAt;
+      if (j.chargeMs > 0 && el < j.chargeMs) {
+        const cp = clamp(el / j.chargeMs, 0, 1);
+        pet.x = j.x0 + sin(cp * PI * 6) * 1.4; pet.y = j.y0; pet.jellySx = 1 + 0.30 * cp; pet.jellySy = 1 - 0.34 * cp; pet.rot = 0; return;
       }
-      if (!j.launched) { j.launched = true; pet.jellySx = 1; pet.jellySy = 1; pet.sqW = -1; pet.sqH = 1; pet.sqUntil = now + 110; pet.pose = 'spinHop'; }
-      const t = clamp((elapsed - (j.chargeMs || 0)) / j.dur, 0, 1);
-      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      if (!j.launched) { j.launched = true; pet.jellySx = pet.jellySy = 1; pet.sqW = -1; pet.sqH = 1; pet.sqUntil = now + 110; pet.pose = 'spinHop'; }
+      const t = clamp((el - (j.chargeMs || 0)) / j.dur, 0, 1), ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
       pet.x = j.x0 + (j.x1 - j.x0) * ease;
-      const baseY = j.y0 + (j.y1 - j.y0) * ease;
-      pet.y = baseY - sin(t * PI) * j.apex;
+      pet.y = j.y0 + (j.y1 - j.y0) * ease - sin(t * PI) * j.apex;
       pet.rot = j.mantle ? j.rot0 * (1 - ease) : (j.x1 >= j.x0 ? 1 : -1) * sin(t * PI) * 10;
       if (t >= 1) {
         if (j.wallKick) {
-          const wk = j.wallKick, needHurdle = wk.side === 'right' && terrain?.habitatRect;
-          const kApex = needHurdle ? max(54, round((pet.y - wk.targetLedge.y) + 28)) : max(24, round((pet.y - wk.targetLedge.y) * 0.5 + 14));
+          const wk = j.wallKick, nh = wk.side === 'right' && terrain?.habitatRect;
+          const kApex = nh ? max(54, round((pet.y - wk.targetLedge.y) + 28)) : max(24, round((pet.y - wk.targetLedge.y) * 0.5 + 14));
           pet.jellyPop = { startAt: now, dur: 280, axis: 'v', dir: wk.side === 'left' ? -1 : 1, strength: 1 };
           pet.sym = 'spark'; pet.symUntil = now + 760; pet.popUpUntil = now + 340;
-          startJumpToLedge(pet, wk.targetLedge, wk.landX, now, { durationMs: needHurdle ? 320 : 250, minApex: kApex, recall: j.recall, allowWide: true, onLandPose: 'happy', onLandSym: 'spark', onLandDur: 720 });
+          startJumpToLedge(pet, wk.targetLedge, wk.landX, now, { durationMs: nh ? 320 : 250, minApex: kApex, recall: j.recall, allowWide: true, onLandPose: 'happy', onLandSym: 'spark', onLandDur: 720 });
           return;
         }
-        if (j.targetLedge && j.targetLedge._attachWall) {
-          startWallClimb(pet, j.targetLedge._attachWall, j.y1, now, pet.recallWallPlan?.dir ? { dir: pet.recallWallPlan.dir } : undefined);
-        } else {
-          landPetOnLedge(pet, j.targetLedge, j.x1, now, { pose: j.onLandPose, sym: j.onLandSym, dur: j.onLandDur, recall: j.recall, terrain });
-        }
+        if (j.targetLedge?._attachWall) startWallClimb(pet, j.targetLedge._attachWall, j.y1, now, pet.recallWallPlan?.dir ? { dir: pet.recallWallPlan.dir } : undefined);
+        else landPetOnLedge(pet, j.targetLedge, j.x1, now, { pose: j.onLandPose, sym: j.onLandSym, dur: j.onLandDur, recall: j.recall, terrain });
       }
       return;
     }
 
     if (pet.state === STATES.FALL_GLIDE || pet.state === STATES.TOSS_BALLISTIC) {
-      const isGlide = pet.state === STATES.FALL_GLIDE;
-      const gravity = isGlide ? (pet.recalled ? 440 : 260) : 980;
-      const maxVy = isGlide ? (pet.recalled ? 245 : 145) : 780;
-      pet.vy = min(maxVy, pet.vy + gravity * dt);
-      pet.vx *= isGlide ? Math.pow(0.92, dt * 60) : Math.pow(0.985, dt * 60);
+      const isG = pet.state === STATES.FALL_GLIDE;
+      pet.vy = min(isG ? (pet.recalled ? 245 : 145) : 780, pet.vy + (isG ? (pet.recalled ? 440 : 260) : 980) * dt);
+      pet.vx *= Math.pow(isG ? 0.92 : 0.985, dt * 60);
       const prevY = pet.y;
-      pet.x += pet.vx * dt;
-      pet.y += pet.vy * dt;
-      pet.rot = isGlide ? sin(now / 150) * 8 : clamp(pet.vx * 0.04, -22, 22);
-
-      // Bounce off window horizontal edges or cling to wall when falling gently
+      pet.x += pet.vx * dt; pet.y += pet.vy * dt;
+      pet.rot = isG ? sin(now / 150) * 8 : clamp(pet.vx * 0.04, -22, 22);
       if (terrain) {
-        const actsMod = getMod('__agPrismMascotRoamActs'), evMod = getMod('__agPrismMascotRoamEvents');
-        if (pet.x < 16) { if (abs(pet.vx) >= 480) actsMod?.triggerImpactDizzy?.(pet, abs(pet.vx), now); pet.x = 16; pet.vx = abs(pet.vx) * 0.55; }
-        else if (pet.x > terrain.winW - 16) { if (abs(pet.vx) >= 480) actsMod?.triggerImpactDizzy?.(pet, abs(pet.vx), now); pet.x = terrain.winW - 16; pet.vx = -abs(pet.vx) * 0.55; }
-
+        const am = getMod('__agPrismMascotRoamActs'), em = getMod('__agPrismMascotRoamEvents');
+        if (pet.x < 16 || pet.x > terrain.winW - 16) {
+          if (abs(pet.vx) >= 480) am?.triggerImpactDizzy?.(pet, abs(pet.vx), now);
+          pet.x = pet.x < 16 ? 16 : terrain.winW - 16; pet.vx = (pet.x <= 16 ? 1 : -1) * abs(pet.vx) * 0.55;
+        }
         const hitVy = pet.vy;
         if (pet.vy > 0) {
           if (pet.inImageFrameId) {
             const imgF = getMod('__agPrismMascotRoamMedia')?.findImageFrameById?.(terrain, pet.inImageFrameId)?.floorLedge;
-            if (imgF && pet.x >= imgF.x1 - 6 && pet.x <= imgF.x2 + 6 && prevY <= imgF.y + 4 && pet.y >= imgF.y - 2) {
-              landPetOnLedge(pet, imgF, pet.x, now, { terrain }); return;
-            }
+            if (imgF && pet.x >= imgF.x1 - 6 && pet.x <= imgF.x2 + 6 && prevY <= imgF.y + 4 && pet.y >= imgF.y - 2) { landPetOnLedge(pet, imgF, pet.x, now, { terrain }); return; }
           }
-          for (let i = 0; i < terrain.ledges.length; i++) {
-            const l = terrain.ledges[i];
-            if (!l || l === pet.dropIgnoreLedge || (pet.dropIgnoreLedge && abs(l.y - pet.dropIgnoreY) <= 4 && prevY <= pet.dropIgnoreY + 6)) continue;
-            if (prevY <= l.y + 4 && pet.y >= l.y - 2) {
-              if (l.anchorEl) {
-                const lr = resolveAnchorPosition(l);
-                if (!lr || !lr.connected) continue;
-                l.x1 = lr.x1; l.x2 = lr.x2; l.y = lr.y;
-              }
-              if (pet.x < l.x1 - 4 || pet.x > l.x2 + 4 || prevY > l.y + 2 || pet.y < l.y - 1) continue;
-              if (pet.recoilBounces > 0 && evMod?.handleRecoilBounce?.(pet, l.y, now)) return;
-              landPetOnLedge(pet, l, pet.x, now, { terrain });
-              if (!isGlide) actsMod?.triggerImpactDizzy?.(pet, hitVy, now);
-              return;
-            }
+          for (const l of terrain.ledges) {
+            if (!l || l === pet.dropIgnoreLedge || (pet.dropIgnoreLedge && abs(l.y - pet.dropIgnoreY) <= 4 && prevY <= pet.dropIgnoreY + 6) || prevY > l.y + 4 || pet.y < l.y - 2) continue;
+            if (l.anchorEl) { const lr = resolveAnchorPosition(l); if (!lr?.connected) continue; l.x1 = lr.x1; l.x2 = lr.x2; l.y = lr.y; }
+            if (pet.x < l.x1 - 4 || pet.x > l.x2 + 4 || prevY > l.y + 2 || pet.y < l.y - 1) continue;
+            if (pet.recoilBounces > 0 && em?.handleRecoilBounce?.(pet, l.y, now)) return;
+            landPetOnLedge(pet, l, pet.x, now, { terrain });
+            if (!isG) am?.triggerImpactDizzy?.(pet, hitVy, now);
+            return;
           }
         }
         if (pet.y >= terrain.winH - 4) {
-          if (pet.recoilBounces > 0 && evMod?.handleRecoilBounce?.(pet, terrain.winH - 4, now)) return;
-          const comp = terrain.composerLedge;
-          const overComp = Boolean(comp && pet.x >= comp.x1 - 8 && pet.x <= comp.x2 + 8);
-          const fallback = overComp ? comp : (terrain.floorLedge || comp);
-          const fx = overComp ? clampOnLedge(comp, pet.x, pet.scale) : clamp(pet.x, 18, terrain.winW - 18);
-          landPetOnLedge(pet, fallback, fx, now, { terrain });
-          if (!isGlide) actsMod?.triggerImpactDizzy?.(pet, hitVy, now);
+          if (pet.recoilBounces > 0 && em?.handleRecoilBounce?.(pet, terrain.winH - 4, now)) return;
+          const c = terrain.composerLedge, oc = Boolean(c && pet.x >= c.x1 - 8 && pet.x <= c.x2 + 8);
+          landPetOnLedge(pet, oc ? c : (terrain.floorLedge || c), oc ? clampOnLedge(c, pet.x, pet.scale) : clamp(pet.x, 18, terrain.winW - 18), now, { terrain });
+          if (!isG) am?.triggerImpactDizzy?.(pet, hitVy, now);
         }
       }
       return;
@@ -654,6 +626,6 @@
   return {
     STATES, ACTIVITY_PRESETS, MAX_SINGLE_HOP_DY, MAX_SINGLE_HOP_DX, ledgeBoundsX, clampOnLedge,
     createPetEntity, pickRestX, startJumpToLedge, finishComposerWallClimb, navigateToLedge, startWallClimb, startGentleFall,
-    landPetOnLedge, handleViewportScroll, findDropTarget, findNearWall, dropWithRiders, findLiveSupportLedge, reconcilePetsWithTerrain, stepPet, releaseDrag,
+    landPetOnLedge, handleViewportScroll, dropWithRiders, findLiveSupportLedge, reconcilePetsWithTerrain, stepPet, releaseDrag,
   };
 });

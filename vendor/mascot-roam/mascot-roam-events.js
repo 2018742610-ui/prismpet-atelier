@@ -623,5 +623,5 @@
     return scored[scored.length - 1];
   }
 
-  return { CAMP_TO_KIND, resolveWorkers, startInPlaceHop, evalInPlaceHop, createHostEventBridge, planCozyRecallTargets, startActiveRecall, stepRecallHoming, handleRecoilBounce, measureLocalDensity, pickStrollTargetX, pickWeightedNearbyLedge };
+  return { CAMP_TO_KIND, evalInPlaceHop, createHostEventBridge, planCozyRecallTargets, startActiveRecall, stepRecallHoming, handleRecoilBounce, measureLocalDensity, pickStrollTargetX, pickWeightedNearbyLedge };
 });

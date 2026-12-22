@@ -394,18 +394,5 @@
     return { call, dispose };
   }
 
-  return {
-    VALID_MOODS,
-    VALID_SCENES,
-    VALID_MOVES,
-    VALID_POSES,
-    VALID_SYMS,
-    PET_PROFILES,
-    analyzeLocalContext,
-    validateBehaviorPlan,
-    extractRecentTurns,
-    compactLineCatalog,
-    executeBehaviorPlan,
-    createBrainRpcBridge,
-  };
+  return { VALID_POSES, analyzeLocalContext, validateBehaviorPlan, extractRecentTurns, compactLineCatalog, executeBehaviorPlan, createBrainRpcBridge };
 });

@@ -593,165 +593,61 @@
    */
   function drawCustomOverlays(ctx, pet, now) {
     if (!ctx || !pet) return;
-    const px = 3;
-    const gx = (c) => (8 + c) * px;
-    const gy = (r) => (16 + r) * px;
-    const loafShift = (pet.pose === 'loaf' || pet.pose === 'catStretch') ? 3 : 0;
+    const gx = (c) => (8 + c) * 3, gy = (r) => (16 + r) * 3, loaf = (pet.pose === 'loaf' || pet.pose === 'catStretch') ? 3 : 0;
+    const rc = (c, x, y, w = 3, h = 3) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
 
-    // 1) Pink pixel cheeks (blush) — symmetric on both cheeks
     if ((pet.blushUntil || 0) > now) {
-      const fade = min(1, (pet.blushUntil - now) / 400);
-      ctx.save();
-      ctx.globalAlpha = 0.88 * fade;
-      const by = gy(4) + loafShift;
-      ctx.fillStyle = '#ff8fb1';
-      ctx.fillRect(gx(3), by, 6, 3);
-      ctx.fillRect(gx(11), by, 6, 3);
-      ctx.fillStyle = '#ffc4d6';
-      ctx.fillRect(gx(3), by, 3, 3);
-      ctx.fillRect(gx(11), by, 3, 3);
+      const by = gy(4) + loaf;
+      ctx.save(); ctx.globalAlpha = 0.88 * min(1, (pet.blushUntil - now) / 400);
+      rc('#ff8fb1', gx(3), by, 6, 3); rc('#ff8fb1', gx(11), by, 6, 3);
+      rc('#ffc4d6', gx(3), by); rc('#ffc4d6', gx(11), by);
       ctx.restore();
     }
-
-    // 2) Dynamic breathing sleep snot bubble + gently rising Z
     if (pet.state === 'SLEEP_ON_LINE') {
-      const phase = (now % 2400) / 2400; // 0..1 smooth breath cycle
-      const swell = 0.5 - 0.5 * cos(phase * PI * 2); // 0 -> 1 -> 0
-      const bx = pet.mirror ? gx(2) : gx(13);
-      const by = gy(4) + loafShift;
+      const swell = 0.5 - 0.5 * cos(((now % 2400) / 2400) * PI * 2), bx = pet.mirror ? gx(2) : gx(13), by = gy(4) + loaf;
       ctx.save();
-      if (swell < 0.35) {
-        // Small 3x3 pixel bubble
-        ctx.fillStyle = 'rgba(130, 212, 255, 0.78)';
-        ctx.fillRect(bx, by, 6, 6);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(bx, by, 3, 3);
-      } else if (swell < 0.72) {
-        // Medium rounded pixel bubble
-        ctx.fillStyle = 'rgba(122, 206, 255, 0.76)';
-        ctx.fillRect(bx - 3, by - 3, 9, 9);
-        ctx.fillStyle = 'rgba(196, 236, 255, 0.9)';
-        ctx.fillRect(bx, by - 3, 3, 3);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(bx - 3, by - 3, 3, 3);
-      } else {
-        // Big puffed pixel bubble
-        const ox = pet.mirror ? bx - 6 : bx - 3;
-        ctx.fillStyle = 'rgba(104, 198, 255, 0.72)';
-        ctx.fillRect(ox, by - 6, 12, 12);
-        ctx.fillStyle = 'rgba(190, 235, 255, 0.85)';
-        ctx.fillRect(ox + 3, by - 3, 6, 6);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(ox + 3, by - 6, 3, 3);
-      }
-      // Alternating rising pixel Z above head
-      const zt = (now % 1800) / 1800;
-      const zx = pet.mirror ? gx(1) - round(zt * 4) : gx(13) + round(zt * 4);
-      const zy = gy(-2) - round(zt * 12);
+      if (swell < 0.35) { rc('rgba(130,212,255,.78)', bx, by, 6, 6); rc('#fff', bx, by); }
+      else if (swell < 0.72) { rc('rgba(122,206,255,.76)', bx - 3, by - 3, 9, 9); rc('rgba(196,236,255,.9)', bx, by - 3); rc('#fff', bx - 3, by - 3); }
+      else { const ox = pet.mirror ? bx - 6 : bx - 3; rc('rgba(104,198,255,.72)', ox, by - 6, 12, 12); rc('rgba(190,235,255,.85)', ox + 3, by - 3, 6, 6); rc('#fff', ox + 3, by - 6); }
+      const zt = (now % 1800) / 1800, zx = pet.mirror ? gx(1) - round(zt * 4) : gx(13) + round(zt * 4), zy = gy(-2) - round(zt * 12);
       ctx.globalAlpha = max(0, 1 - abs(zt * 2 - 1) * 0.85);
-      ctx.fillStyle = '#c8dcff';
-      ctx.fillRect(zx, zy, 9, 3);
-      ctx.fillRect(zx + 3, zy + 3, 3, 3);
-      ctx.fillRect(zx, zy + 6, 9, 3);
+      rc('#c8dcff', zx, zy, 9, 3); rc('#c8dcff', zx + 3, zy + 3); rc('#c8dcff', zx, zy + 6, 9, 3);
       ctx.restore();
     }
-
-    // 3) Popped bubble burst droplets when poked awake from sleep!
     if ((pet.bubblePopUntil || 0) > now) {
-      const t = 1 - (pet.bubblePopUntil - now) / 380;
-      const bx = pet.mirror ? gx(2) : gx(13);
-      const by = gy(3);
+      const t = 1 - (pet.bubblePopUntil - now) / 380, bx = pet.mirror ? gx(2) : gx(13), by = gy(3), sp = 4 + t * 14;
       const dirs = [[-1, -1.2], [1.1, -1], [-1.3, 0.4], [1.2, 0.6], [0, -1.5]];
-      ctx.save();
-      ctx.globalAlpha = max(0, 1 - t);
-      for (let i = 0; i < dirs.length; i++) {
-        const dx = round(dirs[i][0] * (4 + t * 14));
-        const dy = round(dirs[i][1] * (4 + t * 14));
-        ctx.fillStyle = i % 2 === 0 ? '#8ad6ff' : '#ffffff';
-        ctx.fillRect(bx + dx, by + dy, 3, 3);
-      }
+      ctx.save(); ctx.globalAlpha = max(0, 1 - t);
+      for (let i = 0; i < dirs.length; i++) rc(i % 2 === 0 ? '#8ad6ff' : '#fff', bx + round(dirs[i][0] * sp), by + round(dirs[i][1] * sp));
       ctx.restore();
     }
-
-    // 4) Orbiting 3px gold dizzy stars above head
     if ((pet.dizzyUntil || 0) > now) {
       const ang0 = (now / 155) % (PI * 2);
-      const cx = 48, cy = 34;
       ctx.save();
       for (let i = 0; i < 3; i++) {
-        const a = ang0 + (i * PI * 2) / 3;
-        const sx = round(cx + cos(a) * 16);
-        const sy = round(cy + sin(a) * 5);
-        const front = sin(a) >= 0;
-        ctx.globalAlpha = front ? 1 : 0.55;
-        ctx.fillStyle = i === 0 ? '#fff3a8' : '#ffd24d';
-        ctx.fillRect(sx - 1, sy - 1, 3, 3);
-        if (front) {
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(sx - 1, sy - 4, 3, 3);
-        }
+        const a = ang0 + (i * PI * 2) / 3, sx = round(48 + cos(a) * 16), sy = round(34 + sin(a) * 5), fr = sin(a) >= 0;
+        ctx.globalAlpha = fr ? 1 : 0.55;
+        rc(i === 0 ? '#fff3a8' : '#ffd24d', sx - 1, sy - 1);
+        if (fr) rc('#fff', sx - 1, sy - 4);
       }
       ctx.restore();
     }
-
-    // 5) Flashing 3px idea lightbulb (bulbOff -> glowing golden bulbOn + rays!)
     if ((pet.ideaUntil || 0) > now) {
-      const elapsed = now - (pet.ideaStartAt || (pet.ideaUntil - 1200));
-      const lit = elapsed >= 180;
-      const cx = 45, cy = 18;
-      ctx.save();
-      ctx.globalAlpha = min(1, (pet.ideaUntil - now) / 260);
-      // Bulb glass
-      ctx.fillStyle = lit ? '#ffe45e' : '#8a8e99';
-      ctx.fillRect(cx, cy, 9, 9);
-      ctx.fillStyle = lit ? '#ffffff' : '#b8bcc8';
-      ctx.fillRect(cx + 3, cy + 3, 3, 3);
-      // Screw base
-      ctx.fillStyle = '#c9a66b';
-      ctx.fillRect(cx + 3, cy + 9, 3, 3);
-      // Twinkling rays when lit
-      if (lit && floor(now / 120) % 2 === 0) {
-        ctx.fillStyle = '#fff199';
-        ctx.fillRect(cx + 3, cy - 6, 3, 3);
-        ctx.fillRect(cx - 6, cy + 3, 3, 3);
-        ctx.fillRect(cx + 12, cy + 3, 3, 3);
-        ctx.fillRect(cx - 3, cy - 3, 3, 3);
-        ctx.fillRect(cx + 9, cy - 3, 3, 3);
-      }
+      const lit = now - (pet.ideaStartAt || (pet.ideaUntil - 1200)) >= 180, cx = 45, cy = 18;
+      ctx.save(); ctx.globalAlpha = min(1, (pet.ideaUntil - now) / 260);
+      rc(lit ? '#ffe45e' : '#8a8e99', cx, cy, 9, 9);
+      rc(lit ? '#fff' : '#b8bcc8', cx + 3, cy + 3);
+      rc('#c9a66b', cx + 3, cy + 9);
+      if (lit && floor(now / 120) % 2 === 0) { for (const [dx, dy] of [[3, -6], [-6, 3], [12, 3], [-3, -3], [9, -3]]) rc('#fff199', cx + dx, cy + dy); }
       ctx.restore();
     }
-
-    // 6) DeepSeek pulsing 3px deep-thinking dots (... thinking chain!)
-    if (pet.deepThink && pet.deepThink.stage === 1) {
-      const activeIdx = floor(now / 260) % 3;
-      const baseX = 39, baseY = 27;
+    if (pet.deepThink?.stage === 1) {
+      const ai = floor(now / 260) % 3;
       ctx.save();
-      for (let i = 0; i < 3; i++) {
-        const up = i === activeIdx ? -3 : 0;
-        ctx.fillStyle = i === activeIdx ? '#86b5ff' : 'rgba(134, 181, 255, 0.55)';
-        ctx.fillRect(baseX + i * 6, baseY + up, 3, 3);
-      }
+      for (let i = 0; i < 3; i++) rc(i === ai ? '#86b5ff' : 'rgba(134,181,255,.55)', 39 + i * 6, 27 + (i === ai ? -3 : 0));
       ctx.restore();
     }
   }
 
-  return {
-    AI_PERSONAS,
-    getPersona,
-    isLateNight,
-    getSleepBias,
-    triggerIdeaBulb,
-    clearSulk,
-    trySignatureIdleAct,
-    stepSpecialStates,
-    handlePoke,
-    handlePetHold,
-    handleRandomFeed,
-    trackDragShake,
-    triggerImpactDizzy,
-    stepSocialMicroScenes,
-    stepCursorCuriosity,
-    hasActiveOverlay,
-    drawCustomOverlays,
-  };
+  return { AI_PERSONAS, isLateNight, getSleepBias, triggerIdeaBulb, trySignatureIdleAct, stepSpecialStates, handlePoke, handlePetHold, handleRandomFeed, trackDragShake, triggerImpactDizzy, stepSocialMicroScenes, stepCursorCuriosity, hasActiveOverlay, drawCustomOverlays };
 });

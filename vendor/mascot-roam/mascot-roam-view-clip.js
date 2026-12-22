@@ -13,7 +13,6 @@
 
   const BASE_FOOT_Y = 78;
   const CANVAS_H = 84;
-  const OVERVIEW_SEL = '[data-testid="overview-panel"]';
   const CONV_VIEW_SEL = '[data-testid="conversation-view"]';
   const COMPOSER_TIERS = [
     '[data-testid="agent-input-box"] .surface-composer-card',
@@ -21,8 +20,13 @@
     '[data-testid="agent-input-box"]',
   ];
   const TAKEOVER_SEL = '[data-testid="interaction-takeover-card"], .agy-takeover-frame, .agy-takeover-card';
-  const SETTINGS_MODAL_SEL = '.settings-modal-container, .settings-modal-backdrop [role="dialog"]';
   const STICKY_HEADER_SEL = '[data-testid="step-plan"], [data-testid*="step-plan-header" i], [data-testid="worked-for-collapsible"]';
+  const stMod = () => (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
+  const safeRect = (el) => stMod()?.safeRect?.(el) ?? null;
+  const safeCs = (el, w) => stMod()?.safeCs?.(el, w) ?? null;
+  const isElVisible = (el, w, mw = 20, mh = 12) => Boolean(stMod()?.isElVisible?.(el, w, mw, mh));
+  const findVisibleSettingsModal = (d, w) => stMod()?.findVisibleSettingsModal?.(d, w) ?? null;
+  const OVERVIEW_SEL = '[data-testid="overview-panel"]';
 
   let nextElToken = 1;
   const elTokens = typeof WeakMap === 'function' ? new WeakMap() : null;
@@ -31,36 +35,6 @@
     let id = elTokens.get(el);
     if (!id) { id = nextElToken++; elTokens.set(el, id); }
     return id;
-  }
-
-  function safeRect(el) {
-    try {
-      if (!el || typeof el.getBoundingClientRect !== 'function') return null;
-      const r = el.getBoundingClientRect();
-      return r && Number.isFinite(r.width) && Number.isFinite(r.height) ? r : null;
-    } catch { return null; }
-  }
-
-  function safeCs(el, win) {
-    try {
-      return el && win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(el) : null;
-    } catch { return null; }
-  }
-
-  function isElVisible(el, win, minW = 20, minH = 12) {
-    if (!el || el.hidden || el.isConnected === false) return false;
-    const r = safeRect(el);
-    if (!r || r.width < minW || r.height < minH) return false;
-    const cs = safeCs(el, win);
-    if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05)) return false;
-    return true;
-  }
-
-  function findVisibleSettingsModal(doc, win) {
-    try {
-      const el = doc?.querySelector?.(SETTINGS_MODAL_SEL);
-      return isElVisible(el, win, 260, 200) ? el : null;
-    } catch { return null; }
   }
 
   function findVisibleOverviewPanel(doc, win) {
@@ -161,8 +135,9 @@
    * - 'composer-only': Overview/Quick Panel (图一) or Home with a visible composer but no active chat viewport
    * - 'hidden-view': Settings / Plugins / Automations / non-chat page with neither chat viewport nor composer
    */
-  function detectViewContext(doc, win, terrain) {
-    const pathname = String(win?.location?.pathname || ''), settingsEl = findVisibleSettingsModal(doc, win);
+  function detectViewContext(doc, win, terrain, opts) {
+    const pathname = String(win?.location?.pathname || '');
+    const settingsEl = opts && 'settingsEl' in opts ? opts.settingsEl : findVisibleSettingsModal(doc, win);
     if (settingsEl) return { mode: 'page', convKey: `settings:${tokenOf(settingsEl)}`, pathname, hasVisibleVp: false, hasVisibleComposer: false, inOverview: false, inSettingsModal: true, composerWidth: 0 };
     const overviewEl = findVisibleOverviewPanel(doc, win);
     let convEl = null;
@@ -624,5 +599,5 @@
     return { hidden: false, changed: false };
   }
 
-  return { OVERVIEW_SEL, findVisibleSettingsModal, findVisibleOverviewPanel, findActiveComposer, detectViewContext, dockPetsOnComposer, handleConversationSwitch, parseVerticalMaskFade, collectClipAncestors, collectStickyOccluders, computeEffectiveClipInfo, sampleAlphaAtY, computePetClipAndFade, applyPetClipVisuals, maybeEvacuateClippedPet, createNestedScrollWatcher, applyViewTransition };
+  return { findVisibleSettingsModal, findVisibleOverviewPanel, findActiveComposer, detectViewContext, dockPetsOnComposer, handleConversationSwitch, parseVerticalMaskFade, collectClipAncestors, collectStickyOccluders, computeEffectiveClipInfo, sampleAlphaAtY, computePetClipAndFade, applyPetClipVisuals, maybeEvacuateClippedPet, createNestedScrollWatcher, applyViewTransition };
 });

@@ -8,6 +8,33 @@
   'use strict';
 
   const STYLE_ID = 'ag-prism-mascot-roam-css';
+  const SEL = Object.freeze({
+    SETTINGS: '.settings-modal-container, .settings-modal-backdrop [role="dialog"]',
+    COMP: '[data-testid="agent-input-box"] .surface-composer-card, .surface-composer-card, [data-testid="agent-input-box"]',
+    COMP_BOX: '[data-testid="agent-input-box"]',
+    VP: '[data-testid="autoscroll-viewport"], [data-ag-autoscroll="true"], .agy-scroll-viewport',
+    HAB: '.ag-v2-habitat-prop',
+    OV: '[data-testid="overview-panel"]',
+  });
+  function safeRect(el) {
+    try {
+      const r = el?.getBoundingClientRect?.();
+      return r && Number.isFinite(r.width) && Number.isFinite(r.height) ? r : null;
+    } catch { return null; }
+  }
+  function safeCs(el, win) {
+    try { return el && win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(el) : null; } catch { return null; }
+  }
+  function isElVisible(el, win, minW = 20, minH = 12) {
+    if (!el || el.hidden || el.isConnected === false) return false;
+    const r = safeRect(el);
+    if (!r || r.width < minW || r.height < minH) return false;
+    const cs = safeCs(el, win);
+    return !cs || (cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05);
+  }
+  function findVisibleSettingsModal(doc, win) {
+    try { const el = doc?.querySelector?.(SEL.SETTINGS); return isElVisible(el, win, 260, 200) ? el : null; } catch { return null; }
+  }
 
   const ROAM_CSS = [
     'html[data-ag-roam-active="1"] .ag-cs-dual-stage .ag-v2-mascot-actor{opacity:0!important;visibility:hidden!important;pointer-events:none!important}',
@@ -74,7 +101,7 @@
 
   function syncHabitatToggleUi(doc, recalled, zh, shortcut, nav) {
     const d = doc || (typeof document !== 'undefined' ? document : null);
-    const el = d?.querySelector?.('.ag-v2-habitat-prop');
+    const el = d?.querySelector?.(SEL.HAB);
     if (!el) return;
     if (recalled === null) {
       el.removeAttribute?.('data-ag-roam-recalled');
@@ -91,7 +118,7 @@
 
   function bindHabitatToggle(doc, onToggle, isBlocked) {
     if (!doc || typeof doc.addEventListener !== 'function') return () => {};
-    const hit = (ev) => Boolean(ev?.target?.closest?.('.ag-v2-habitat-prop'));
+    const hit = (ev) => Boolean(ev?.target?.closest?.(SEL.HAB));
     const onDown = (ev) => { if (!isBlocked?.() && ev.button === 0 && hit(ev)) { ev.preventDefault?.(); ev.stopPropagation?.(); } };
     const onClick = (ev) => { if (!isBlocked?.() && hit(ev)) { ev.preventDefault?.(); ev.stopPropagation?.(); onToggle?.(); } };
     doc.addEventListener('pointerdown', onDown, true);
@@ -320,10 +347,19 @@
     if (pet.ledge) {
       const { lo, hi } = phy.ledgeBoundsX(pet.ledge, pet.scale), ex = dir > 0 ? hi : lo;
       if (abs(ex - pet.x) > 16) return walk(ex);
+      if (pet.ledge.kind === 'composer' && t.composerRect) {
+        const cr = t.composerRect, gap = dir < 0 ? (cr.left - div.x) : (div.x - cr.right);
+        if (gap < 48) {
+          pl.mode = 'floor';
+          return pm.startDividerSqueeze(pet, div, null, div.x + dir * 28, now, { glideAfterSqueeze: true, dur: 520, otherPane: pl.targetPane });
+        }
+        phy.startGentleFall(pet, now, { vx: dir * 260, vy: -95, pose: 'balance', ignoreLedge: pet.ledge });
+        return true;
+      }
     }
-    phy.startGentleFall(pet, now, { vx: dir * 32, vy: -75, pose: 'balance', ignoreLedge: pet.ledge });
+    phy.startGentleFall(pet, now, { vx: dir * 135, vy: -82, pose: 'balance', ignoreLedge: pet.ledge });
     return true;
   }
 
-  return { STYLE_ID, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepFloorComposerAscent, stepCrossPanePlan };
+  return { STYLE_ID, SEL, safeRect, safeCs, isElVisible, findVisibleSettingsModal, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepFloorComposerAscent, stepCrossPanePlan };
 });

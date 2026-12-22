@@ -2367,4 +2367,37 @@ test('Real-time ground-support engine: Settings Wide->Narrow immediate drop, sta
   physicsMod.stepPet(pRight, 0.016, bothSidesTerrain, terrainMod.resolveAnchorPosition, [pLeft, pRight], { now: now + 136, paused: true });
   assert.equal(pLeft.state, physicsMod.STATES.IDLE, 'left uncovered pet stays grounded on live frame');
   assert.equal(pRight.state, physicsMod.STATES.IDLE, 'right uncovered pet stays grounded on live frame');
+
+  // 7) Regression: cross-pane hop OFF composer top-left corner must clear composer in 1 hop (ZERO repeated corner bouncing!)
+  const cpWide = { left: 420, right: 1180, top: 804, bottom: 900, width: 760, height: 96, radius: 12 };
+  const cpLedge = { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 432, x2: 1168, y: 803, scale: 1 };
+  const hopDiv = { id: 'div-sb-chat', x: 260, y1: 0, y2: 920, leftPane: 'sidebar', rightPane: 'chat' };
+  const hopTerrain = {
+    winW: 1470, winH: 920, composerRect: cpWide, composerLedge: cpLedge, floorLedge,
+    panes: [{ id: 'sidebar', rect: { left: 0, right: 260, top: 0, bottom: 920 } }, { id: 'chat', rect: { left: 260, right: 1470, top: 0, bottom: 920 } }],
+    dividers: [hopDiv], textLedges: [], ledges: [cpLedge, floorLedge], walls: [],
+  };
+  const catHop = physicsMod.createPetEntity('roam-cat', 'cat', 446, 803, { ledge: cpLedge, now });
+  catHop.crossPlan = { targetPane: 'sidebar', divId: hopDiv.id, divX: hopDiv.x, mode: 'floor', startedAt: now, until: now + 15000 };
+  let compLandings = 0, hitFloor = false, reachedSidebar = false;
+  for (let s = 0; s < 350; s++) {
+    const tSim = now + 16 + s * 16;
+    const px = catHop.x, py = catHop.y, wasOnComp = catHop.ledge === cpLedge;
+    physicsMod.stepPet(catHop, 0.016, hopTerrain, () => null, [catHop], { now: tSim, paused: true });
+    stylesMod.stepCrossPanePlan(catHop, hopTerrain, physicsMod, panesMod, stackMod, tSim);
+    stackMod.enforceComposerKeepOut(catHop, hopTerrain, physicsMod, tSim, px, py);
+    if (!wasOnComp && catHop.ledge === cpLedge) compLandings += 1;
+    if (catHop.ledge === floorLedge) hitFloor = true;
+    if (catHop.paneId === 'sidebar') { reachedSidebar = true; break; }
+  }
+  assert.equal(compLandings, 0, `pet hopping off composer corner must NEVER bounce back onto composer roof (got ${compLandings})`);
+  assert.equal(hitFloor, true, 'pet glides cleanly off composer corner onto bottom floor');
+  assert.equal(reachedSidebar, true, 'pet completes floor-corridor jelly crossing into sidebar');
+
+  // Narrow-gap composer (<48px from divider) squeezes straight across divider instead of wedging!
+  const narrowTerrain = { ...hopTerrain, composerRect: { ...cpWide, left: 280 }, composerLedge: { ...cpLedge, x1: 292 } };
+  const catNarrow = physicsMod.createPetEntity('roam-cat', 'cat', 306, 803, { ledge: narrowTerrain.composerLedge, now });
+  catNarrow.crossPlan = { targetPane: 'sidebar', divId: hopDiv.id, divX: hopDiv.x, mode: 'floor', startedAt: now, until: now + 15000 };
+  assert.equal(stylesMod.stepCrossPanePlan(catNarrow, narrowTerrain, physicsMod, panesMod, stackMod, now + 50), true);
+  assert.equal(catNarrow.state, 'SQUEEZE_DIVIDER', 'narrow-gap composer (<48px) squeezes straight across divider instead of bouncing');
 });
