@@ -2198,19 +2198,24 @@ test('Point 3 height-adaptive 3-tier composer ascent (right-side candle wall-kic
     pet.paneId = 'chat';
     eventsMod.startActiveRecall([pet], terrain, physicsMod, panesMod, stackMod, now + 100);
     if (preTries > 0) pet.recallGapTries = preTries;
-    let sawWallKick = false, sawCompClimb = false, sawIdeaBulb = false, bonks = 0;
+    let sawWallKick = false, sawCompClimb = false, sawIdeaBulb = false, sawMantle = false, minClimbY = Infinity, takeoffY = null, mantleApex = 0, bonks = 0;
     for (let i = 0; i < 650; i++) {
       const tSim = now + 120 + i * 20;
-      const px = pet.x, py = pet.y;
+      const px = pet.x, py = pet.y, wasClimbing = pet.state === physicsMod.STATES.CLIMB_WALL;
       physicsMod.stepPet(pet, 0.02, terrain, () => null, [pet], { now: tSim });
       eventsMod.stepRecallHoming(pet, terrain, physicsMod, panesMod, stackMod, tSim);
       if (stackMod.enforceComposerKeepOut(pet, terrain, physicsMod, tSim, px, py)) bonks += 1;
       if (pet.jump?.wallKick) sawWallKick = true;
-      if (pet.state === physicsMod.STATES.CLIMB_WALL && pet.wall?.compClimb) sawCompClimb = true;
+      if (pet.state === physicsMod.STATES.CLIMB_WALL && pet.wall?.compClimb) {
+        sawCompClimb = true;
+        minClimbY = Math.min(minClimbY, pet.y);
+      }
+      if (wasClimbing && pet.jump && takeoffY === null) takeoffY = pet.jump.y0;
+      if (pet.jump?.mantle) { sawMantle = true; mantleApex = Math.max(mantleApex, pet.jump.apex); }
       if (pet.recallWallPlan && pet.sym === 'q') sawIdeaBulb = true;
       if (pet.recallSaluted) break;
     }
-    return { pet, sawWallKick, sawCompClimb, sawIdeaBulb, bonks };
+    return { pet, sawWallKick, sawCompClimb, sawIdeaBulb, sawMantle, minClimbY, takeoffY, mantleApex, bonks };
   };
 
   // 1) Right side with Habitat Candle on standard-height Windows composer (H=112px, wide gap):
@@ -2231,13 +2236,28 @@ test('Point 3 height-adaptive 3-tier composer ascent (right-side candle wall-kic
   assert.equal(r2.bonks, 0, `left-side medium-tall wall-kick must have 0 bonks (got ${r2.bonks})`);
 
   // 3) Very tall multi-line composer (H=230px, right side w/ candle):
-  //    Flashes lightbulb & climbs composer's OWN outer right wall, leaping cleanly over candle!
+  //    Climbs composer's OWN outer right wall WITHOUT floating above comp.y, then hurdles cleanly over candle!
   const tVeryTall = makeTerrain(687, true);
   const r3 = simRecall(tVeryTall, 1380);
   assert.equal(r3.sawIdeaBulb, true, 'tall composer (H=230px) triggers lightbulb moment');
   assert.equal(r3.sawCompClimb, true, 'tall composer climbs composer own outer right wall (compClimb)');
+  assert.ok(r3.minClimbY >= tVeryTall.composerLedge.y, `right climb must never float above composer top edge (minClimbY=${r3.minClimbY}, compY=${tVeryTall.composerLedge.y})`);
+  assert.ok(r3.takeoffY >= tVeryTall.composerLedge.y, `right candle hurdle launches while feet are still on side wall (takeoffY=${r3.takeoffY})`);
+  assert.equal(r3.sawMantle, false, 'right side w/ candle hurdles over candle instead of mantling into it');
   assert.equal(r3.pet.ledge?.kind, 'composer');
   assert.equal(r3.pet.recallSaluted, true);
+
+  // 3b) Very tall multi-line composer (H=230px, LEFT side — NO candle):
+  //     Smoothly corner-mantles right at top-left edge (no air-floating & no needless high jump)!
+  const r3L = simRecall(tVeryTall, 420);
+  assert.equal(r3L.sawCompClimb, true, 'left tall composer climbs composer own outer left wall');
+  assert.ok(r3L.minClimbY >= tVeryTall.composerLedge.y, `left climb must never float above composer top edge (minClimbY=${r3L.minClimbY})`);
+  assert.ok(r3L.takeoffY >= tVeryTall.composerLedge.y && r3L.takeoffY <= tVeryTall.composerLedge.y + 12, `left mantle starts right at corner (takeoffY=${r3L.takeoffY})`);
+  assert.equal(r3L.sawMantle, true, 'left side with no candle must smoothly corner-mantle without hopping high');
+  assert.ok(r3L.mantleApex <= 10, `corner mantle hugs corner with tiny apex (got ${r3L.mantleApex}px)`);
+  assert.equal(r3L.bonks, 0);
+  assert.equal(r3L.pet.ledge?.kind, 'composer');
+  assert.equal(r3L.pet.recallSaluted, true);
 
   // 4) 1-Bonk Anti-Loop safety belt on wide gap: after 1 failed jump (recallGapTries=1), immediately switches to composer wall climb!
   const r4 = simRecall(tRightCandle, 1380, 1);
@@ -2245,4 +2265,106 @@ test('Point 3 height-adaptive 3-tier composer ascent (right-side candle wall-kic
   assert.equal(r4.sawCompClimb, true, 'wide-gap 1-bonk anti-loop switches immediately to composer outer wall climb');
   assert.equal(r4.pet.ledge?.kind, 'composer');
   assert.equal(r4.pet.recallSaluted, true);
+});
+
+test('Real-time ground-support engine: Settings Wide->Narrow immediate drop, stacked rider cascade, vertical drop & text-reflow reconciliation', () => {
+  const now = 700000;
+
+  // 1) Exact screenshot scenario: Wide chat + Settings open -> exposed right composer segment has cat + stacked dragon;
+  //    switching Wide -> Narrow shrinks compEl behind settingsEl -> BOTH drop on the VERY FIRST 16ms frame (even if rider steps first)!
+  let compBox = { left: 420, right: 1360, top: 804, bottom: 900, width: 940, height: 96 };
+  const setBox = { left: 380, right: 1240, top: 140, bottom: 840, width: 860, height: 700 };
+  const compEl = { isConnected: true, hidden: false, getBoundingClientRect: () => compBox };
+  const settingsEl = { isConnected: true, hidden: false, getBoundingClientRect: () => setBox };
+  const exposedComp = {
+    id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false,
+    x1: 1244, x2: 1348, y: 803, scale: 1, anchorEl: compEl, clipOccluderEl: settingsEl,
+  };
+  const floorLedge = { id: 'window-floor', kind: 'floor', paneId: 'chat', inViewport: false, x1: 16, x2: 1454, y: 916, scale: 1 };
+  const tSettings = { winW: 1470, winH: 920, inSettingsModal: true, composerLedge: exposedComp, floorLedge, ledges: [exposedComp, floorLedge], textLedges: [], panes: [], walls: [] };
+
+  const cat = physicsMod.createPetEntity('roam-cat', 'cat', 1290, 803, { ledge: exposedComp, now });
+  const dragon = physicsMod.createPetEntity('roam-dragon', 'dragon', 1290, 778, { ledge: exposedComp, now });
+  dragon.stackedOn = cat.id;
+  const both = [dragon, cat]; // Deliberately put stacked rider BEFORE holder!
+
+  // While still Wide, both stay steadily supported on exposed right segment!
+  assert.equal(terrainMod.resolveAnchorPosition(exposedComp).connected, true);
+  physicsMod.stepPet(dragon, 0.016, tSettings, terrainMod.resolveAnchorPosition, both, { now: now + 16, paused: true });
+  physicsMod.stepPet(cat, 0.016, tSettings, terrainMod.resolveAnchorPosition, both, { now: now + 16, paused: true });
+  assert.equal(cat.state, physicsMod.STATES.IDLE, 'cat stays standing on exposed right composer segment in Wide mode');
+  assert.equal(dragon.stackedOn, cat.id, 'dragon stays stacked on cat while Wide');
+
+  // User clicks "窄" (Narrow) inside Settings -> composer shrinks behind Settings modal!
+  compBox = { left: 540, right: 1060, top: 804, bottom: 900, width: 520, height: 96 };
+  assert.equal(terrainMod.resolveAnchorPosition(exposedComp).connected, false, 'occluder-aware resolveAnchorPosition immediately detects composer fully covered');
+  physicsMod.stepPet(dragon, 0.016, tSettings, terrainMod.resolveAnchorPosition, both, { now: now + 32, paused: true });
+  physicsMod.stepPet(cat, 0.016, tSettings, terrainMod.resolveAnchorPosition, both, { now: now + 32, paused: true });
+  assert.equal(cat.state, physicsMod.STATES.FALL_GLIDE, 'cat drops immediately on the very first 16ms frame after Wide->Narrow');
+  assert.equal(dragon.stackedOn, null, 'stacked dragon immediately dismounts on the exact same frame');
+  assert.equal(dragon.state, physicsMod.STATES.FALL_GLIDE, 'stacked dragon cascades immediately into gravity fall (0 floating)');
+
+  // 2) Vertical ground drop (multi-line composer cleared from top=680 down to top=804): pet falls naturally instead of teleporting!
+  let tallBox = { left: 420, right: 1100, top: 680, bottom: 900, width: 680, height: 220 };
+  const tallEl = { isConnected: true, hidden: false, getBoundingClientRect: () => tallBox };
+  const tallComp = { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 432, x2: 1088, y: 679, scale: 1, anchorEl: tallEl };
+  const crab = physicsMod.createPetEntity('roam-clawd', 'clawd', 700, 679, { ledge: tallComp, now });
+  tallBox = { left: 420, right: 1100, top: 804, bottom: 900, width: 680, height: 96 };
+  physicsMod.stepPet(crab, 0.016, { winW: 1470, winH: 920, ledges: [tallComp, floorLedge], floorLedge, panes: [] }, terrainMod.resolveAnchorPosition, [crab], { now: now + 48, paused: true });
+  assert.equal(crab.state, physicsMod.STATES.FALL_GLIDE, 'composer suddenly shrinking downward drops pet under gravity instead of snapping');
+
+  // 3) Unified terrain reconciliation when chat text line wraps/shortens past pet.x: drops holder + stacked rider!
+  const wideLine = { id: 'ln-w', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 920, y: 420, scale: 0.8 };
+  const narrowLine = { id: 'ln-n', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 540, x2: 780, y: 420, scale: 0.8 };
+  const whale = physicsMod.createPetEntity('roam-whale', 'whale', 860, 420, { ledge: wideLine, now });
+  const rider = physicsMod.createPetEntity('roam-cat', 'cat', 860, 395, { ledge: wideLine, now });
+  rider.stackedOn = whale.id;
+  physicsMod.reconcilePetsWithTerrain([whale, rider], { winW: 1470, winH: 920, textLedges: [narrowLine], ledges: [narrowLine, floorLedge], floorLedge }, now + 64, terrainMod.resolveAnchorPosition);
+  assert.equal(whale.state, physicsMod.STATES.FALL_GLIDE, 'reconciler drops pet when wrapped text line no longer covers pet.x');
+  assert.equal(rider.state, physicsMod.STATES.FALL_GLIDE, 'reconciler cascades fall to stacked rider too');
+
+  // 4) Null-anchor ghost ledge never floats: missing from terrain.ledges -> immediate gravity fall!
+  const ghost = { id: 'ghost-comp', kind: 'composer', paneId: 'chat', inViewport: false, x1: 1244, x2: 1348, y: 803, scale: 1, anchorEl: null };
+  const gPet = physicsMod.createPetEntity('roam-cat', 'cat', 1290, 803, { ledge: ghost, now });
+  physicsMod.stepPet(gPet, 0.016, { winW: 1470, winH: 920, composerLedge: null, floorLedge, ledges: [floorLedge], panes: [] }, terrainMod.resolveAnchorPosition, [gPet], { now: now + 80, paused: true });
+  assert.equal(gPet.state, physicsMod.STATES.FALL_GLIDE, 'non-floor null-anchor ghost ledge absent from live terrain immediately drops pet');
+
+  // 5) resolvePetOverlapAndStacking cascades fall if holder loses ledge!
+  const hFall = physicsMod.createPetEntity('roam-whale', 'whale', 600, 600, { now });
+  hFall.state = physicsMod.STATES.FALL_GLIDE; hFall.ledge = null;
+  const rOrphan = physicsMod.createPetEntity('roam-dragon', 'dragon', 600, 575, { ledge: wideLine, now });
+  rOrphan.stackedOn = hFall.id;
+  stackMod.resolvePetOverlapAndStacking([hFall, rOrphan], { floorLedge, ledges: [floorLedge] }, physicsMod, now + 96);
+  assert.equal(rOrphan.stackedOn, null);
+  assert.equal(rOrphan.state, physicsMod.STATES.FALL_GLIDE, 'stack resolver drops orphaned rider when holder falls');
+
+  // 6) Settings open in center leaving BOTH far-left AND far-right uncovered:
+  //    - Underlying chat/sidebar panes MUST retain their real widths (NOT shrunk to Settings box!).
+  //    - BOTH left & right uncovered composer segments stay solid; ONLY covered middle pets drop!
+  const fullCompBox = { left: 140, right: 1380, top: 804, bottom: 900, width: 1240, height: 96 };
+  const centerSetBox = { left: 260, right: 1200, top: 92, bottom: 827, width: 940, height: 735 };
+  const fullCompEl = { isConnected: true, hidden: false, getBoundingClientRect: () => fullCompBox };
+  const centerSetEl = { isConnected: true, hidden: false, getBoundingClientRect: () => centerSetBox };
+  const leftCompSeg = { id: 'composer-roof-left', kind: 'composer', paneId: 'chat', inViewport: false, x1: 152, x2: 256, y: 803, scale: 1, anchorEl: fullCompEl, clipOccluderEl: centerSetEl, clipSide: 'left' };
+  const rightCompSeg = { id: 'composer-roof-right', kind: 'composer', paneId: 'chat', inViewport: false, x1: 1204, x2: 1368, y: 803, scale: 1, anchorEl: fullCompEl, clipOccluderEl: centerSetEl, clipSide: 'right' };
+  const realChatPane = { id: 'chat', rect: { left: 120, top: 0, right: 1470, bottom: 920 } };
+  const bothSidesTerrain = {
+    winW: 1470, winH: 920, inSettingsModal: true,
+    panes: [realChatPane, { id: 'settings', rect: centerSetBox }],
+    composerLedge: rightCompSeg, floorLedge, ledges: [leftCompSeg, rightCompSeg, floorLedge], textLedges: [], walls: [],
+  };
+  const pLeft = physicsMod.createPetEntity('roam-clawd', 'clawd', 200, 803, { ledge: { id: 'composer-roof', kind: 'composer', paneId: 'chat', x1: 152, x2: 1368, y: 803, scale: 1 }, now });
+  const pMid = physicsMod.createPetEntity('roam-cat', 'cat', 700, 803, { ledge: { id: 'composer-roof', kind: 'composer', paneId: 'chat', x1: 152, x2: 1368, y: 803, scale: 1 }, now });
+  const pRight = physicsMod.createPetEntity('roam-whale', 'whale', 1290, 803, { ledge: { id: 'composer-roof', kind: 'composer', paneId: 'chat', x1: 152, x2: 1368, y: 803, scale: 1 }, now });
+  viewClipMod.handleConversationSwitch([pLeft, pMid, pRight], bothSidesTerrain, physicsMod, now + 120);
+  assert.equal(pLeft.state, physicsMod.STATES.IDLE, 'uncovered far-left pet stays standing on composer-roof-left');
+  assert.equal(pLeft.ledge, leftCompSeg);
+  assert.equal(pRight.state, physicsMod.STATES.IDLE, 'uncovered far-right pet stays standing on composer-roof-right');
+  assert.equal(pRight.ledge, rightCompSeg);
+  assert.equal(pMid.state, physicsMod.STATES.FALL_GLIDE, 'only covered middle pet drops smoothly');
+  // Next live 16ms physics frame MUST keep BOTH uncovered pets standing (NOT dropped by panes[chat].rect == Settings)!
+  physicsMod.stepPet(pLeft, 0.016, bothSidesTerrain, terrainMod.resolveAnchorPosition, [pLeft, pRight], { now: now + 136, paused: true });
+  physicsMod.stepPet(pRight, 0.016, bothSidesTerrain, terrainMod.resolveAnchorPosition, [pLeft, pRight], { now: now + 136, paused: true });
+  assert.equal(pLeft.state, physicsMod.STATES.IDLE, 'left uncovered pet stays grounded on live frame');
+  assert.equal(pRight.state, physicsMod.STATES.IDLE, 'right uncovered pet stays grounded on live frame');
 });

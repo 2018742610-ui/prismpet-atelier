@@ -15,7 +15,7 @@
     'html[data-ag-roam-active="1"] .ag-v2-habitat-prop:hover{transform:scale(1.16) translateY(-1px);filter:drop-shadow(0 0 7px rgba(251,191,36,.6))}',
     'html[data-ag-roam-active="1"] .ag-v2-habitat-prop:active{transform:scale(.9) translateY(1px)}',
     'html[data-ag-roam-active="1"] .ag-v2-habitat-prop[data-ag-roam-recalled="1"]{filter:drop-shadow(0 0 9px rgba(251,191,36,.85))}',
-    'html[data-ag-roam-selecting="1"] .ag-v2-habitat-prop,html[data-ag-pp-open="1"] .ag-v2-habitat-prop,html[data-ag-cs-model-menu="1"] .ag-v2-habitat-prop{pointer-events:none!important}',
+    'html:is([data-ag-roam-selecting="1"],[data-ag-pp-open="1"],[data-ag-cs-model-menu="1"]) .ag-v2-habitat-prop{pointer-events:none!important}',
     '[data-ag-roam-scroll-host="1"]{position:relative!important;isolation:isolate!important}',
     // Workspace stage sits at z:38 (above chat/sidebar/composer/pulse-bar <=36, STRICTLY below Model Selector z:50,
     // Quota popovers z:50/9990, and Prism Dock z:9990..10050!). Elevates to z:10005 ONLY while dragging a conversation row!
@@ -24,14 +24,14 @@
     '.ag-roam-stage[data-ui-drag="1"]{z-index:10005}',
     // Compositor-locked layer inside isolated scroll hosts: outranks virtualized z:10/20/30+ section headers without leaking above popovers/modals
     '.ag-roam-scroll-layer{position:absolute;left:0;top:0;width:0;height:0;z-index:999;pointer-events:none!important;overflow:visible;user-select:none}',
-    '.ag-roam-stage[data-occluded="1"],.ag-roam-scroll-layer[data-occluded="1"],.ag-roam-stage[data-view-hidden="1"],.ag-roam-scroll-layer[data-view-hidden="1"]{opacity:0!important;visibility:hidden!important;pointer-events:none!important}',
+    ':is(.ag-roam-stage,.ag-roam-scroll-layer):is([data-occluded="1"],[data-view-hidden="1"]){opacity:0!important;visibility:hidden!important;pointer-events:none!important}',
     '.ag-roam-actor{position:fixed;left:0;top:0;width:96px;height:84px;pointer-events:none!important;transform-origin:48px 78px;will-change:transform;user-select:none;transition:opacity 140ms ease}',
     '.ag-roam-actor[data-in-vp="1"]{position:absolute}',
     '.ag-roam-actor[data-dim="1"]{opacity:.36}',
     '.ag-roam-canvas{position:absolute;inset:0;width:96px;height:84px;display:block;image-rendering:pixelated;pointer-events:none!important}',
     '.ag-roam-hit{position:absolute;left:24px;top:44px;width:48px;height:34px;border-radius:10px;pointer-events:auto;cursor:grab;touch-action:none;background:transparent;outline:0}',
     '.ag-roam-hit:active,.ag-roam-actor[data-dragging="1"] .ag-roam-hit{cursor:grabbing!important}',
-    '.ag-roam-stage[data-occluded="1"] .ag-roam-hit,.ag-roam-scroll-layer[data-occluded="1"] .ag-roam-hit,.ag-roam-stage[data-view-hidden="1"] .ag-roam-hit,.ag-roam-scroll-layer[data-view-hidden="1"] .ag-roam-hit,html[data-ag-roam-selecting="1"] .ag-roam-hit,html[data-ag-pp-open="1"] .ag-roam-hit,html[data-ag-cs-model-menu="1"] .ag-roam-hit{pointer-events:none!important;cursor:default!important}',
+    ':is(.ag-roam-stage,.ag-roam-scroll-layer):is([data-occluded="1"],[data-view-hidden="1"]) .ag-roam-hit,html:is([data-ag-roam-selecting="1"],[data-ag-pp-open="1"],[data-ag-cs-model-menu="1"]) .ag-roam-hit{pointer-events:none!important;cursor:default!important}',
     'html[data-ag-roam-selecting="1"] .ag-roam-actor[data-in-vp="1"]{opacity:.42}',
     '.ag-roam-toast{position:fixed;right:22px;bottom:22px;z-index:10060;pointer-events:none!important;padding:6px 12px;border-radius:999px;font-size:11.5px;font-weight:600;letter-spacing:.01em;color:var(--ag-cs-fg,#f1f5f9);background:rgba(15,23,42,.82);border:1px solid rgba(148,163,184,.28);backdrop-filter:blur(10px);box-shadow:0 8px 24px rgba(0,0,0,.28);opacity:0;transform:translate3d(0,8px,0);transition:opacity 180ms ease,transform 180ms ease}',
     '.ag-roam-toast[data-open="1"]{opacity:1;transform:translate3d(0,0,0)}',
@@ -102,56 +102,27 @@
   }
 
   function createWorkspaceDragTracker(doc, win) {
-    let active = false, pending = false, startX = 0, startY = 0;
+    let active = false, pending = false, sx = 0, sy = 0;
     const isPet = (t) => Boolean(t?.closest?.('.ag-roam-hit, .ag-roam-actor'));
-    const isUiDragSrc = (t) => Boolean(t?.closest?.('[data-testid="conversation-row-sidebar"], [data-testid="conversation-list-sidebar"], [draggable="true"], [data-testid*="sash"]'));
-    const onDown = (ev) => {
-      if (ev.button !== 0 || isPet(ev.target)) return;
-      if (isUiDragSrc(ev.target)) { pending = true; startX = ev.clientX || 0; startY = ev.clientY || 0; }
-    };
-    const onMove = (ev) => {
-      if (!pending || active) return;
-      if (Math.hypot((ev.clientX || 0) - startX, (ev.clientY || 0) - startY) >= 4) active = true;
-    };
-    const onDragStart = (ev) => { if (!isPet(ev.target)) { active = true; pending = false; } };
+    const isSrc = (t) => Boolean(t?.closest?.('[data-testid="conversation-row-sidebar"], [data-testid="conversation-list-sidebar"], [draggable="true"], [data-testid*="sash"]'));
+    const onDown = (ev) => { if (ev.button === 0 && !isPet(ev.target) && isSrc(ev.target)) { pending = true; sx = ev.clientX || 0; sy = ev.clientY || 0; } };
+    const onMove = (ev) => { if (pending && !active && Math.hypot((ev.clientX || 0) - sx, (ev.clientY || 0) - sy) >= 4) active = true; };
+    const onDrag = (ev) => { if (!isPet(ev.target)) { active = true; pending = false; } };
     const onEnd = () => { active = false; pending = false; };
-    doc?.addEventListener?.('pointerdown', onDown, true);
-    win?.addEventListener?.('pointermove', onMove, { passive: true, capture: true });
-    win?.addEventListener?.('pointerup', onEnd, true);
-    win?.addEventListener?.('pointercancel', onEnd, true);
-    doc?.addEventListener?.('dragstart', onDragStart, true);
-    win?.addEventListener?.('dragend', onEnd, true);
-    win?.addEventListener?.('blur', onEnd);
+    const evs = [[doc, 'pointerdown', onDown, true], [win, 'pointermove', onMove, { passive: true, capture: true }], [win, 'pointerup', onEnd, true], [win, 'pointercancel', onEnd, true], [doc, 'dragstart', onDrag, true], [win, 'dragend', onEnd, true], [win, 'blur', onEnd, false]];
+    evs.forEach(([t, k, fn, o]) => t?.addEventListener?.(k, fn, o));
     return {
       isActive: () => active || Boolean(doc?.querySelector?.('.ag-pp-drag-ghost')),
-      dispose() {
-        try {
-          doc?.removeEventListener?.('pointerdown', onDown, true);
-          win?.removeEventListener?.('pointermove', onMove, true);
-          win?.removeEventListener?.('pointerup', onEnd, true);
-          win?.removeEventListener?.('pointercancel', onEnd, true);
-          doc?.removeEventListener?.('dragstart', onDragStart, true);
-          win?.removeEventListener?.('dragend', onEnd, true);
-          win?.removeEventListener?.('blur', onEnd);
-        } catch {}
-      },
+      dispose() { evs.forEach(([t, k, fn, o]) => { try { t?.removeEventListener?.(k, fn, Boolean(typeof o === 'object' ? o.capture : o)); } catch {} }); },
     };
   }
 
-  /**
-   * Computes a CSS `clip-path: polygon(evenodd, ...)` cutout for .ag-roam-stage whenever an
-   * in-composer Shadow DOM popover (#ag-prism-pulse-bar .card, e.g. 上下文窗口/实体试管/速率/配额)
-   * is open inside .agy-sheet's z-index:0 stacking context — giving true hardware-grade z-ordering
-   * so popovers always sit cleanly ABOVE pets while pets outside the popover remain untouched!
-   */
   function computeStagePopoverCutout(doc) {
     if (!doc || typeof doc.querySelectorAll !== 'function') return '';
-    const rects = [];
-    const collect = (rootEl, sel) => {
+    const rects = [], selC = '.card, #context-card, #speed-card, #quota-card';
+    const collect = (rEl, sel) => {
       try {
-        const els = rootEl?.querySelectorAll?.(sel) || [];
-        for (let i = 0; i < els.length; i++) {
-          const el = els[i];
+        for (const el of (rEl?.querySelectorAll?.(sel) || [])) {
           if (!el || el.hidden) continue;
           const r = el.getBoundingClientRect?.();
           if (r && r.width >= 72 && r.height >= 36) rects.push(r);
@@ -159,29 +130,17 @@
       } catch {}
     };
     try {
-      const bars = doc.querySelectorAll('#ag-prism-pulse-bar, #ag-pulse-status-bar, [data-ag-pulse-bar="true"]');
-      for (let i = 0; i < bars.length; i++) {
-        if (bars[i]?.shadowRoot) collect(bars[i].shadowRoot, '.card, #context-card, #speed-card, #quota-card');
-        else collect(bars[i], '.card, #context-card, #speed-card, #quota-card');
-      }
+      for (const b of doc.querySelectorAll('#ag-prism-pulse-bar, #ag-pulse-status-bar, [data-ag-pulse-bar="true"]')) collect(b?.shadowRoot || b, selC);
       collect(doc, '[data-testid="agent-input-box"] [role="dialog"], [data-testid="agent-input-box"] [role="menu"]');
     } catch {}
     if (!rects.length) return '';
-    const parts = ['0px 0px', '100% 0px', '100% 100%', '0px 100%', '0px 0px'];
-    for (let i = 0; i < rects.length; i++) {
-      const r = rects[i];
-      const L = Math.max(0, Math.floor(r.left) - 1);
-      const T = Math.max(0, Math.floor(r.top) - 1);
-      const R = Math.ceil(r.right) + 1;
-      const B = Math.ceil(r.bottom) + 1;
+    const p = ['0px 0px', '100% 0px', '100% 100%', '0px 100%', '0px 0px'];
+    for (const r of rects) {
+      const L = Math.max(0, Math.floor(r.left) - 1), T = Math.max(0, Math.floor(r.top) - 1), R = Math.ceil(r.right) + 1, B = Math.ceil(r.bottom) + 1;
       const c = Math.min(8, Math.floor((R - L) * 0.15), Math.floor((B - T) * 0.15));
-      parts.push(
-        `${L + c}px ${T}px`, `${R - c}px ${T}px`, `${R}px ${T + c}px`, `${R}px ${B - c}px`,
-        `${R - c}px ${B}px`, `${L + c}px ${B}px`, `${L}px ${B - c}px`, `${L}px ${T + c}px`,
-        `${L + c}px ${T}px`, '0px 0px'
-      );
+      p.push(`${L + c}px ${T}px`, `${R - c}px ${T}px`, `${R}px ${T + c}px`, `${R}px ${B - c}px`, `${R - c}px ${B}px`, `${L + c}px ${B}px`, `${L}px ${B - c}px`, `${L}px ${T + c}px`, `${L + c}px ${T}px`, '0px 0px');
     }
-    return `polygon(evenodd, ${parts.join(', ')})`;
+    return `polygon(evenodd, ${p.join(', ')})`;
   }
 
   function parseActiveMainKinds(mascotSpec, rigMod) {
@@ -262,13 +221,15 @@
     ctx.fillRect(54, 54, 4, 6);
   }
 
-  // Point 3 smart 3-tier floor-to-composer ascent: H<=115 high-arc hop | 115<H<=175 (or candle-blocked) parkour wall-kick | H>175 or bonked -> climb composer wall!
+  const { abs, max, min, round: rnd } = Math;
+  const cl = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const walkTo = (pet, S, x, now) => { pet.state = S.WALK_LEDGE; pet.walkTargetX = x; pet.mirror = x < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; };
+
   function stepFloorComposerAscent(pet, t, phy, sm, now, opts = {}) {
     const c = t?.composerLedge;
     if (!pet || !c || !phy) return false;
-    const S = phy.STATES, abs = Math.abs, max = Math.max, min = Math.min, rnd = Math.round, cl = (v, a, b) => (v < a ? a : v > b ? b : v);
-    const rec = Boolean(opts.recall), cr = t.composerRect, L = cr ? cr.left : c.x1, R = cr ? cr.right : c.x2, inL = pet.x < L, inR = pet.x > R;
-    const walk = (x) => { pet.state = S.WALK_LEDGE; pet.walkTargetX = x; pet.mirror = x < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; };
+    const S = phy.STATES, rec = Boolean(opts.recall), cr = t.composerRect, L = cr ? cr.left : c.x1, R = cr ? cr.right : c.x2, inL = pet.x < L, inR = pet.x > R;
+    const walk = (x) => walkTo(pet, S, x, now);
     const safeX = (x) => (sm?.avoidHabitatX ? sm.avoidHabitatX(x, c, t, 1) : x);
     if (inL || inR) {
       const side = inL ? 'left' : 'right', H = max(0, pet.y - c.y);
@@ -285,7 +246,7 @@
           return true;
         }
         if (abs(pet.x - attX) > 16) { pet.sym = 'spark'; pet.symUntil = now + 700; return walk(attX); }
-        const w = { id: `comp-wall-${side}`, side: wSide, x: wX, y1: 40, y2: (t.winH || 900) - 4, compClimb: !useDivWall, fromRight: inR };
+        const w = { id: `comp-wall-${side}`, side: wSide, x: wX, y1: useDivWall ? 40 : max(40, c.y - 24), y2: (t.winH || 900) - 4, compClimb: !useDivWall, fromRight: inR };
         if (pet.recallWallPlan) pet.recallWallPlan.stage = 'climb_wall';
         pet.crossPlan = null; phy.startWallClimb(pet, w, pet.y, now, { dir: -1 });
         pet.climbUntil = now + 8000; pet.sym = 'spark'; pet.symUntil = now + 800;
@@ -324,10 +285,10 @@
   function stepCrossPanePlan(pet, t, phy, pm, sm, now) {
     const pl = pet?.crossPlan;
     if (!pl || !t || !phy || !pm || pet.recalled) return false;
-    const S = phy.STATES, abs = Math.abs, max = Math.max, rnd = Math.round, cl = (v, a, b) => (v < a ? a : v > b ? b : v);
+    const S = phy.STATES;
     if (now > pl.until || pet.state === S.DRAG) { pet.crossPlan = null; return false; }
     if (pet.state !== S.IDLE) return false;
-    const walk = (x) => { pet.state = S.WALK_LEDGE; pet.walkTargetX = x; pet.mirror = x < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; };
+    const walk = (x) => walkTo(pet, S, x, now);
     const cp = pet.ledge?.kind === 'floor' ? pm.paneIdAtX(t.panes, pet.x) : (pet.ledge?.paneId || pet.paneId || pm.paneIdAtX(t.panes, pet.x));
     const div = (t.dividers || []).find((d) => d.id === pl.divId) || pm.findDividerBetween?.(t.dividers, cp, pl.targetPane);
     if (!div && cp !== pl.targetPane) { pet.crossPlan = null; return false; }

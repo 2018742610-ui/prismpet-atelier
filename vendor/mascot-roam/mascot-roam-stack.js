@@ -47,42 +47,15 @@
   }
 
   function segmentHitComposerFace(x0, y0, x1, y1, L, R, T, B, allowBottom) {
-    const dx = x1 - x0;
-    const dy = y1 - y0;
-    let tx0 = -Infinity, tx1 = Infinity;
-    if (dx === 0) {
-      if (x0 <= L || x0 >= R) return null;
-    } else {
-      const a = (L - x0) / dx;
-      const b = (R - x0) / dx;
-      tx0 = min(a, b);
-      tx1 = max(a, b);
-    }
-    let ty0 = -Infinity, ty1 = Infinity;
-    if (dy === 0) {
-      if (y0 <= T || y0 >= B) return null;
-    } else {
-      const a = (T - y0) / dy;
-      const b = (B - y0) / dy;
-      ty0 = min(a, b);
-      ty1 = max(a, b);
-    }
-    const tEnter = max(tx0, ty0);
-    const tExit = min(tx1, ty1);
-    if (tExit <= max(0, tEnter) || tEnter > 1) return null;
-    if (tEnter >= 0) {
-      if (tx0 >= ty0) return dx > 0 ? 'left' : 'right';
-      return dy > 0 ? 'top' : (allowBottom ? 'bottom' : 'top');
-    }
-    const dTop = abs(y1 - T);
-    const dLeft = abs(x1 - L);
-    const dRight = abs(R - x1);
-    const dBot = allowBottom ? abs(B - y1) : Infinity;
-    const best = min(dTop, dLeft, dRight, dBot);
-    if (best === dTop) return 'top';
-    if (best === dLeft) return 'left';
-    if (best === dRight) return 'right';
-    return 'bottom';
+    const dx = x1 - x0, dy = y1 - y0;
+    let tx0 = -Infinity, tx1 = Infinity, ty0 = -Infinity, ty1 = Infinity;
+    if (dx === 0) { if (x0 <= L || x0 >= R) return null; } else { const a = (L - x0) / dx, b = (R - x0) / dx; tx0 = min(a, b); tx1 = max(a, b); }
+    if (dy === 0) { if (y0 <= T || y0 >= B) return null; } else { const a = (T - y0) / dy, b = (B - y0) / dy; ty0 = min(a, b); ty1 = max(a, b); }
+    const tE = max(tx0, ty0), tX = min(tx1, ty1);
+    if (tX <= max(0, tE) || tE > 1) return null;
+    if (tE >= 0) return tx0 >= ty0 ? (dx > 0 ? 'left' : 'right') : (dy > 0 ? 'top' : (allowBottom ? 'bottom' : 'top'));
+    const dT = abs(y1 - T), dL = abs(x1 - L), dR = abs(R - x1), dB = allowBottom ? abs(B - y1) : Infinity, m = min(dT, dL, dR, dB);
+    return m === dT ? 'top' : m === dL ? 'left' : m === dR ? 'right' : 'bottom';
   }
 
   function roundedBoxMetrics(cr, sc, terrain) {
@@ -306,48 +279,29 @@
    */
   function releaseCompressedDrag(pet, terrain, physics, now) {
     const press = pet?.dragPress;
-    if (pet) {
-      pet.dragLockSide = null;
-      pet.dragPress = null;
-      pet.dragElasticUntil = 0;
-      pet.jellyAngle = null;
-      pet.jellyN = 1;
-      pet.jellyT = 1;
-      pet.jellyLean = 0;
-    }
+    if (pet) Object.assign(pet, { dragLockSide: null, dragPress: null, dragElasticUntil: 0, jellyAngle: null, jellyN: 1, jellyT: 1, jellyLean: 0 });
     if (!press || !physics || !terrain?.composerRect || press.pen < 0.06) return false;
-    const tNow = now || Date.now();
-    const cr = terrain.composerRect;
-    const sc = clamp(Number(pet.scale) || 1, 0.55, 1.15);
-    const pen = clamp(press.pen, 0.06, 1);
-    const side = press.side;
-    const str = clamp(0.36 + 0.48 * pen, 0.36, 0.84);
-    const dur = round(420 + 380 * pen);
-    const cycles = +(2.4 + 2.2 * pen).toFixed(2);
-    const extraBounces = pen >= 0.78 ? 3 : pen >= 0.42 ? 2 : 1;
-    const normX = Number.isFinite(press.nx) ? press.nx : (side === 'left' ? -1 : side === 'right' ? 1 : 0);
-    const normY = Number.isFinite(press.ny) ? press.ny : (side === 'top' ? -1 : side === 'bottom' ? 1 : 0);
-    const angle = Number.isFinite(press.angle) ? press.angle : atan2(normY, normX);
-
-    pet.jellySx = 1; pet.jellySy = 1; pet.jellySkew = 0; pet.rot = 0;
-    pet.ledge = null; pet.wall = null; pet.inViewport = false;
-    if ((side === 'left' || side === 'right') && abs(normY) < 0.45) {
-      const chatBounds = resolveChatBounds(terrain);
-      const minFitGap = round(48 * sc);
-      const gap = side === 'left' ? cr.left - chatBounds.left : chatBounds.right - cr.right;
-      if (gap < minFitGap) return startGapWedge(pet, side, cr, chatBounds, terrain, tNow);
+    const tNow = now || Date.now(), cr = terrain.composerRect, sc = clamp(Number(pet.scale) || 1, 0.55, 1.15);
+    const pen = clamp(press.pen, 0.06, 1), side = press.side, str = clamp(0.36 + 0.48 * pen, 0.36, 0.84);
+    const dur = round(420 + 380 * pen), cycles = +(2.4 + 2.2 * pen).toFixed(2), extra = pen >= 0.78 ? 3 : pen >= 0.42 ? 2 : 1;
+    const nx = Number.isFinite(press.nx) ? press.nx : (side === 'left' ? -1 : side === 'right' ? 1 : 0);
+    const ny = Number.isFinite(press.ny) ? press.ny : (side === 'top' ? -1 : side === 'bottom' ? 1 : 0);
+    const angle = Number.isFinite(press.angle) ? press.angle : atan2(ny, nx);
+    Object.assign(pet, { jellySx: 1, jellySy: 1, jellySkew: 0, rot: 0, ledge: null, wall: null, inViewport: false });
+    if ((side === 'left' || side === 'right') && abs(ny) < 0.45) {
+      const cb = resolveChatBounds(terrain), gap = side === 'left' ? cr.left - cb.left : cb.right - cr.right;
+      if (gap < round(48 * sc)) return startGapWedge(pet, side, cr, cb, terrain, tNow);
     }
-
-    const launchSpeed = round(125 + 145 * pen);
-    pet.x += normX * 2; pet.y += normY * 2;
-    pet.state = physics.STATES.TOSS_BALLISTIC;
-    pet.vx = round(normX * launchSpeed + (abs(normX) < 0.35 ? clamp((pet.vx || 0) * 0.35, -130, 130) : 0));
-    pet.vy = round(normY * launchSpeed + (abs(normY) < 0.35 ? -round(70 + 80 * pen) : 0));
-    pet.recoilBounces = extraBounces; pet.recoilStrength = pen; pet.recoilSettle = 0;
-    pet.jellyPop = { startAt: tNow, dur, axis: abs(normY) >= abs(normX) ? 'h' : 'v', dir: normX < 0 ? -1 : 1, strength: str, mode: 'recoil', angle, cycles };
-    pet.pose = normY <= -0.5 ? 'happy' : 'wow'; pet.poseUntil = tNow + 780;
-    pet.sym = 'spark'; pet.symUntil = tNow + 800;
-    pet.stateChangedAt = tNow; pet.lastActivityAt = tNow;
+    const spd = round(125 + 145 * pen);
+    pet.x += nx * 2; pet.y += ny * 2;
+    Object.assign(pet, {
+      state: physics.STATES.TOSS_BALLISTIC,
+      vx: round(nx * spd + (abs(nx) < 0.35 ? clamp((pet.vx || 0) * 0.35, -130, 130) : 0)),
+      vy: round(ny * spd + (abs(ny) < 0.35 ? -round(70 + 80 * pen) : 0)),
+      recoilBounces: extra, recoilStrength: pen, recoilSettle: 0,
+      jellyPop: { startAt: tNow, dur, axis: abs(ny) >= abs(nx) ? 'h' : 'v', dir: nx < 0 ? -1 : 1, strength: str, mode: 'recoil', angle, cycles },
+      pose: ny <= -0.5 ? 'happy' : 'wow', poseUntil: tNow + 780, sym: 'spark', symUntil: tNow + 800, stateChangedAt: tNow, lastActivityAt: tNow,
+    });
     return true;
   }
 
@@ -382,39 +336,10 @@
     if (!pet || !cr) return false;
     const sc = clamp(Number(pet.scale) || 1, 0.55, 1.15);
     const gap = side === 'left' ? max(4, cr.left - chatBounds.left) : max(4, chatBounds.right - cr.right);
-    const seamX = side === 'left'
-      ? clamp((chatBounds.left + cr.left) * 0.5, chatBounds.left + 6, cr.left - 6)
-      : clamp((cr.right + chatBounds.right) * 0.5, cr.right + 6, chatBounds.right - 6);
+    const seamX = side === 'left' ? clamp((chatBounds.left + cr.left) * 0.5, chatBounds.left + 6, cr.left - 6) : clamp((cr.right + chatBounds.right) * 0.5, cr.right + 6, chatBounds.right - 6);
     const wedgeY = clamp(pet.y, cr.top + 22, cr.bottom - 10);
-    const comp = terrain?.composerLedge || null;
-
-    pet.state = 'WEDGE_GAP';
-    pet.ledge = null;
-    pet.wall = null;
-    pet.jump = null;
-    pet.routeQueue = [];
-    pet.stackedOn = null;
-    pet.stackUntil = 0;
-    pet.inViewport = false;
-    pet.vx = 0;
-    pet.vy = 0;
-    pet.x = seamX;
-    pet.y = wedgeY;
-    pet.pose = 'worry';
-    pet.poseUntil = now + 620;
-    pet.sym = 'sweat';
-    pet.symUntil = now + 620;
-    pet.stateChangedAt = now;
-    pet.lastActivityAt = now;
-    pet.wedge = {
-      startAt: now,
-      dur: 540,
-      side,
-      seamX,
-      wedgeY,
-      squishX: clamp(gap / (46 * sc), 0.36, 0.56),
-      targetLedge: comp,
-    };
+    Object.assign(pet, { state: 'WEDGE_GAP', ledge: null, wall: null, jump: null, routeQueue: [], stackedOn: null, stackUntil: 0, inViewport: false, vx: 0, vy: 0, x: seamX, y: wedgeY, pose: 'worry', poseUntil: now + 620, sym: 'sweat', symUntil: now + 620, stateChangedAt: now, lastActivityAt: now });
+    pet.wedge = { startAt: now, dur: 540, side, seamX, wedgeY, squishX: clamp(gap / (46 * sc), 0.36, 0.56), targetLedge: terrain?.composerLedge || null };
     return true;
   }
 
@@ -424,50 +349,23 @@
    */
   function stepGapWedge(pet, now, physics, terrain) {
     const w = pet?.wedge;
-    if (!w) {
-      pet.jellySx = 1; pet.jellySy = 1; pet.jellySkew = 0; pet.rot = 0;
-      if (pet && physics) pet.state = physics.STATES.IDLE;
-      return;
-    }
+    if (!w) { pet.jellySx = pet.jellySy = 1; pet.jellySkew = pet.rot = 0; if (pet && physics) pet.state = physics.STATES.IDLE; return; }
     const t = clamp((now - w.startAt) / w.dur, 0, 1);
     if (t < 1) {
-      const wiggle = sin(t * 28);
-      pet.x = w.seamX + wiggle * 1.4;
-      pet.y = w.wedgeY + sin(t * 22) * 2.4;
-      pet.jellySx = w.squishX + 0.04 * abs(wiggle);
-      pet.jellySy = 1.32 + 0.08 * sin(t * 24);
-      pet.jellySkew = (w.side === 'left' ? 1 : -1) * 5 * wiggle;
-      pet.rot = wiggle * 7;
-      pet.pose = 'worry';
-      pet.sym = 'sweat';
+      const wg = sin(t * 28);
+      pet.x = w.seamX + wg * 1.4; pet.y = w.wedgeY + sin(t * 22) * 2.4;
+      pet.jellySx = w.squishX + 0.04 * abs(wg); pet.jellySy = 1.32 + 0.08 * sin(t * 24);
+      pet.jellySkew = (w.side === 'left' ? 1 : -1) * 5 * wg; pet.rot = wg * 7; pet.pose = 'worry'; pet.sym = 'sweat';
       return;
     }
-
-    // Pop out ("啵！") straight up onto the composer roof with elastic spring overshoot + spark!
-    pet.wedge = null;
-    pet.jellySx = 1;
-    pet.jellySy = 1;
-    pet.jellySkew = 0;
-    pet.rot = 0;
-    pet.jellyPop = { startAt: now, dur: 380, axis: 'h', dir: -1, strength: 1.15 };
-    pet.sym = 'spark';
-    pet.symUntil = now + 820;
-
+    pet.wedge = null; pet.jellySx = pet.jellySy = 1; pet.jellySkew = pet.rot = 0;
+    pet.jellyPop = { startAt: now, dur: 380, axis: 'h', dir: -1, strength: 1.15 }; pet.sym = 'spark'; pet.symUntil = now + 820;
     const comp = terrain?.composerLedge || w.targetLedge;
     if (comp && physics) {
-      const { lo, hi } = physics.ledgeBoundsX(comp, pet.scale);
-      const tx = avoidHabitatX(w.side === 'left' ? min(hi, lo + 18) : max(lo, hi - 18), comp, terrain, pet.scale);
-      const needApex = terrain?.habitatRect && w.side === 'right' ? max(38, round((comp.y - terrain.habitatRect.top) + 22)) : 0;
-      physics.startJumpToLedge(pet, comp, tx, now, {
-        durationMs: 360,
-        minApex: needApex,
-        onLandPose: 'happy',
-        onLandSym: 'spark',
-        onLandDur: 950,
-      });
-    } else if (physics) {
-      pet.state = physics.STATES.IDLE;
-    }
+      const { lo, hi } = physics.ledgeBoundsX(comp, pet.scale), tx = avoidHabitatX(w.side === 'left' ? min(hi, lo + 18) : max(lo, hi - 18), comp, terrain, pet.scale);
+      const ap = terrain?.habitatRect && w.side === 'right' ? max(38, round((comp.y - terrain.habitatRect.top) + 22)) : 0;
+      physics.startJumpToLedge(pet, comp, tx, now, { durationMs: 360, minApex: ap, onLandPose: 'happy', onLandSym: 'spark', onLandDur: 950 });
+    } else if (physics) pet.state = physics.STATES.IDLE;
   }
 
   function avoidHabitatX(x, ledge, terrain, scale) {
@@ -628,48 +526,28 @@
       return startGapWedge(pet, side, cr, chatBounds, terrain, tNow);
     }
 
-    // Wide gap fits pet comfortably -> flat-face jelly bonk + elastic bounce -> drops naturally to floor!
     pet.x = hitLeft ? cr.left - padX - 1 : cr.right + padX + 1;
     pet.jellyPop = { startAt: tNow, dur: 340, axis: 'v', dir: hitLeft ? -1 : 1, strength: 1.05 };
-    pet.sym = 'bang';
-    pet.symUntil = tNow + 760;
-    pet.pose = 'wow';
-    pet.poseUntil = tNow + 760;
-
+    pet.sym = 'bang'; pet.symUntil = tNow + 760; pet.pose = 'wow'; pet.poseUntil = tNow + 760;
     if (pet.state === S.TOSS_BALLISTIC || pet.state === S.FALL_GLIDE || pet.state === S.JUMP_ARC) {
-      const bounceSpeed = clamp(abs(pet.vx) * 0.52, 72, 210);
-      const bounceVx = hitLeft ? -bounceSpeed : bounceSpeed;
-      physics.startGentleFall(pet, tNow, { vx: bounceVx, vy: -90, pose: 'wow', sym: 'bang' });
-    } else if (pet.ledge && pet.ledge.kind === 'floor') {
-      // Walking on floor into composer side -> bounce back gently along floor!
-      pet.state = S.IDLE;
-      pet.vx = 0;
-      pet.mirror = !hitLeft;
-    } else {
-      physics.startGentleFall(pet, tNow, { vx: hitLeft ? -85 : 85, vy: -75, pose: 'wow', sym: 'bang' });
-    }
+      const bs = clamp(abs(pet.vx) * 0.52, 72, 210);
+      physics.startGentleFall(pet, tNow, { vx: hitLeft ? -bs : bs, vy: -90, pose: 'wow', sym: 'bang' });
+    } else if (pet.ledge?.kind === 'floor') { pet.state = S.IDLE; pet.vx = 0; pet.mirror = !hitLeft; }
+    else physics.startGentleFall(pet, tNow, { vx: hitLeft ? -85 : 85, vy: -75, pose: 'wow', sym: 'bang' });
     return true;
   }
 
   function dismountRidersOf(holder, allPets, terrain, physics, now) {
     if (!holder || !Array.isArray(allPets) || !physics) return;
-    for (let i = 0; i < allPets.length; i++) {
-      const r = allPets[i];
+    for (const r of allPets) {
       if (!r || r.stackedOn !== holder.id) continue;
-      r.stackedOn = null;
-      r.stackUntil = 0;
+      r.stackedOn = null; r.stackUntil = 0;
       if (holder.ledge && r.state !== physics.STATES.DRAG) {
         const { lo, hi } = physics.ledgeBoundsX(holder.ledge, r.scale);
-        const side = r.x <= (lo + hi) * 0.5 ? 28 : -28;
-        r.ledge = holder.ledge;
-        r.inViewport = Boolean(holder.ledge.inViewport);
-        r.x = clamp(holder.x + side, lo, hi);
-        r.y = holder.ledge.y;
-        r.state = physics.STATES.IDLE;
+        r.ledge = holder.ledge; r.inViewport = Boolean(holder.ledge.inViewport);
+        r.x = clamp(holder.x + (r.x <= (lo + hi) * 0.5 ? 28 : -28), lo, hi); r.y = holder.ledge.y; r.state = physics.STATES.IDLE;
         syncPetScrollCoords(r, terrain);
-      } else if (r.state !== physics.STATES.DRAG) {
-        physics.startGentleFall(r, now, { vx: (random() - 0.5) * 60, vy: 22, pose: 'balance' });
-      }
+      } else if (r.state !== physics.STATES.DRAG) physics.startGentleFall(r, now, { vx: (random() - 0.5) * 60, vy: 22, pose: 'balance' });
     }
   }
 
@@ -694,11 +572,13 @@
       if (!holder || !isStationary(holder) || !isStationary(rider) || holder.stackedOn) {
         rider.stackedOn = null;
         rider.stackUntil = 0;
-        if (holder && holder.ledge && rider.state !== S.DRAG && rider.state !== S.JUMP_ARC) {
+        if (holder && holder.ledge && isStationary(holder) && rider.state !== S.DRAG && rider.state !== S.JUMP_ARC) {
           rider.ledge = holder.ledge;
           rider.inViewport = Boolean(holder.ledge.inViewport);
           rider.y = holder.ledge.y;
           syncPetScrollCoords(rider, terrain);
+        } else if (rider.state !== S.DRAG && rider.state !== S.JUMP_ARC && rider.state !== S.FALL_GLIDE && rider.state !== S.TOSS_BALLISTIC) {
+          physics.startGentleFall(rider, now, { vx: (random() - 0.5) * 50, vy: 22, pose: 'balance' });
         }
         continue;
       }

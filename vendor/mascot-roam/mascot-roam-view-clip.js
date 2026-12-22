@@ -162,53 +162,20 @@
    * - 'hidden-view': Settings / Plugins / Automations / non-chat page with neither chat viewport nor composer
    */
   function detectViewContext(doc, win, terrain) {
-    const pathname = String(win?.location?.pathname || '');
-    const settingsEl = findVisibleSettingsModal(doc, win);
-    if (settingsEl) {
-      return {
-        mode: 'page',
-        convKey: `settings:${tokenOf(settingsEl)}`,
-        pathname,
-        hasVisibleVp: false,
-        hasVisibleComposer: false,
-        inOverview: false,
-        inSettingsModal: true,
-        composerWidth: 0,
-      };
-    }
+    const pathname = String(win?.location?.pathname || ''), settingsEl = findVisibleSettingsModal(doc, win);
+    if (settingsEl) return { mode: 'page', convKey: `settings:${tokenOf(settingsEl)}`, pathname, hasVisibleVp: false, hasVisibleComposer: false, inOverview: false, inSettingsModal: true, composerWidth: 0 };
     const overviewEl = findVisibleOverviewPanel(doc, win);
     let convEl = null;
-    if (!overviewEl) {
-      try {
-        const c = doc?.querySelector?.(CONV_VIEW_SEL);
-        if (isElVisible(c, win, 200, 160)) convEl = c;
-      } catch {}
-    }
-    const liveVp = (terrain?.viewportEl && isElVisible(terrain.viewportEl, win, 180, 120))
-      ? terrain.viewportEl
-      : doc?.querySelector?.('[data-testid="autoscroll-viewport"]');
+    if (!overviewEl) { try { const c = doc?.querySelector?.(CONV_VIEW_SEL); if (isElVisible(c, win, 200, 160)) convEl = c; } catch {} }
+    const liveVp = terrain?.viewportEl && isElVisible(terrain.viewportEl, win, 180, 120) ? terrain.viewportEl : doc?.querySelector?.('[data-testid="autoscroll-viewport"]');
     const hasVisibleVp = Boolean(!overviewEl && liveVp && isElVisible(liveVp, win, 180, 120));
     const liveComp = findActiveComposer(doc, win, overviewEl);
     const compRect = liveComp?.rect || (terrain?.composerLedge?.anchorEl && isElVisible(terrain.composerLedge.anchorEl, win, 100, 24) ? safeRect(terrain.composerLedge.anchorEl) : null);
     const hasVisibleComposer = Boolean(compRect && compRect.width >= 100 && compRect.height >= 24);
-
     const mode = hasVisibleVp ? 'chat' : hasVisibleComposer ? 'composer-only' : 'page';
-    const cid = convEl?.getAttribute?.('data-cascade-id') || '';
-    const mainPaneEl = (terrain?.panes || []).find((p) => p && p.id === 'chat')?.el || null;
-    const convKey = mode === 'chat'
-      ? `chat:${pathname}:${cid}:${tokenOf(convEl || terrain?.viewportEl)}`
-      : `${mode}:${pathname}:${tokenOf(overviewEl || liveComp?.el || terrain?.composerLedge?.anchorEl || mainPaneEl?.firstElementChild || mainPaneEl)}`;
-
-    return {
-      mode,
-      convKey,
-      pathname,
-      hasVisibleVp,
-      hasVisibleComposer,
-      inOverview: Boolean(overviewEl),
-      inSettingsModal: false,
-      composerWidth: compRect ? round1(compRect.width) : 0,
-    };
+    const cid = convEl?.getAttribute?.('data-cascade-id') || '', mp = (terrain?.panes || []).find((p) => p?.id === 'chat')?.el || null;
+    const convKey = mode === 'chat' ? `chat:${pathname}:${cid}:${tokenOf(convEl || terrain?.viewportEl)}` : `${mode}:${pathname}:${tokenOf(overviewEl || liveComp?.el || terrain?.composerLedge?.anchorEl || mp?.firstElementChild || mp)}`;
+    return { mode, convKey, pathname, hasVisibleVp, hasVisibleComposer, inOverview: Boolean(overviewEl), inSettingsModal: false, composerWidth: compRect ? round1(compRect.width) : 0 };
   }
 
   /**
@@ -233,60 +200,18 @@
 
     for (let i = 0; i < pets.length; i++) {
       const p = pets[i];
-      p.routeQueue = []; p.jump = null; p.wall = null;
-      p.imagePhoto = null; p.imageSwim = null; p.imagePeek = null; p.inImageFrameId = null; p.wantImageSwim = null; p.swimBubblesUntil = 0; p.photoFlashUntil = 0;
-      p.inViewport = false;
-      p.offscreenAt = 0;
-      p.deepFadeAt = 0;
-      p.clipEvacAt = 0;
-      p.viewDocked = isNarrowMode;
-      p.ledge = comp;
-      p.state = physics.STATES.IDLE;
-      p.targetScale = desiredScale;
-      p.scale = desiredScale;
-      p.vx = 0;
-      p.vy = 0;
-      p.rot = 0;
-      p.lastActivityAt = now;
-      p.stateChangedAt = now;
-
+      Object.assign(p, { routeQueue: [], jump: null, wall: null, imagePhoto: null, imageSwim: null, imagePeek: null, inImageFrameId: null, wantImageSwim: null, swimBubblesUntil: 0, photoFlashUntil: 0, inViewport: false, offscreenAt: 0, deepFadeAt: 0, clipEvacAt: 0, viewDocked: isNarrowMode, ledge: comp, state: physics.STATES.IDLE, targetScale: desiredScale, scale: desiredScale, vx: 0, vy: 0, rot: 0, lastActivityAt: now, stateChangedAt: now });
       if (needStack) {
-        const colIdx = Math.floor(i / 2);
-        const rowIdx = i % 2;
-        const frac = cols === 1 ? 0.5 : colIdx / (cols - 1);
-        const colX = clamp(lo + frac * usable, lo, hi);
-        if (rowIdx === 0) {
-          p.stackedOn = null;
-          p.stackUntil = 0;
-          p.x = colX;
-          p.y = comp.y;
-        } else {
-          const holder = pets[i - 1];
-          p.stackedOn = holder.id;
-          p.stackUntil = isNarrowMode ? 0 : now + 12000;
-          p.x = holder.x;
-          p.y = holder.y - headH;
-        }
+        const colX = clamp(lo + (cols === 1 ? 0.5 : Math.floor(i / 2) / (cols - 1)) * usable, lo, hi);
+        if (i % 2 === 0) { p.stackedOn = null; p.stackUntil = 0; p.x = colX; p.y = comp.y; }
+        else { const h = pets[i - 1]; p.stackedOn = h.id; p.stackUntil = isNarrowMode ? 0 : now + 12000; p.x = h.x; p.y = h.y - headH; }
       } else {
-        p.stackedOn = null;
-        p.stackUntil = 0;
-        if (isNarrowMode) {
-          const frac = pets.length === 1 ? 0.5 : (i + 0.5) / pets.length;
-          p.x = clamp(lo + frac * usable, lo, hi);
-        } else {
-          const gap = pets.length > 1 ? min(round(48 * desiredScale), Math.floor(usable / (pets.length - 1))) : 48;
-          p.x = clamp(hi - (pets.length - 1 - i) * gap, lo, hi);
-        }
+        p.stackedOn = null; p.stackUntil = 0;
+        const gap = pets.length > 1 ? min(round(48 * desiredScale), Math.floor(usable / (pets.length - 1))) : 48;
+        p.x = isNarrowMode ? clamp(lo + (pets.length === 1 ? 0.5 : (i + 0.5) / pets.length) * usable, lo, hi) : clamp(hi - (pets.length - 1 - i) * gap, lo, hi);
         p.y = comp.y;
       }
-
-      if (opts.greet) {
-        p.pose = 'gaze';
-        p.poseUntil = now + 950;
-        p.sym = i === 0 ? 'spark' : null;
-        p.symUntil = i === 0 ? now + 950 : 0;
-        p.sqW = 1; p.sqH = -1; p.sqUntil = now + 130;
-      }
+      if (opts.greet) { p.pose = 'gaze'; p.poseUntil = now + 950; p.sym = i === 0 ? 'spark' : null; p.symUntil = i === 0 ? now + 950 : 0; p.sqW = 1; p.sqH = -1; p.sqUntil = now + 130; }
       p.nextDecisionAt = isNarrowMode ? now + 60000 : now + 4200 + i * 2400;
     }
     return true;
@@ -593,101 +518,45 @@
     }
   }
 
-  /**
-   * Auto-evacuates a pet that is being pushed under a sticky header / nested scroll top clip ("总流程完成情况")
-   * or sitting in a deeply faded edge zone (alpha < 0.25), hopping gracefully to a clear visible ledge.
-   */
   function maybeEvacuateClippedPet(pet, fx, terrain, physics, now) {
     if (!pet || !fx || !terrain || !physics) return false;
     const S = physics.STATES;
-    if (pet.recalled || pet.viewDocked || pet.stackedOn) return false;
-    if (pet.state !== S.IDLE && pet.state !== S.SLEEP_ON_LINE) return false;
-
-    const needClipEvac = Boolean(fx.nearTopClip || fx.nearBottomClip || fx.clippedOut);
-    const needFadeEvac = !needClipEvac && fx.footAlpha < 0.25;
-
-    if (!needClipEvac && !needFadeEvac) {
-      pet.clipEvacAt = 0;
-      pet.deepFadeAt = 0;
-      return false;
-    }
-
-    if (needClipEvac) {
-      if (!pet.clipEvacAt) { pet.clipEvacAt = now; return false; }
-      if (now - pet.clipEvacAt < 140) return false;
-    } else {
-      if (!pet.deepFadeAt) { pet.deepFadeAt = now; return false; }
-      if (now - pet.deepFadeAt < 420) return false;
-    }
-
-    pet.clipEvacAt = 0;
-    pet.deepFadeAt = 0;
-    pet.routeQueue = [];
-
-    // Pick a clear, non-nested visible ledge in the SAME pane within MAX_SINGLE_HOP_DX, or drop gently
-    const vp = terrain.vpRect;
-    const curPane = pet.ledge?.paneId || pet.paneId || 'chat';
-    const maxDx = Number(physics.MAX_SINGLE_HOP_DX) || 135;
+    if (pet.recalled || pet.viewDocked || pet.stackedOn || (pet.state !== S.IDLE && pet.state !== S.SLEEP_ON_LINE)) return false;
+    const needC = Boolean(fx.nearTopClip || fx.nearBottomClip || fx.clippedOut), needF = !needC && fx.footAlpha < 0.25;
+    if (!needC && !needF) { pet.clipEvacAt = pet.deepFadeAt = 0; return false; }
+    if (needC) { if (!pet.clipEvacAt) { pet.clipEvacAt = now; return false; } if (now - pet.clipEvacAt < 140) return false; }
+    else { if (!pet.deepFadeAt) { pet.deepFadeAt = now; return false; } if (now - pet.deepFadeAt < 420) return false; }
+    pet.clipEvacAt = pet.deepFadeAt = 0; pet.routeQueue = [];
+    const vp = terrain.vpRect, curP = pet.ledge?.paneId || pet.paneId || 'chat', maxDx = Number(physics.MAX_SINGLE_HOP_DX) || 135;
     const hGap = (l) => (pet.x < l.x1 ? l.x1 - pet.x : pet.x > l.x2 ? pet.x - l.x2 : 0);
-    const safeCandidates = (terrain.textLedges || []).filter((l) =>
-      l && l !== pet.ledge && !l.nestedScrollEl && (l.paneId || 'chat') === curPane &&
-      (!vp || curPane !== 'chat' || (l.y >= vp.top + 48 && l.y <= vp.bottom - 28)) &&
-      abs(l.y - pet.y) <= 150 && hGap(l) <= maxDx
-    );
-    const compOk = curPane === 'chat' && terrain.composerLedge && hGap(terrain.composerLedge) <= maxDx;
-    const target = safeCandidates.length
-      ? safeCandidates.reduce((best, cur) => (abs(cur.y - pet.y) < abs(best.y - pet.y) ? cur : best), safeCandidates[0])
-      : (compOk ? terrain.composerLedge : null);
-
-    const tx = target ? physics.pickRestX(target, pet.x, target.scale || 1, maxDx) : 0;
-    if (target && abs(tx - pet.x) <= maxDx + 10) {
-      physics.startJumpToLedge(pet, target, tx, now, {
-        durationMs: 320,
-        onLandPose: needClipEvac ? 'wow' : 'idle',
-        onLandSym: needClipEvac ? 'sweat' : null,
-        onLandDur: needClipEvac ? 750 : 0,
-      });
-    } else {
-      physics.startGentleFall(pet, now, { vx: 0, vy: 28, pose: 'balance', sym: 'sweat' });
-    }
+    const cands = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && !l.nestedScrollEl && (l.paneId || 'chat') === curP && (!vp || curP !== 'chat' || (l.y >= vp.top + 48 && l.y <= vp.bottom - 28)) && abs(l.y - pet.y) <= 150 && hGap(l) <= maxDx);
+    const compOk = curP === 'chat' && terrain.composerLedge && hGap(terrain.composerLedge) <= maxDx;
+    const tgt = cands.length ? cands.reduce((b, c) => (abs(c.y - pet.y) < abs(b.y - pet.y) ? c : b), cands[0]) : (compOk ? terrain.composerLedge : null);
+    const tx = tgt ? physics.pickRestX(tgt, pet.x, tgt.scale || 1, maxDx) : 0;
+    if (tgt && abs(tx - pet.x) <= maxDx + 10) physics.startJumpToLedge(pet, tgt, tx, now, { durationMs: 320, onLandPose: needC ? 'wow' : 'idle', onLandSym: needC ? 'sweat' : null, onLandDur: needC ? 750 : 0 });
+    else physics.startGentleFall(pet, now, { vx: 0, vy: 28, pose: 'balance', sym: 'sweat' });
     return true;
   }
 
-  /**
-   * Watches any nested inner scroll containers (e.g., detailed tool-call logs below sticky steps)
-   * currently hosting pets, invoking onScroll immediately on scroll frames for 0-lag clipping & tracking.
-   */
   function createNestedScrollWatcher(onScroll) {
     const active = new Map();
-    function sync(pets) {
+    const sync = (pets) => {
       const want = new Set();
-      if (Array.isArray(pets)) {
-        for (let i = 0; i < pets.length; i++) {
-          const el = pets[i]?.ledge?.nestedScrollEl;
-          if (el && el.isConnected !== false && typeof el.addEventListener === 'function') want.add(el);
-        }
-      }
-      for (const [el, cleanup] of active) {
-        if (!want.has(el)) { cleanup(); active.delete(el); }
-      }
+      for (const p of (pets || [])) { const el = p?.ledge?.nestedScrollEl; if (el && el.isConnected !== false && typeof el.addEventListener === 'function') want.add(el); }
+      for (const [el, fn] of active) if (!want.has(el)) { fn(); active.delete(el); }
       for (const el of want) {
         if (active.has(el)) continue;
-        const handler = () => { try { onScroll(el); } catch {} };
-        el.addEventListener('scroll', handler, { passive: true });
-        active.set(el, () => { try { el.removeEventListener('scroll', handler); } catch {} });
+        const h = () => { try { onScroll(el); } catch {} };
+        el.addEventListener('scroll', h, { passive: true });
+        active.set(el, () => { try { el.removeEventListener('scroll', h); } catch {} });
       }
-    }
-    function dispose() {
-      for (const [, cleanup] of active) cleanup();
-      active.clear();
-    }
-    return { sync, dispose };
+    };
+    return { sync, dispose() { for (const [, fn] of active) fn(); active.clear(); } };
   }
 
   function handleConversationSwitch(pets, terrain, physics, now) {
     if (!Array.isArray(pets) || !pets.length || !physics || !terrain) return false;
-    const S = physics.STATES, chatLedges = (terrain.ledges || []).filter((l) => l && (l.paneId || 'chat') === 'chat');
-    const cr = terrain.composerRect, comp = terrain.composerLedge;
+    const S = physics.STATES, cr = terrain.composerRect, comp = terrain.composerLedge;
     const sm = (typeof window !== 'undefined' && window.__agPrismMascotRoamStack) || globalThis.__agPrismMascotRoamStack;
     let popIdx = 0;
     for (let i = 0; i < pets.length; i++) {
@@ -695,8 +564,11 @@
       if (!p || p.state === S.DRAG || p.state === 'WEDGE_GAP' || p.state === 'SQUEEZE_DIVIDER') continue;
       p.viewDocked = false;
       const paneId = p.ledge?.paneId || p.paneId || 'chat';
-      if ((paneId === 'sidebar' || paneId === 'aux') && (!terrain.panes?.length || terrain.panes.some((pn) => pn?.id === paneId))) continue;
-      if (p.ledge?.kind === 'composer' && comp && p.x >= comp.x1 - 6 && p.x <= comp.x2 + 6) { p.ledge = comp; p.x = physics.clampOnLedge(comp, p.x, p.scale); p.y = comp.y; continue; }
+      if ((paneId === 'sidebar' || paneId === 'aux') && !terrain.inSettingsModal && (!terrain.panes?.length || terrain.panes.some((pn) => pn?.id === paneId))) continue;
+      if (p.ledge?.kind === 'composer') {
+        const cMatch = (terrain.ledges || []).find((l) => l && l.kind === 'composer' && p.x >= l.x1 - 6 && p.x <= l.x2 + 6) || (comp && p.x >= comp.x1 - 6 && p.x <= comp.x2 + 6 ? comp : null);
+        if (cMatch) { p.ledge = cMatch; p.x = physics.clampOnLedge(cMatch, p.x, p.scale); p.y = cMatch.y; continue; }
+      }
       if (p.ledge?.kind === 'floor' && terrain.floorLedge) {
         if (comp && cr && p.x >= cr.left - 14 && p.x <= cr.right + 14 && p.y > cr.top + 6) {
           if (sm?.popPetOntoComposer?.(p, terrain, physics, now, 40 + popIdx++ * 55)) continue;
@@ -710,29 +582,16 @@
         continue;
       }
       if (p.state === S.JUMP_ARC || p.state === S.RECALL_COMPOSER || p.state === S.FALL_GLIDE || p.state === S.TOSS_BALLISTIC) continue;
-      p.routeQueue = []; p.stackedOn = null; p.stackUntil = 0;
-      p.imagePhoto = null; p.imageSwim = null; p.imagePeek = null; p.inImageFrameId = null; p.wantImageSwim = null; p.swimBubblesUntil = 0; p.photoFlashUntil = 0;
-      let support = null, bestDy = Infinity;
-      for (let j = 0; j < chatLedges.length; j++) {
-        const l = chatLedges[j];
-        if (!l || l.kind === 'floor') continue;
-        const dy = abs(l.y - p.y);
-        if (dy > 10 || dy >= bestDy) continue;
-        const { lo, hi } = physics.ledgeBoundsX(l, l.scale || p.scale);
-        if (p.x >= lo - 6 && p.x <= hi + 6) { bestDy = dy; support = l; }
-      }
-      if (support) {
-        p.ledge = support; p.paneId = 'chat'; p.y = support.y;
-        p.x = physics.clampOnLedge(support, p.x, support.scale || p.scale);
-        p.inViewport = Boolean(support.inViewport);
-        if (p.inViewport) {
-          const sh = support.paneScrollEl || terrain.viewportEl;
-          const sr = support.paneScrollRect || terrain.vpRect;
-          if (sh && sr) { p.scrollX = p.x - sr.left + (Number(sh.scrollLeft) || 0); p.scrollY = p.y - sr.top + (Number(sh.scrollTop) || 0); }
-        }
+      Object.assign(p, { routeQueue: [], stackedOn: null, stackUntil: 0, imagePhoto: null, imageSwim: null, imagePeek: null, inImageFrameId: null, wantImageSwim: null, swimBubblesUntil: 0, photoFlashUntil: 0 });
+      const sup = physics.findLiveSupportLedge?.(p, terrain, paneId);
+      if (sup && sup.kind !== 'floor') {
+        p.ledge = sup; p.paneId = sup.paneId || paneId; p.y = sup.y; p.x = physics.clampOnLedge(sup, p.x, sup.scale || p.scale); p.inViewport = Boolean(sup.inViewport);
+        const sh = sup.paneScrollEl || terrain.viewportEl, sr = sup.paneScrollRect || terrain.vpRect;
+        if (p.inViewport && sh && sr) { p.scrollX = p.x - sr.left + (Number(sh.scrollLeft) || 0); p.scrollY = p.y - sr.top + (Number(sh.scrollTop) || 0); }
       } else {
         p.ledge = null; p.inViewport = false;
-        physics.startGentleFall(p, now, { vx: 0, vy: 24, pose: 'balance' });
+        if (physics.dropWithRiders) physics.dropWithRiders(p, pets, now);
+        else physics.startGentleFall(p, now, { vx: 0, vy: 24, pose: 'balance' });
       }
     }
     return true;

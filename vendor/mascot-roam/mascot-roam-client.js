@@ -7,23 +7,15 @@
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this, function (G) {
   'use strict';
 
-  const CANVAS_W = 96, CANVAS_H = 84, OX_GRID = 8, OY_GRID = 16, PX = 3, BASE_FOOT_Y = 78;
-
-  const FALLBACK_COLORS = { clawd: '#d97757', cat: '#947fd6', dragon: '#d7dfef', whale: '#4e6fff' };
+  const CANVAS_W = 96, CANVAS_H = 84, BASE_FOOT_Y = 78;
 
   function createMascotRoamClient(bootOpts = {}) {
     const win = bootOpts.window || bootOpts.win || (typeof window !== 'undefined' ? window : G);
     const doc = bootOpts.document || bootOpts.doc || win?.document || (typeof document !== 'undefined' ? document : null);
-    const stylesMod = win?.__agPrismMascotRoamStyles || globalThis.__agPrismMascotRoamStyles;
-    const viewClipMod = win?.__agPrismMascotRoamViewClip || globalThis.__agPrismMascotRoamViewClip;
-    const panesMod = win?.__agPrismMascotRoamPanes || globalThis.__agPrismMascotRoamPanes;
-    const terrainMod = win?.__agPrismMascotTerrain || globalThis.__agPrismMascotTerrain;
-    const stackMod = win?.__agPrismMascotRoamStack || globalThis.__agPrismMascotRoamStack;
-    const physicsMod = win?.__agPrismMascotRoamPhysics || globalThis.__agPrismMascotRoamPhysics;
-    const brainMod = win?.__agPrismMascotBrainDirector || globalThis.__agPrismMascotBrainDirector;
-    const eventsMod = win?.__agPrismMascotRoamEvents || globalThis.__agPrismMascotRoamEvents;
-    const actsMod = win?.__agPrismMascotRoamActs || globalThis.__agPrismMascotRoamActs;
-    const mediaMod = win?.__agPrismMascotRoamMedia || globalThis.__agPrismMascotRoamMedia;
+    const gm = (k) => (win && win[k]) || globalThis[k];
+    const stylesMod = gm('__agPrismMascotRoamStyles'), viewClipMod = gm('__agPrismMascotRoamViewClip'), panesMod = gm('__agPrismMascotRoamPanes');
+    const terrainMod = gm('__agPrismMascotTerrain'), stackMod = gm('__agPrismMascotRoamStack'), physicsMod = gm('__agPrismMascotRoamPhysics');
+    const brainMod = gm('__agPrismMascotBrainDirector'), eventsMod = gm('__agPrismMascotRoamEvents'), actsMod = gm('__agPrismMascotRoamActs'), mediaMod = gm('__agPrismMascotRoamMedia');
 
     if (!doc || !terrainMod || !physicsMod || !brainMod) return null;
 
@@ -66,6 +58,7 @@
 
     (doc.body || doc.documentElement)?.appendChild?.(stageEl);
 
+    const S = physicsMod.STATES;
     const rpcBridge = brainMod.createBrainRpcBridge(win);
     let terrain = terrainMod.scanTerrain(doc, win);
     let pets = [], petNodes = new Map(), recalledMode = false, selectingText = false, occluded = false, viewHidden = false, paused = false;
@@ -110,7 +103,13 @@
     function getArt() { return win?.__agPrismMascotArt || globalThis.__agPrismMascotArt || win?.__agDualMascotRig?.mascotArt || null; }
 
     function drawPetCanvas(pet, node) {
-      stylesMod?.drawPetCanvas?.(pet, node, { win, art: getArt(), tickIdx, idleState: physicsMod.STATES.IDLE, actsMod, mediaMod });
+      stylesMod?.drawPetCanvas?.(pet, node, { win, art: getArt(), tickIdx, idleState: S.IDLE, actsMod, mediaMod });
+    }
+    function rescanTerrain(rec, now) {
+      terrain = terrainMod.scanTerrain(doc, win);
+      syncVpClipBounds();
+      attachViewportScrollWatcher();
+      if (rec) physicsMod.reconcilePetsWithTerrain?.(pets, terrain, now || Date.now(), terrainMod.resolveAnchorPosition);
     }
 
     function createPetNode(pet) {
@@ -134,7 +133,7 @@
           pet.dragMoved = true;
           clearTimeout(petHoldTimer);
           stackMod?.dismountRidersOf?.(pet, pets, terrain, physicsMod, now);
-          pet.stackedOn = null; pet.stackUntil = 0; pet.state = physicsMod.STATES.DRAG;
+          pet.stackedOn = null; pet.stackUntil = 0; pet.state = S.DRAG;
           pet.ledge = null; pet.wall = null; pet.inViewport = false;
           pet.recalled = false; pet.recallTargetX = null; pet.recallSaluted = false;
           pet.recallGapTries = 0; pet.recallWallPlan = null; pet.crossPlan = null;
@@ -221,37 +220,19 @@
     }
 
     function syncRoster() {
-      const rigMod = win?.__agDualMascotRig || globalThis.__agDualMascotRig;
-      const desiredKinds = stylesMod?.parseActiveMainKinds ? stylesMod.parseActiveMainKinds(cfg.mascot, rigMod) : ['clawd', 'cat'];
-      const desiredSet = new Set(desiredKinds);
-
-      // Remove dropped pets
-      pets = pets.filter((p) => {
-        if (desiredSet.has(p.kind)) return true;
-        const node = petNodes.get(p.id);
-        node?.cleanup?.();
-        petNodes.delete(p.id);
-        return false;
-      });
-
-      const homeLedge = terrain.composerLedge || terrain.floorLedge;
-      const now = Date.now();
-      const rightEdge = homeLedge
-        ? (terrain.habitatRect ? Math.max(homeLedge.x1 + 24, Math.min(homeLedge.x2 - 18, terrain.habitatRect.left - 20)) : homeLedge.x2 - 26)
-        : 480;
-      const cozyGap = homeLedge && desiredKinds.length > 1
-        ? Math.min(48, Math.max(24, Math.floor(Math.max(0, rightEdge - (homeLedge.x1 + 18)) / (desiredKinds.length - 1))))
-        : 48;
-      for (let i = 0; i < desiredKinds.length; i++) {
-        const kind = desiredKinds[i];
-        if (pets.some((p) => p.kind === kind)) continue;
-        const startX = homeLedge ? Math.max(homeLedge.x1 + 18, rightEdge - (desiredKinds.length - 1 - i) * cozyGap) : 220 + i * 52;
-        const startY = homeLedge ? homeLedge.y : terrain.winH - 4;
-        const pet = physicsMod.createPetEntity(`roam-${kind}`, kind, startX, startY, { ledge: homeLedge, now });
+      const desired = stylesMod?.parseActiveMainKinds ? stylesMod.parseActiveMainKinds(cfg.mascot, gm('__agDualMascotRig')) : ['clawd', 'cat'];
+      const dSet = new Set(desired);
+      pets = pets.filter((p) => { if (dSet.has(p.kind)) return true; petNodes.get(p.id)?.cleanup?.(); petNodes.delete(p.id); return false; });
+      const h = terrain.composerLedge || terrain.floorLedge, now = Date.now();
+      const re = h ? (terrain.habitatRect ? Math.max(h.x1 + 24, Math.min(h.x2 - 18, terrain.habitatRect.left - 20)) : h.x2 - 26) : 480;
+      const gap = h && desired.length > 1 ? Math.min(48, Math.max(24, Math.floor(Math.max(0, re - (h.x1 + 18)) / (desired.length - 1)))) : 48;
+      for (let i = 0; i < desired.length; i++) {
+        const k = desired[i];
+        if (pets.some((p) => p.kind === k)) continue;
+        const pet = physicsMod.createPetEntity(`roam-${k}`, k, h ? Math.max(h.x1 + 18, re - (desired.length - 1 - i) * gap) : 220 + i * 52, h ? h.y : terrain.winH - 4, { ledge: h, now });
         pet.nextDecisionAt = now + 4800 + i * 3600;
         if (recalledMode) pet.recalled = true;
-        pets.push(pet);
-        petNodes.set(pet.id, createPetNode(pet));
+        pets.push(pet); petNodes.set(pet.id, createPetNode(pet));
       }
     }
 
@@ -289,23 +270,25 @@
       const overModal = Boolean(!occluded && (nextCtx.inSettingsModal || terrain?.inSettingsModal));
       if (overModal) stageEl.setAttribute('data-over-modal', '1'); else stageEl.removeAttribute('data-over-modal');
       const livePanes = panesMod?.detectPanesAndDividers?.(doc, win)?.panes || [];
-      const nextPaneSig = livePanes.map((p) => `${p.id}:${Math.round(p.rect.left / 8)}:${Math.round(p.rect.width / 8)}`).join('|');
+      const q2 = (el) => { const r = el?.getBoundingClientRect?.(); return r ? `${Math.round(r.left / 2)}:${Math.round(r.right / 2)}:${Math.round(r.top / 2)}` : '0'; };
+      const cSig = q2(doc.querySelector?.('[data-testid="agent-input-box"] .surface-composer-card, .surface-composer-card, [data-testid="agent-input-box"]'));
+      const sSig = q2(doc.querySelector?.('.settings-modal-container'));
+      const nextPaneSig = `${livePanes.map((p) => `${p.id}:${Math.round(p.rect.left / 8)}:${Math.round(p.rect.width / 8)}`).join('|')}|c=${cSig}|s=${sSig}`;
       const viewChanged = !lastViewCtx || lastViewCtx.mode !== nextCtx.mode || lastViewCtx.convKey !== nextCtx.convKey;
       const layoutChanged = Boolean(lastPaneSig && nextPaneSig && nextPaneSig !== lastPaneSig);
       if (viewChanged || layoutChanged) {
         for (let i = 0; i < pets.length; i++) if (pets[i].inViewport) stackMod?.screenFromScrollCoords?.(pets[i], terrain);
-        const oldPanes = prevPanes;
-        terrain = terrainMod.scanTerrain(doc, win);
-        syncVpClipBounds();
-        attachViewportScrollWatcher();
+        const oldPanes = prevPanes, tNow = Date.now();
+        rescanTerrain(false, tNow);
         if (viewChanged) {
           const freshCtx = viewClipMod.detectViewContext(doc, win, terrain);
-          const tr = viewClipMod.applyViewTransition(lastViewCtx, freshCtx, pets, terrain, physicsMod, stageEl, scrollLayerEl, Date.now());
+          const tr = viewClipMod.applyViewTransition(lastViewCtx, freshCtx, pets, terrain, physicsMod, stageEl, scrollLayerEl, tNow);
           viewHidden = tr.hidden;
           panePool?.setFlag?.('data-view-hidden', viewHidden);
           lastViewCtx = freshCtx;
-        } else if (layoutChanged && panesMod) {
-          panesMod.handlePaneLayoutChange(oldPanes, terrain.panes, terrain.dividers, pets, terrain, physicsMod, Date.now());
+        } else if (layoutChanged) {
+          panesMod?.handlePaneLayoutChange?.(oldPanes, terrain.panes, terrain.dividers, pets, terrain, physicsMod, tNow);
+          physicsMod.reconcilePetsWithTerrain?.(pets, terrain, tNow, terrainMod.resolveAnchorPosition);
         }
         prevPanes = terrain.panes || [];
         lastPaneSig = nextPaneSig;
@@ -342,9 +325,7 @@
     function triggerSemanticReaction(triggerKind) {
       if (destroyed || recalledMode || cfg.mascotBrain === 'off' || !pets.length) return;
       const now = Date.now();
-      terrain = terrainMod.scanTerrain(doc, win);
-      syncVpClipBounds();
-      attachViewportScrollWatcher();
+      rescanTerrain(false, now);
 
       const turns = brainMod.extractRecentTurns(doc, 4);
       const ledges = (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat');
@@ -403,7 +384,7 @@
         const ledges = (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat');
         if (ledges.length && pets.length) {
           const campKind = eventsMod?.CAMP_TO_KIND?.[String(eventBridge?.getHostState?.()?.camp || '').toLowerCase()] || '';
-          const idleChat = pets.filter((p) => p.state === physicsMod.STATES.IDLE && (p.ledge?.paneId || p.paneId || 'chat') === 'chat' && !p.imagePhoto && !p.imageSwim);
+          const idleChat = pets.filter((p) => p.state === S.IDLE && (p.ledge?.paneId || p.paneId || 'chat') === 'chat' && !p.imagePhoto && !p.imageSwim);
           const chaser = idleChat.find((p) => p.kind !== campKind) || idleChat[0] || null;
           if (chaser) {
             const newest = ledges[ledges.length - 1];
@@ -463,7 +444,7 @@
     };
     on(doc, 'selectionchange', syncSelecting, { passive: true });
     on(doc, 'pointerup', () => setTimeout(() => { syncSelecting(); syncStageCutout(); }, 30), { passive: true });
-    on(doc, 'click', () => { syncStageCutout(); setTimeout(syncStageCutout, 45); }, { passive: true, capture: true });
+    on(doc, 'click', () => { syncStageCutout(); setTimeout(() => { if (!destroyed) { syncStageCutout(); syncWorkspaceOcclusion(); } }, 50); }, { passive: true, capture: true });
 
     // Recall shortcut (default Alt+Shift+M)
     on(win, 'keydown', (ev) => {
@@ -478,7 +459,7 @@
     });
 
     on(win, 'pointermove', (ev) => { cursor.x = ev.clientX; cursor.y = ev.clientY; cursor.movedAt = Date.now(); }, { passive: true });
-    on(win, 'resize', () => { if (!destroyed) { terrain = terrainMod.scanTerrain(doc, win); syncVpClipBounds(); syncWorkspaceOcclusion(); } }, { passive: true });
+    on(win, 'resize', () => { if (!destroyed) { rescanTerrain(true); syncWorkspaceOcclusion(); } }, { passive: true });
     on(win, 'popstate', () => { if (!destroyed) setTimeout(() => { if (!destroyed) syncWorkspaceOcclusion(); }, 60); }, { passive: true });
     on(win, 'hashchange', () => { if (!destroyed) syncWorkspaceOcclusion(); }, { passive: true });
     on(doc, 'visibilitychange', () => { paused = Boolean(doc.hidden); });
@@ -523,9 +504,7 @@
       const isActivelyScrolling = now - lastScrollActiveAt < 180;
       if (!isActivelyScrolling && now - lastTerrainAt >= 900) {
         lastTerrainAt = now;
-        terrain = terrainMod.scanTerrain(doc, win);
-        syncVpClipBounds();
-        attachViewportScrollWatcher();
+        rescanTerrain(true, now);
         checkChatActivity(now);
       }
 
@@ -545,15 +524,13 @@
         const pScrolling = panePool ? panePool.isPaneScrolling(pPaneId, now) : isActivelyScrolling;
         if (pet.imagePhoto || pet.imageSwim) {
           mediaMod?.stepPetMedia?.(pet, dtSec, terrain, physicsMod, cursor, now);
-        } else if (pScrolling && pet.inViewport && pLayer && (pet.state === physicsMod.STATES.IDLE || pet.state === physicsMod.STATES.SLEEP_ON_LINE || pet.state === physicsMod.STATES.WAKE_ON_SCROLL)) {
+        } else if (pScrolling && pet.inViewport && pLayer && (pet.state === S.IDLE || pet.state === S.SLEEP_ON_LINE || pet.state === S.WAKE_ON_SCROLL)) {
           stackMod?.screenFromScrollCoords?.(pet, terrain);
         } else {
           physicsMod.stepPet(pet, dtSec, terrain, terrainMod.resolveAnchorPosition, pets, { now, activity: cfg.mascotRoamActivity, paused: paused || cfg.motionLevel === 'off' });
           mediaMod?.stepPetMedia?.(pet, dtSec, terrain, physicsMod, cursor, now);
         }
-        if (pet.state !== physicsMod.STATES.DRAG) {
-          panesMod?.evalUniversalBoundaryJelly?.(pet, prevX, prevY, terrain?.boundaries || [], now);
-        }
+        if (pet.state !== S.DRAG) panesMod?.evalUniversalBoundaryJelly?.(pet, prevX, prevY, terrain?.boundaries || [], now);
         if (pet.recalled) eventsMod?.stepRecallHoming?.(pet, terrain, physicsMod, panesMod, stackMod, now);
         else if (pet.crossPlan) stylesMod?.stepCrossPanePlan?.(pet, terrain, physicsMod, panesMod, stackMod, now);
         stackMod?.enforceComposerKeepOut?.(pet, terrain, physicsMod, now, prevX, prevY);
@@ -573,7 +550,6 @@
         if (!node) continue;
         const pPaneId = pet.paneId || pet.ledge?.paneId || 'chat';
         const pLayer = panePool?.getLayer?.(pPaneId) || (pPaneId === 'chat' && hasLegacyScrollHost && vp ? scrollLayerEl : null);
-        const S = physicsMod.STATES;
         const wantVp = Boolean(!uiDragging && pet.inViewport && pLayer && pet.state !== S.DRAG && pet.state !== S.JUMP_ARC && pet.state !== S.FALL_GLIDE && pet.state !== S.TOSS_BALLISTIC && pet.state !== S.SQUEEZE_DIVIDER && pet.state !== S.WEDGE_GAP);
         const targetParent = wantVp ? pLayer : stageEl;
         if (node.parentEl !== targetParent) {
@@ -587,7 +563,7 @@
         const hopFx = eventsMod?.evalInPlaceHop?.(pet, now) || { offsetY: 0, sqW: 0, sqH: 0 };
         const pop = panesMod?.evalJellyPop?.(pet, now) || { sx: 1, sy: 1, skew: 0 };
         const drawX = (wantVp ? pet.scrollX : pet.x) - CANVAS_W * 0.5;
-        const whaleBob = (pet.kind === 'whale' && pet.state === physicsMod.STATES.IDLE && (!pet.poseUntil || now >= pet.poseUntil))
+        const whaleBob = (pet.kind === 'whale' && pet.state === S.IDLE && (!pet.poseUntil || now >= pet.poseUntil))
           ? -(0.5 - 0.5 * Math.cos(((now % 2000) / 2000) * Math.PI * 2)) * 2.5 : 0;
         const drawY = (wantVp ? pet.scrollY : pet.y) - BASE_FOOT_Y + hopFx.offsetY + whaleBob;
         const tf = stackMod?.buildActorTransform
@@ -627,21 +603,15 @@
       sync(nextCfg = {}) {
         if (destroyed) return;
         const prevAct = cfg.mascotRoamActivity;
-        const brainChanged = (nextCfg.mascotBrainEndpoint !== undefined && nextCfg.mascotBrainEndpoint !== cfg.mascotBrainEndpoint) ||
-          (nextCfg.mascotBrainModel !== undefined && nextCfg.mascotBrainModel !== cfg.mascotBrainModel) ||
-          (nextCfg.mascotBrain !== undefined && nextCfg.mascotBrain !== cfg.mascotBrain);
+        const brainChg = ['mascotBrainEndpoint', 'mascotBrainModel', 'mascotBrain'].some((k) => nextCfg[k] !== undefined && nextCfg[k] !== cfg[k]);
         cfg = { ...cfg, ...nextCfg };
-        if (brainChanged) llmBackoffUntil = 0;
+        if (brainChg) llmBackoffUntil = 0;
         if (cfg.mascotRoamActivity !== prevAct) {
-          const preset = physicsMod.ACTIVITY_PRESETS?.[cfg.mascotRoamActivity] || physicsMod.ACTIVITY_PRESETS?.balanced;
-          const capMs = preset ? Math.round(preset.roamIntervalMs[1] * 0.45) : 6000;
-          const now = Date.now();
-          for (let i = 0; i < pets.length; i++) if (pets[i].nextDecisionAt > now + capMs) pets[i].nextDecisionAt = now + 900 + i * 750;
+          const pr = physicsMod.ACTIVITY_PRESETS?.[cfg.mascotRoamActivity] || physicsMod.ACTIVITY_PRESETS?.balanced;
+          const cap = pr ? Math.round(pr.roamIntervalMs[1] * 0.45) : 6000, now = Date.now();
+          for (let i = 0; i < pets.length; i++) if (pets[i].nextDecisionAt > now + cap) pets[i].nextDecisionAt = now + 900 + i * 750;
         }
-        terrain = terrainMod.scanTerrain(doc, win);
-        syncVpClipBounds();
-        attachViewportScrollWatcher();
-        syncRoster();
+        rescanTerrain(true); syncRoster();
       },
       recallToComposer,
       releaseRoaming,

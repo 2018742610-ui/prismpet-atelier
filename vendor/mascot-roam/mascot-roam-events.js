@@ -314,22 +314,13 @@
     function onUserType(text = '') {
       const pets = getPets();
       if (!pets.length) return;
-      const now = Date.now();
-      const tick = getTick();
-      const workers = resolveWorkers(pets, hostState.camp);
-      const s = typeof text === 'string' ? text : '';
-      const tail = (s.length > 16 ? s.slice(-16) : s).trimEnd().slice(-4);
-      const isQ = /[?？]$/.test(tail);
-      const isBang = /[!！]$/.test(tail);
-      for (const w of workers) {
+      const now = Date.now(), tick = getTick(), s = typeof text === 'string' ? text : '';
+      const tail = (s.length > 16 ? s.slice(-16) : s).trimEnd().slice(-4), isQ = /[?？]$/.test(tail), isB = /[!！]$/.test(tail);
+      for (const w of resolveWorkers(pets, hostState.camp)) {
         if (w.state !== 'IDLE' && w.state !== 'SLEEP_ON_LINE') continue;
-        if (isQ) {
-          applyPoseClip(w, 'tilt', 780, now, tick, { sym: 'q', rot: -9 });
-        } else if (isBang) {
-          applyPoseClip(w, 'wow', 750, now, tick, { sym: 'bang', rot: 0 });
-        } else if (!w.poseUntil || now >= w.poseUntil || w.pose === 'write') {
-          applyPoseClip(w, 'write', 1200, now, tick, { sqW: 1, sqH: -1, sqDur: 120, rot: 0 });
-        }
+        if (isQ) applyPoseClip(w, 'tilt', 780, now, tick, { sym: 'q', rot: -9 });
+        else if (isB) applyPoseClip(w, 'wow', 750, now, tick, { sym: 'bang', rot: 0 });
+        else if (!w.poseUntil || now >= w.poseUntil || w.pose === 'write') applyPoseClip(w, 'write', 1200, now, tick, { sqW: 1, sqH: -1, sqDur: 120, rot: 0 });
       }
     }
 
@@ -337,99 +328,43 @@
       const pets = getPets();
       if (!pets.length) return;
       if (!hostState.streaming && !hostState.hasError) {
-        for (const p of pets) {
-          if (p.state === 'IDLE' && (!p.poseUntil || now >= p.poseUntil) && (p.pose === 'write' || p.pose === 'angry')) {
-            p.pose = 'idle';
-          }
-        }
+        for (const p of pets) if (p.state === 'IDLE' && (!p.poseUntil || now >= p.poseUntil) && (p.pose === 'write' || p.pose === 'angry')) p.pose = 'idle';
         return;
       }
-      const workers = resolveWorkers(pets, hostState.camp);
-      const workerSet = new Set(workers);
+      const ws = new Set(resolveWorkers(pets, hostState.camp));
       for (const p of pets) {
-        if (p.state !== 'IDLE') continue;
-        if (p.poseUntil && now < p.poseUntil) continue;
-        if (hostState.hasError && workerSet.has(p)) {
-          p.pose = 'angry';
-        } else if (hostState.streaming && workerSet.has(p)) {
-          p.pose = 'write';
-        }
+        if (p.state !== 'IDLE' || (p.poseUntil && now < p.poseUntil) || !ws.has(p)) continue;
+        p.pose = hostState.hasError ? 'angry' : 'write';
       }
     }
 
-    function dispose() {
-      clearTimeout(streamEndTimer);
-      clearTimeout(semanticDelayTimer);
-      streamEndTimer = 0;
-      semanticDelayTimer = 0;
-    }
-
-    return {
-      onHostEvent,
-      onHostState,
-      onStreamAttrChange,
-      onUserType,
-      syncStreamingIdlePoses,
-      getHostState: () => ({ ...hostState, lastEvent: { ...lastEvent }, lastCompleteAt }),
-      dispose,
-    };
+    function dispose() { clearTimeout(streamEndTimer); clearTimeout(semanticDelayTimer); streamEndTimer = semanticDelayTimer = 0; }
+    return { onHostEvent, onHostState, onStreamAttrChange, onUserType, syncStreamingIdlePoses, getHostState: () => ({ ...hostState, lastEvent: { ...lastEvent }, lastCompleteAt }), dispose };
   }
 
-  /**
-   * Computes cozy, compact right-side huddle slots next to the habitat prop (sorted by pet.x descending
-   * so pets never awkwardly cross paths while gathering on the right side of the composer).
-   */
   function planCozyRecallTargets(pets, comp, terrain, stackMod) {
     const out = new Map();
     if (!Array.isArray(pets) || !pets.length || !comp) return out;
-    const sc = clamp(Number(comp.scale) || 1, 0.72, 1);
-    const pad = round(14 * sc);
-    const lo = comp.x1 + pad;
-    const rawHi = comp.x2 - pad;
-    const rightEdge = terrain?.habitatRect ? max(lo, min(rawHi, terrain.habitatRect.left - round(18 * sc))) : max(lo, rawHi - 8);
-    const avail = max(0, rightEdge - lo);
-    const n = pets.length;
-    const gap = n > 1 ? min(round(48 * sc), max(24, floor(avail / (n - 1)))) : 48;
-    const ordered = pets.slice().sort((a, b) => (b.x || 0) - (a.x || 0));
-    for (let i = 0; i < ordered.length; i++) {
-      const rawX = clamp(rightEdge - i * gap, lo, rightEdge);
-      const safeX = stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(rawX, comp, terrain, sc) : rawX;
-      out.set(ordered[i].id, safeX);
+    const sc = clamp(Number(comp.scale) || 1, 0.72, 1), pad = round(14 * sc), lo = comp.x1 + pad, rawHi = comp.x2 - pad;
+    const re = terrain?.habitatRect ? max(lo, min(rawHi, terrain.habitatRect.left - round(18 * sc))) : max(lo, rawHi - 8);
+    const n = pets.length, gap = n > 1 ? min(round(48 * sc), max(24, floor(max(0, re - lo) / (n - 1)))) : 48;
+    const ord = pets.slice().sort((a, b) => (b.x || 0) - (a.x || 0));
+    for (let i = 0; i < n; i++) {
+      const rx = clamp(re - i * gap, lo, re);
+      out.set(ord[i].id, stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(rx, comp, terrain, sc) : rx);
     }
     return out;
   }
 
-  /**
-   * Starts natural, self-propelled active recall: pets perk up with a brief staggered reaction
-   * and then walk, climb down text lines, and jelly-cross dividers home on their own (no magnetic suction).
-   */
   function startActiveRecall(pets, terrain, physics, panesMod, stackMod, now) {
     const comp = terrain?.composerLedge || terrain?.floorLedge;
     if (!Array.isArray(pets) || !pets.length || !comp || !physics) return false;
-    const S = physics.STATES;
-    const targets = planCozyRecallTargets(pets, comp, terrain, stackMod);
-    const ordered = pets.slice().sort((a, b) => (b.x || 0) - (a.x || 0));
-    for (let i = 0; i < ordered.length; i++) {
-      const p = ordered[i];
-      const tx = targets.get(p.id) ?? comp.x2 - 36;
-      p.recalled = true;
-      p.recallTargetX = tx;
-      p.recallSaluted = false;
-      p.recallGapTries = 0;
-      p.recallWallPlan = null;
-      p.crossPlan = null;
-      p.recallReactUntil = now + 90 + i * 85;
-      p.routeQueue = [];
-      p.stackedOn = null;
-      p.stackUntil = 0;
-      p.mirror = tx < p.x;
-      p.pose = 'wow'; p.poseUntil = now + 520;
-      p.sym = 'bang'; p.symUntil = now + 560;
-      p.sqW = -1; p.sqH = 1; p.sqUntil = now + 110;
-      if (p.state === S.SLEEP_ON_LINE || p.state === S.WALK_LEDGE || p.state === S.WAKE_ON_SCROLL) {
-        p.state = S.IDLE;
-        p.stateChangedAt = now;
-      }
+    const S = physics.STATES, targets = planCozyRecallTargets(pets, comp, terrain, stackMod);
+    const ord = pets.slice().sort((a, b) => (b.x || 0) - (a.x || 0));
+    for (let i = 0; i < ord.length; i++) {
+      const p = ord[i], tx = targets.get(p.id) ?? comp.x2 - 36;
+      Object.assign(p, { recalled: true, recallTargetX: tx, recallSaluted: false, recallGapTries: 0, recallWallPlan: null, crossPlan: null, recallReactUntil: now + 90 + i * 85, routeQueue: [], stackedOn: null, stackUntil: 0, mirror: tx < p.x, pose: 'wow', poseUntil: now + 520, sym: 'bang', symUntil: now + 560, sqW: -1, sqH: 1, sqUntil: now + 110 });
+      if (p.state === S.SLEEP_ON_LINE || p.state === S.WALK_LEDGE || p.state === S.WAKE_ON_SCROLL) { p.state = S.IDLE; p.stateChangedAt = now; }
     }
     return true;
   }
@@ -455,17 +390,7 @@
       pet.climbDir = isDownSlide ? 1 : -1;
       pet.climbUntil = now + 4000;
       const fromRight = plan ? plan.side === 'right' : (pet.wall?.compClimb ? Boolean(pet.wall.fromRight) : (pet.wall?.side === 'right' || pet.x > comp.x2));
-      const readyLeap = isDownSlide ? pet.y >= comp.y - 54 : pet.y <= comp.y - (fromRight && terrain.habitatRect ? 56 : 46);
-      if (readyLeap) {
-        const rawLand = fromRight ? comp.x2 - 28 : comp.x1 + 36;
-        const landX = stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(rawLand, comp, terrain, pet.scale) : rawLand;
-        pet.recallWallPlan = null; pet.recallGapTries = 0;
-        physics.startJumpToLedge(pet, comp, landX, now, { durationMs: 295, minApex: fromRight ? 52 : 36, recall: true, allowWide: true });
-        pet.sym = 'spark'; pet.symUntil = now + 800;
-        pet.recallReactUntil = now + 355;
-        return true;
-      }
-      return false;
+      return Boolean(physics.finishComposerWallClimb?.(pet, terrain, now, { recall: true, fromRight, isDownSlide }));
     }
     if (now < (pet.recallReactUntil || 0)) return false;
 
@@ -547,78 +472,52 @@
       if (stMod?.stepFloorComposerAscent?.(pet, terrain, physics, stackMod, now, { recall: true })) return true;
     }
 
-    // 4) In main chat above composer -> briskly hop down text lines (1-2 lines & <= 125px horizontally);
-    // when over empty air (like "just now"), randomly choose Plan 1 (kitty leap-off + jelly land) or Plan 2 (side pole-slide)!
     const chatLines = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && (l.paneId || 'chat') === 'chat');
-    if (comp.y - pet.y <= 95 && (pet.x >= comp.x1 - 125 && pet.x <= comp.x2 + 125)) {
-      const stepX = physics.clampOnLedge(comp, pet.x + clamp(tx - pet.x, -125, 125), pet.scale);
-      const safeX = stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(stepX, comp, terrain, pet.scale) : stepX;
-      physics.startJumpToLedge(pet, comp, safeX, now, { durationMs: 285, recall: true });
-      pet.recallReactUntil = now + 350;
-      return true;
+    if (comp.y - pet.y <= 95 && pet.x >= comp.x1 - 125 && pet.x <= comp.x2 + 125) {
+      const sx = physics.clampOnLedge(comp, pet.x + clamp(tx - pet.x, -125, 125), pet.scale);
+      physics.startJumpToLedge(pet, comp, stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(sx, comp, terrain, pet.scale) : sx, now, { durationMs: 285, recall: true });
+      pet.recallReactUntil = now + 350; return true;
     }
-    let nextLine = null, bestSc = Infinity, anyBelow = null, anyBelowDy = Infinity;
+    let nextL = null, bestSc = Infinity, anyB = null, anyBDy = Infinity;
     for (let i = 0; i < chatLines.length; i++) {
-      const l = chatLines[i];
-      const dStep = l.y - pet.y;
-      if (dStep < 16 || dStep > 104) continue;
-      if (dStep < anyBelowDy) { anyBelowDy = dStep; anyBelow = l; }
-      const hGap = pet.x < l.x1 ? l.x1 - pet.x : pet.x > l.x2 ? pet.x - l.x2 : 0;
-      if (hGap > 125) continue;
-      const score = abs(58 - dStep) + hGap * 0.45;
-      if (score < bestSc) { bestSc = score; nextLine = l; }
+      const l = chatLines[i], ds = l.y - pet.y;
+      if (ds < 16 || ds > 104) continue;
+      if (ds < anyBDy) { anyBDy = ds; anyB = l; }
+      const hg = pet.x < l.x1 ? l.x1 - pet.x : pet.x > l.x2 ? pet.x - l.x2 : 0;
+      if (hg > 125) continue;
+      const sc = abs(58 - ds) + hg * 0.45;
+      if (sc < bestSc) { bestSc = sc; nextL = l; }
     }
-    if (nextLine) {
-      const { lo, hi } = physics.ledgeBoundsX(nextLine, nextLine.scale || 1);
-      const stepX = clamp(pet.x + clamp(tx - pet.x, -125, 125), lo, hi);
-      physics.startJumpToLedge(pet, nextLine, stepX, now, { durationMs: 270, recall: true });
-      pet.recallReactUntil = now + 335;
-      return true;
+    if (nextL) {
+      const { lo, hi } = physics.ledgeBoundsX(nextL, nextL.scale || 1);
+      physics.startJumpToLedge(pet, nextL, clamp(pet.x + clamp(tx - pet.x, -125, 125), lo, hi), now, { durationMs: 270, recall: true });
+      pet.recallReactUntil = now + 335; return true;
     }
-    if (!pet.recallWallPlan && anyBelow && pet.ledge) {
-      const { lo, hi } = physics.ledgeBoundsX(pet.ledge, pet.scale);
-      const targetEdge = clamp((anyBelow.x1 + anyBelow.x2) * 0.5, lo, hi);
-      const edgeGap = targetEdge < anyBelow.x1 ? anyBelow.x1 - targetEdge : targetEdge > anyBelow.x2 ? targetEdge - anyBelow.x2 : 0;
-      if (edgeGap <= 210 && abs(targetEdge - pet.x) >= 18) {
-        pet.state = S.WALK_LEDGE; pet.walkTargetX = targetEdge; pet.mirror = targetEdge < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now;
-        return true;
-      }
+    const walkTo = (x) => { pet.state = S.WALK_LEDGE; pet.walkTargetX = x; pet.mirror = x < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; };
+    if (!pet.recallWallPlan && anyB && pet.ledge) {
+      const { lo, hi } = physics.ledgeBoundsX(pet.ledge, pet.scale), te = clamp((anyB.x1 + anyB.x2) * 0.5, lo, hi);
+      const eg = te < anyB.x1 ? anyB.x1 - te : te > anyB.x2 ? te - anyB.x2 : 0;
+      if (eg <= 210 && abs(te - pet.x) >= 18) return walkTo(te);
     }
-    // Over empty air with no reachable text below: randomly trigger Plan 2 (pole-slide down nearest divider/edge) or Plan 1 (kitty leap-off + jelly settle)!
-    const chatPane = (terrain.panes || []).find((pn) => pn && pn.id === 'chat');
-    const leftWallX = chatPane?.rect ? chatPane.rect.left : 0;
-    const rightWallX = chatPane?.rect ? chatPane.rect.right : (terrain.winW || 1200);
-    const dL = abs(pet.x - leftWallX), dR = abs(rightWallX - pet.x);
-    const nearSide = dL <= dR ? 'left' : 'right';
-    const nearWallX = nearSide === 'left' ? leftWallX : rightWallX;
-    const nearDist = min(dL, dR);
-    if (nearDist <= 210 && comp.y - pet.y > 105 && (pet.recallWallPlan?.dir === 1 || Math.random() < 0.48)) {
-      const slideWall = { id: `recall-slide-${nearSide}`, side: nearSide, x: nearWallX, y1: 40, y2: (terrain.winH || 900) - 4 };
-      const jx = nearSide === 'left' ? nearWallX + 14 : nearWallX - 14;
-      if (nearDist > 125 && pet.ledge) {
-        const { lo, hi } = physics.ledgeBoundsX(pet.ledge, pet.scale);
-        const edgeX = nearSide === 'left' ? lo : hi;
-        if (abs(jx - edgeX) <= 135 && abs(edgeX - pet.x) >= 16) {
-          pet.recallWallPlan = { stage: 'slide_wall', side: nearSide, wallX: nearWallX, dir: 1 };
-          pet.state = S.WALK_LEDGE; pet.walkTargetX = edgeX; pet.mirror = edgeX < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now;
-          return true;
-        }
+    const cp = (terrain.panes || []).find((pn) => pn?.id === 'chat');
+    const lw = cp?.rect ? cp.rect.left : 0, rw = cp?.rect ? cp.rect.right : (terrain.winW || 1200);
+    const dL = abs(pet.x - lw), dR = abs(rw - pet.x), side = dL <= dR ? 'left' : 'right', wx = side === 'left' ? lw : rw, nd = min(dL, dR);
+    if (nd <= 210 && comp.y - pet.y > 105 && (pet.recallWallPlan?.dir === 1 || Math.random() < 0.48)) {
+      const sw = { id: `recall-slide-${side}`, side, x: wx, y1: 40, y2: (terrain.winH || 900) - 4 }, jx = side === 'left' ? wx + 14 : wx - 14;
+      if (nd > 125 && pet.ledge) {
+        const { lo, hi } = physics.ledgeBoundsX(pet.ledge, pet.scale), ex = side === 'left' ? lo : hi;
+        if (abs(jx - ex) <= 135 && abs(ex - pet.x) >= 16) { pet.recallWallPlan = { stage: 'slide_wall', side, wallX: wx, dir: 1 }; return walkTo(ex); }
       }
       if (abs(jx - pet.x) <= 135) {
-        pet.recallWallPlan = { stage: 'slide_wall', side: nearSide, wallX: nearWallX, dir: 1 };
-        physics.startJumpToLedge(pet, { id: slideWall.id, kind: 'wall', inViewport: false, x1: jx - 4, x2: jx + 4, y: pet.y + 8, scale: 0.88, _attachWall: slideWall }, jx, now, { durationMs: 275, recall: true });
-        pet.sym = 'spark'; pet.symUntil = now + 700;
-        pet.recallReactUntil = now + 330;
-        return true;
+        pet.recallWallPlan = { stage: 'slide_wall', side, wallX: wx, dir: 1 };
+        physics.startJumpToLedge(pet, { id: sw.id, kind: 'wall', inViewport: false, x1: jx - 4, x2: jx + 4, y: pet.y + 8, scale: 0.88, _attachWall: sw }, jx, now, { durationMs: 275, recall: true });
+        pet.sym = 'spark'; pet.symUntil = now + 700; pet.recallReactUntil = now + 330; return true;
       }
     }
-    // Plan 1: Kitty leap-off (vy = -95) + brisk drop (ignoring the ledge we just leaped off!) + soft jelly settle on landing!
-    pet.recallWallPlan = null;
-    pet.recoilSettle = 1;
-    const driftVx = anyBelow ? clamp(((anyBelow.x1 + anyBelow.x2) * 0.5 - pet.x) * 0.25, -55, 55) : clamp((tx - pet.x) * 0.16, -42, 42);
-    physics.startGentleFall(pet, now, { vx: driftVx, vy: -95, pose: 'balance', ignoreLedge: pet.ledge });
-    pet.recallReactUntil = now + 220;
-    return true;
+    pet.recallWallPlan = null; pet.recoilSettle = 1;
+    const dvx = anyB ? clamp(((anyB.x1 + anyB.x2) * 0.5 - pet.x) * 0.25, -55, 55) : clamp((tx - pet.x) * 0.16, -42, 42);
+    physics.startGentleFall(pet, now, { vx: dvx, vy: -95, pose: 'balance', ignoreLedge: pet.ledge });
+    pet.recallReactUntil = now + 220; return true;
   }
 
   /**

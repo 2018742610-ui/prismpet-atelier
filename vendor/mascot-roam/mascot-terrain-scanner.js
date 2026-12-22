@@ -10,9 +10,6 @@
   const VIEWPORT_SEL = '[data-testid="autoscroll-viewport"], [data-ag-autoscroll="true"], .agy-scroll-viewport, [data-testid="conversation-view"] [data-radix-scroll-area-viewport]';
   const MESSAGE_SEL = '[data-testid="user-message"], [data-testid="user-message-bubble"], .agy-user-bubble, [data-testid="agent-response"], [data-testid="planner-response-text"]';
   const BLOCK_LEDGE_SEL = '[data-testid="user-message-bubble"], .agy-user-bubble, [data-testid="step-plan"], [data-testid="changed-files-card"], pre';
-  const COMPOSER_SEL = '[data-testid="agent-input-box"] .surface-composer-card, [data-testid="agent-input-box"], .surface-composer-card';
-  const SIDEBAR_SPLIT_SEL = '[data-testid="sidebar-split"]';
-  const SIDEBAR_ROW_SEL = '[data-testid="conversation-row-sidebar"]';
   const IGNORE_ANCESTOR_SEL = '.sr-only, [aria-hidden="true"], [hidden], input, textarea, [contenteditable="true"], .ag-roam-stage, .ag-cs-crab, #ag-prism-overlay-portal, [role="dialog"], [role="menu"]';
   const ALLOWED_BTN_TEXT_SEL = '[data-testid="worked-for-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="tool-group-collapsible"]';
 
@@ -312,6 +309,15 @@
     return ledges;
   }
 
+  function clipSpanByRect(x1, x2, y, occR, side) {
+    if (!occR || occR.width < 40 || occR.height < 40 || occR.top > y + 6 || occR.bottom < y - 6) return { clipped: false, segs: x2 - x1 >= 20 ? [{ x1, x2, side: null }] : [] };
+    const lx2 = round1(Math.min(x2, occR.left - 4)), rx1 = round1(Math.max(x1, occR.right + 4));
+    const segs = [];
+    if ((!side || side === 'left') && lx2 - x1 >= 20) segs.push({ x1, x2: lx2, side: 'left' });
+    if ((!side || side === 'right') && x2 - rx1 >= 20) segs.push({ x1: rx1, x2, side: 'right' });
+    return { clipped: true, segs };
+  }
+
   function scanTerrain(doc, win) {
     const d = doc || (typeof document !== 'undefined' ? document : null);
     const w = win || (typeof window !== 'undefined' ? window : null);
@@ -368,37 +374,27 @@
         if (rVal >= 4) compRadius = clamp(rVal, 4, Math.min(32, Math.floor(Math.min(compRect.width, compRect.height) * 0.48)));
       }
       const insetX = Math.min(12, Math.max(6, compRect.width * 0.05));
-      let cx1 = round1(compRect.left + insetX), cx2 = round1(compRect.right - insetX), cy = round1(compRect.top - 1);
+      const rawX1 = round1(compRect.left + insetX), rawX2 = round1(compRect.right - insetX), cy = round1(compRect.top - 1);
       const setR = settingsEl ? safeRect(settingsEl) : null;
-      const setCoversCompY = Boolean(setR && setR.top <= cy + 6 && setR.bottom >= cy - 6);
-      let clippedBySettings = false;
-      if (setCoversCompY) {
-        clippedBySettings = true;
-        const rSpan = cx2 - Math.max(cx1, setR.right + 4);
-        const lSpan = Math.min(cx2, setR.left - 4) - cx1;
-        if (rSpan >= 34 && rSpan >= lSpan) { cx1 = round1(Math.max(cx1, setR.right + 4)); }
-        else if (lSpan >= 34) { cx2 = round1(Math.min(cx2, setR.left - 4)); }
-        else { cx1 = cx2 = 0; }
-      }
-      if (!setCoversCompY) {
+      const clipped = clipSpanByRect(rawX1, rawX2, cy, setR);
+      if (!clipped.clipped) {
         composerRect = { left: round1(compRect.left), top: round1(compRect.top), right: round1(compRect.right), bottom: round1(compRect.bottom), radius: round1(compRadius) };
       }
-      if (cx2 - cx1 >= 34) {
-        composerLedge = {
-          id: 'composer-roof', kind: 'composer', role: 'ui', paneId: 'chat', inViewport: false,
-          x1: cx1, x2: cx2, y: cy, fontSize: 14, lineHeight: 30,
-          anchorEl: clippedBySettings ? null : compEl,
-          offsetXInAnchor: round1(cx1 - compRect.left), offsetYInAnchor: -1, spanWidth: round1(cx2 - cx1), textSnippet: '',
-          restZones: buildRestZones(cx1, cx2, 'composer').filter((z) => !habitatRect || z.x < habitatRect.left - 18 || z.x > habitatRect.right + 18),
+      for (const seg of clipped.segs) {
+        const cl = {
+          id: seg.side ? `composer-roof-${seg.side}` : 'composer-roof', kind: 'composer', role: 'ui', paneId: 'chat', inViewport: false,
+          x1: seg.x1, x2: seg.x2, y: cy, fontSize: 14, lineHeight: 30,
+          anchorEl: compEl, clipOccluderEl: clipped.clipped ? settingsEl : null, clipSide: seg.side || null,
+          offsetXInAnchor: round1(seg.x1 - compRect.left), offsetYInAnchor: -1, spanWidth: round1(seg.x2 - seg.x1), textSnippet: '',
+          restZones: buildRestZones(seg.x1, seg.x2, 'composer').filter((z) => !habitatRect || z.x < habitatRect.left - 18 || z.x > habitatRect.right + 18),
         };
-        ledges.push(composerLedge);
+        ledges.push(cl);
+        if (!composerLedge || (cl.x2 - cl.x1) > (composerLedge.x2 - composerLedge.x1)) composerLedge = cl;
       }
     }
 
-    // Chat scroll viewport (only when not covered by fullscreen Overview Panel or Settings Modal)
-    let viewportEl = null;
-    let vpRect = null;
-    if (!overviewEl && !settingsEl) {
+    let viewportEl = null, vpRect = null;
+    if (!overviewEl) {
       const chatPane = panes.find((p) => p.id === 'chat');
       if (chatPane?.scrollEl && chatPane.scrollEl.matches?.(VIEWPORT_SEL)) {
         viewportEl = chatPane.scrollEl;
@@ -422,36 +418,13 @@
 
     const viewMode = viewportEl ? 'chat' : composerLedge ? 'composer-only' : 'page';
 
-    // Window floor fallback (excluded from composer-only Overview mode so pets stay on the floating pill!)
-    const floorLedge = {
-      id: 'window-floor',
-      kind: 'floor',
-      role: 'ui',
-      paneId: 'chat',
-      inViewport: false,
-      x1: 16,
-      x2: winW - 16,
-      y: winH - 4,
-      fontSize: 14,
-      lineHeight: 30,
-      anchorEl: null,
-      offsetXInAnchor: 0,
-      offsetYInAnchor: 0,
-      spanWidth: winW - 32,
-      textSnippet: '',
-      restZones: [{ x: round1(winW * 0.2), kind: 'floor', priority: 3 }, { x: round1(winW * 0.8), kind: 'floor', priority: 3 }],
-    };
+    const floorLedge = { id: 'window-floor', kind: 'floor', role: 'ui', paneId: 'chat', inViewport: false, x1: 16, x2: winW - 16, y: winH - 4, fontSize: 14, lineHeight: 30, anchorEl: null, offsetXInAnchor: 0, offsetYInAnchor: 0, spanWidth: winW - 32, textSnippet: '', restZones: [{ x: round1(winW * 0.2), kind: 'floor', priority: 3 }, { x: round1(winW * 0.8), kind: 'floor', priority: 3 }] };
     if (!overviewEl) ledges.push(floorLedge);
     if (settingsEl) {
       const sr = safeRect(settingsEl);
       if (sr && sr.width >= 260 && sr.height >= 200) {
         const sx1 = round1(sr.left + 16), sx2 = round1(sr.right - 16);
-        ledges.push({
-          id: 'settings-roof', kind: 'bubble', isBlockBox: true, role: 'ui', paneId: 'chat', inViewport: false,
-          x1: sx1, x2: sx2, y: round1(sr.top - 1), fontSize: 14, lineHeight: 28, anchorEl: settingsEl,
-          offsetXInAnchor: 16, offsetYInAnchor: -1, spanWidth: round1(sx2 - sx1), textSnippet: '',
-          restZones: buildRestZones(sx1, sx2, 'bubble'),
-        });
+        ledges.push({ id: 'settings-roof', kind: 'bubble', isBlockBox: true, role: 'ui', paneId: 'chat', inViewport: false, x1: sx1, x2: sx2, y: round1(sr.top - 1), fontSize: 14, lineHeight: 28, anchorEl: settingsEl, offsetXInAnchor: 16, offsetYInAnchor: -1, spanWidth: round1(sx2 - sx1), textSnippet: '', restZones: buildRestZones(sx1, sx2, 'bubble') });
       }
     }
 
@@ -483,37 +456,28 @@
       }
     }
 
-    textLedges.sort((a, b) => a.y - b.y || a.x1 - b.x1);
+    const setOccR = settingsEl ? safeRect(settingsEl) : null;
+    const finalText = [];
     for (let i = 0; i < textLedges.length; i++) {
-      textLedges[i].lineIndex = i;
-      textLedges[i].scale = computeScaleForLedge(textLedges[i]);
-      ledges.push(textLedges[i]);
+      const l = textLedges[i];
+      if (setOccR && l.paneId !== 'settings') {
+        const cl = clipSpanByRect(l.x1, l.x2, l.y, setOccR);
+        if (cl.clipped) {
+          for (const seg of cl.segs) finalText.push({ ...l, id: `${l.id}-${seg.side}`, x1: seg.x1, x2: seg.x2, spanWidth: round1(seg.x2 - seg.x1), clipOccluderEl: settingsEl, clipSide: seg.side });
+          continue;
+        }
+      }
+      finalText.push(l);
     }
-    for (let i = 0; i < ledges.length; i++) {
-      if (ledges[i].scale === undefined) ledges[i].scale = computeScaleForLedge(ledges[i]);
-    }
+    finalText.sort((a, b) => a.y - b.y || a.x1 - b.x1);
+    for (let i = 0; i < finalText.length; i++) { finalText[i].lineIndex = i; finalText[i].scale = computeScaleForLedge(finalText[i]); ledges.push(finalText[i]); }
+    for (let i = 0; i < ledges.length; i++) if (ledges[i].scale === undefined) ledges[i].scale = computeScaleForLedge(ledges[i]);
 
     return {
-      ts: Date.now(),
-      winW,
-      winH,
-      viewMode,
-      inOverview: Boolean(overviewEl),
-      inSettingsModal: Boolean(settingsEl),
-      panes,
-      dividers,
-      boundaries,
-      stickyOccluders,
-      viewportEl,
+      ts: Date.now(), winW, winH, viewMode, inOverview: Boolean(overviewEl), inSettingsModal: Boolean(settingsEl),
+      panes, dividers, boundaries, stickyOccluders, viewportEl,
       vpRect: vpRect ? { left: round1(vpRect.left), top: round1(vpRect.top), right: round1(vpRect.right), bottom: round1(vpRect.bottom), width: round1(vpRect.width), height: round1(vpRect.height) } : null,
-      composerRect,
-      habitatRect,
-      composerLedge,
-      floorLedge,
-      imageFrames: mediaRes.frames,
-      textLedges,
-      ledges,
-      walls,
+      composerRect, habitatRect, composerLedge, floorLedge, imageFrames: mediaRes.frames, textLedges: finalText, ledges, walls,
     };
   }
 
@@ -553,41 +517,22 @@
     const winH = Math.max(240, Number(w?.innerHeight) || 800);
     const hasSettingsModal = Boolean(findVisibleSettingsModalEl(d, w));
 
-    // 1) Explicit modal / dialog / lightbox / side-stage / omni-viewer checks
-    const explicit = safeQa(
-      d,
-      '[role="dialog"], [aria-modal="true"], [data-testid*="lightbox" i], [data-testid*="image-preview" i], [data-testid*="image-viewer" i], .ag-omni-pane, #ag-prism-side-stage'
-    );
+    const vis = (cs) => !cs || (cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05);
+    const getCs = (el) => (w?.getComputedStyle ? w.getComputedStyle(el) : null);
+    const explicit = safeQa(d, '[role="dialog"], [aria-modal="true"], [data-testid*="lightbox" i], [data-testid*="image-preview" i], [data-testid*="image-viewer" i], .ag-omni-pane, #ag-prism-side-stage');
     for (let i = 0; i < explicit.length; i++) {
       const el = explicit[i];
-      if (!el || el.hidden) continue;
+      if (!el || el.hidden || el.closest?.('.settings-modal-backdrop')) continue;
       if (el.matches?.('[data-testid="interaction-takeover-card"], .agy-takeover-frame, .agy-takeover-card, [data-testid="side-question-panel"], [data-testid="overview-panel-host-overlay"], .settings-modal-container')) continue;
-      if (el.closest?.('.settings-modal-backdrop')) continue;
-      const isModalOrViewer = Boolean(
-        el.getAttribute?.('aria-modal') === 'true' ||
-        el.matches?.('[data-testid*="lightbox" i], [data-testid*="image-preview" i], [data-testid*="image-viewer" i], .ag-omni-pane, #ag-prism-side-stage')
-      );
-      if (!isModalOrViewer && (el.closest?.('[data-radix-popper-content-wrapper]') || el.hasAttribute?.('data-side') || el.hasAttribute?.('data-align'))) continue;
+      const isMV = Boolean(el.getAttribute?.('aria-modal') === 'true' || el.matches?.('[data-testid*="lightbox" i], [data-testid*="image-preview" i], [data-testid*="image-viewer" i], .ag-omni-pane, #ag-prism-side-stage'));
+      if (!isMV && (el.closest?.('[data-radix-popper-content-wrapper]') || el.hasAttribute?.('data-side') || el.hasAttribute?.('data-align'))) continue;
       const r = safeRect(el);
-      if (!r || r.width < 260 || r.height < 180) continue;
-      if (!isModalOrViewer && r.width < winW * 0.42 && r.height < winH * 0.58) continue;
-      const cs = w && typeof w.getComputedStyle === 'function' ? w.getComputedStyle(el) : null;
-      if (!cs || (cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05)) {
-        return true;
-      }
+      if (!r || r.width < 260 || r.height < 180 || (!isMV && r.width < winW * 0.42 && r.height < winH * 0.58)) continue;
+      if (vis(getCs(el))) return true;
     }
-
     const skipBk = (el) => {
       const c = el.classList;
-      return Boolean(
-        c?.contains?.('agy-shell') || c?.contains?.('ag-roam-stage') || c?.contains?.('ag-pp-drag-ghost') ||
-        c?.contains?.('ag-pp-drop-line') || c?.contains?.('settings-modal-backdrop') ||
-        el.id === 'ag-prism-overlay-portal' || el.id === 'root' ||
-        (hasSettingsModal && el.getAttribute?.('data-testid') === 'modal-backdrop') ||
-        el.getAttribute?.('data-ag-prism-mascot-roam-owned') === '1' ||
-        el.getAttribute?.('data-ag-prism-wallpaper-owned') === '1' ||
-        el.getAttribute?.('data-testid') === 'holiday-snow-overlay'
-      );
+      return Boolean(c?.contains?.('agy-shell') || c?.contains?.('ag-roam-stage') || c?.contains?.('ag-pp-drag-ghost') || c?.contains?.('ag-pp-drop-line') || c?.contains?.('settings-modal-backdrop') || el.id === 'ag-prism-overlay-portal' || el.id === 'root' || (hasSettingsModal && el.getAttribute?.('data-testid') === 'modal-backdrop') || el.getAttribute?.('data-ag-prism-mascot-roam-owned') === '1' || el.getAttribute?.('data-ag-prism-wallpaper-owned') === '1' || el.getAttribute?.('data-testid') === 'holiday-snow-overlay');
     };
     const scanBk = (list, reqFixed) => {
       for (let i = 0; i < list.length; i++) {
@@ -595,8 +540,8 @@
         if (!el || el.hidden || skipBk(el)) continue;
         const r = safeRect(el);
         if (!r || r.width < winW * 0.55 || r.height < winH * 0.55) continue;
-        const cs = w && typeof w.getComputedStyle === 'function' ? w.getComputedStyle(el) : null;
-        if (cs && (!reqFixed || cs.position === 'fixed') && cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05 && cs.pointerEvents !== 'none' && isRealFullscreenBackdrop(el, cs)) return true;
+        const cs = getCs(el);
+        if (cs && (!reqFixed || cs.position === 'fixed') && vis(cs) && cs.pointerEvents !== 'none' && isRealFullscreenBackdrop(el, cs)) return true;
       }
       return false;
     };
@@ -609,16 +554,29 @@
    */
   function resolveAnchorPosition(ledge) {
     if (!ledge) return null;
-    if (!ledge.anchorEl || ledge.anchorEl.isConnected === false) return { x1: ledge.x1, x2: ledge.x2, y: ledge.y, connected: !ledge.anchorEl };
-    const r = safeRect(ledge.anchorEl);
-    if (!r || (r.width === 0 && r.height === 0)) return { x1: ledge.x1, x2: ledge.x2, y: ledge.y, connected: false };
-    const offX = ledge.offsetXInAnchor || 0;
-    const x1 = round1(r.left + offX);
-    const y = ledge.kind === 'imageFloor' ? round1(r.bottom - 2) : round1(r.top + (ledge.offsetYInAnchor || 0));
-    const isBox = Boolean(ledge.isBlockBox || ledge.kind === 'composer' || ledge.kind === 'bubble' || ledge.kind === 'imageTop' || ledge.kind === 'imageFloor');
-    const liveRight = round1(r.right - Math.max(0, offX));
-    const rawX2 = round1(x1 + (ledge.spanWidth || Math.max(24, ledge.x2 - ledge.x1)));
-    const x2 = isBox ? Math.max(x1 + 24, liveRight) : Math.max(x1 + 24, Math.min(rawX2, round1(r.right)));
+    const el = ledge.anchorEl, dead = { x1: ledge.x1, x2: ledge.x2, y: ledge.y, connected: false };
+    if (!el || el.isConnected === false || el.hidden) return { ...dead, connected: !el };
+    const r = safeRect(el);
+    if (!r || r.width < 12 || r.height < 4) return dead;
+    const w = typeof window !== 'undefined' ? window : null;
+    if (w?.getComputedStyle) {
+      try { const cs = w.getComputedStyle(el); if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05)) return dead; } catch {}
+    }
+    let x1, x2, y;
+    if (ledge.kind === 'composer') {
+      const ins = Math.min(12, Math.max(6, r.width * 0.05));
+      x1 = round1(r.left + ins); x2 = round1(r.right - ins); y = round1(r.top - 1);
+    } else {
+      const ox = ledge.offsetXInAnchor || 0, isBox = Boolean(ledge.isBlockBox || ledge.kind === 'bubble' || ledge.kind === 'imageTop' || ledge.kind === 'imageFloor');
+      x1 = round1(r.left + ox); y = ledge.kind === 'imageFloor' ? round1(r.bottom - 2) : round1(r.top + (ledge.offsetYInAnchor || 0));
+      x2 = Math.max(x1 + 24, isBox ? round1(r.right - Math.max(0, ox)) : Math.min(round1(x1 + (ledge.spanWidth || Math.max(24, ledge.x2 - ledge.x1))), round1(r.right)));
+    }
+    const oc = ledge.clipOccluderEl;
+    if (oc && oc.isConnected !== false && !oc.hidden) {
+      const seg = clipSpanByRect(x1, x2, y, safeRect(oc), ledge.clipSide).segs[0];
+      if (!seg) return { x1: 0, x2: 0, y, connected: false };
+      x1 = seg.x1; x2 = seg.x2;
+    }
     return { x1, x2, y, connected: true };
   }
 

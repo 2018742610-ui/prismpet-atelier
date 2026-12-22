@@ -10,6 +10,10 @@
   const { max, min, abs, round, random, sin, PI } = Math;
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
   const getMod = (k) => (typeof window !== 'undefined' && window[k]) || globalThis[k];
+  const syncScroll = (pet, l, t) => {
+    const sh = l?.paneScrollEl || t?.viewportEl, sr = l?.paneScrollRect || t?.vpRect;
+    if (pet.inViewport && sr && sh) { pet.scrollX = pet.x - sr.left + (Number(sh.scrollLeft) || 0); pet.scrollY = pet.y - sr.top + (Number(sh.scrollTop) || 0); }
+  };
 
   const STATES = Object.freeze({
     IDLE: 'IDLE', WALK_LEDGE: 'WALK_LEDGE', JUMP_ARC: 'JUMP_ARC', FALL_GLIDE: 'FALL_GLIDE',
@@ -75,25 +79,43 @@
     if (!pet || !targetLedge) return false;
     const targetScale = Number.isFinite(targetLedge.scale) ? targetLedge.scale : 1;
     const tx = Number.isFinite(targetX) ? clampOnLedge(targetLedge, targetX, targetScale) : pickRestX(targetLedge, pet.x, targetScale);
-    const ty = targetLedge.y;
-    const dx = tx - pet.x;
+    const ty = targetLedge.y, dx = tx - pet.x;
     if (!opts.recall && !opts.allowWide && abs(dx) > MAX_SINGLE_HOP_DX + 10) return false;
-    const dy = ty - pet.y;
-    const dist = Math.hypot(dx, dy);
+    const dy = ty - pet.y, dist = Math.hypot(dx, dy), mantle = Boolean(opts.mantle), rot0 = mantle ? (pet.rot || 0) : 0;
     const chargeMs = Number.isFinite(opts.chargeMs) ? opts.chargeMs : (pet.ledge?.kind === 'composer' && dy <= -115 && !opts.recall ? 280 : 0);
-    const dur = clamp(opts.durationMs || round(240 + dist * 0.72), 230, 560);
-    const apex = clamp(max(opts.minApex || (chargeMs ? 34 : 0), abs(dy) * 0.34 + dist * 0.1 + 14), 14, 110);
+    const dur = mantle ? clamp(opts.durationMs || 185, 140, 260) : clamp(opts.durationMs || round(240 + dist * 0.72), 230, 560);
+    const apex = mantle ? clamp(opts.minApex || 7, 4, 12) : clamp(max(opts.minApex || (chargeMs ? 34 : 0), abs(dy) * 0.34 + dist * 0.1 + 14), 14, 110);
     pet.state = opts.recall ? STATES.RECALL_COMPOSER : STATES.JUMP_ARC;
     pet.ledge = null; pet.wall = null; pet.stackedOn = null; pet.stackUntil = 0; pet.inViewport = false; pet.offscreenAt = 0;
-    pet.mirror = dx < -4; pet.rot = 0; pet.targetScale = targetScale;
+    pet.mirror = dx < -4; pet.rot = rot0; pet.targetScale = targetScale;
     pet.sqW = 1; pet.sqH = -1; pet.sqUntil = now + 90;
     pet.jump = {
-      startAt: now, chargeMs, launched: !chargeMs, dur, x0: pet.x, y0: pet.y, x1: tx, y1: ty, apex, targetLedge,
+      startAt: now, chargeMs, launched: !chargeMs, dur, x0: pet.x, y0: pet.y, x1: tx, y1: ty, apex, targetLedge, mantle, rot0,
       onLandPose: opts.onLandPose || null, onLandSym: opts.onLandSym || null, onLandDur: opts.onLandDur || 2400, recall: Boolean(opts.recall), wallKick: opts.wallKick || null,
     };
-    pet.pose = chargeMs ? 'idle' : 'spinHop'; pet.poseUntil = now + chargeMs + dur;
+    pet.pose = chargeMs ? 'idle' : (mantle ? 'walk' : 'spinHop'); pet.poseUntil = now + chargeMs + dur;
     if (chargeMs) { pet.sym = 'spark'; pet.symUntil = now + chargeMs + 140; }
     pet.stateChangedAt = pet.lastActivityAt = now;
+    return true;
+  }
+
+  function finishComposerWallClimb(pet, terrain, now, opts = {}) {
+    const c = terrain?.composerLedge;
+    if (!pet || !c) return false;
+    const rec = Boolean(opts.recall), fromRight = Boolean(opts.fromRight), isComp = Boolean(pet.wall?.compClimb), hasCandle = Boolean(fromRight && terrain.habitatRect);
+    const ready = opts.isDownSlide ? pet.y >= c.y - (hasCandle ? 24 : 18) : (isComp ? pet.y <= c.y + 10 : pet.y <= c.y - (hasCandle ? 18 : 12));
+    if (!ready) return false;
+    if (rec) { pet.recallWallPlan = null; pet.recallGapTries = 0; }
+    const sm = hasCandle ? getMod('__agPrismMascotRoamStack') : null;
+    const mantle = isComp && !hasCandle;
+    const lx = hasCandle ? (sm?.avoidHabitatX ? sm.avoidHabitatX(c.x2 - 28, c, terrain, pet.scale) : c.x2 - 28)
+      : (fromRight ? c.x2 - (mantle ? 18 : 22) : c.x1 + (mantle ? 18 : 26));
+    const dur = mantle ? 185 : (hasCandle ? 300 : 240);
+    const minApex = mantle ? 7 : (hasCandle ? max(42, round((pet.y - terrain.habitatRect.top) + 22)) : 18);
+    pet.popUpUntil = now + dur + 35;
+    startJumpToLedge(pet, c, lx, now, { durationMs: dur, minApex, mantle, recall: rec, allowWide: true, onLandPose: !rec && hasCandle ? 'happy' : null, onLandSym: hasCandle ? 'spark' : null, onLandDur: 700 });
+    if (!mantle) { pet.sym = 'spark'; pet.symUntil = now + 760; }
+    if (rec) pet.recallReactUntil = now + dur + 35;
     return true;
   }
 
@@ -119,49 +141,35 @@
     }
 
     const pool = (opts.terrain && Array.isArray(opts.terrain.textLedges) ? opts.terrain.textLedges : []).filter((l) => l && l !== pet.ledge && (l.paneId || 'chat') === curPane);
-    const steps = [];
+    const steps = [], dir = dyTotal < 0 ? -1 : 1;
     let curY = pet.y, curX = pet.x;
-    const dir = dyTotal < 0 ? -1 : 1; // -1 = climbing up, +1 = hopping down
-
     for (let s = 0; s < 4; s++) {
       if (abs(targetLedge.y - curY) <= MAX_SINGLE_HOP_DY) break;
-      const stepLimit = s === 0 && isFromComposerUp ? COMPOSER_LAUNCH_DY : MAX_SINGLE_HOP_DY;
-      let best = null, bestScore = Infinity;
+      const lim = s === 0 && isFromComposerUp ? COMPOSER_LAUNCH_DY : MAX_SINGLE_HOP_DY;
+      let best = null, bestS = Infinity;
       for (let i = 0; i < pool.length; i++) {
-        const cand = pool[i];
-        const dStep = (cand.y - curY) * dir;
-        if (dStep < 14 || dStep > stepLimit || (targetLedge.y - cand.y) * dir < -8) continue;
-        const hGap = horizGapToLedge(curX, cand);
-        if (hGap > MAX_SINGLE_HOP_DX) continue;
-        const score = abs(stepLimit * 0.85 - dStep) + hGap * 0.4;
-        if (score < bestScore) { bestScore = score; best = cand; }
+        const c = pool[i], ds = (c.y - curY) * dir;
+        if (ds < 14 || ds > lim || (targetLedge.y - c.y) * dir < -8) continue;
+        const hg = horizGapToLedge(curX, c);
+        if (hg > MAX_SINGLE_HOP_DX) continue;
+        const sc = abs(lim * 0.85 - ds) + hg * 0.4;
+        if (sc < bestS) { bestS = sc; best = c; }
       }
       if (!best) break;
-      const stepX = clampOnLedge(best, clamp(pickRestX(best, curX, best.scale || 1, MAX_SINGLE_HOP_DX), curX - MAX_SINGLE_HOP_DX, curX + MAX_SINGLE_HOP_DX), best.scale || 1);
-      if (abs(stepX - curX) > MAX_SINGLE_HOP_DX + 2) break;
-      steps.push({ ledge: best, x: stepX });
-      curY = best.y; curX = stepX;
+      const sx = clampOnLedge(best, clamp(pickRestX(best, curX, best.scale || 1, MAX_SINGLE_HOP_DX), curX - MAX_SINGLE_HOP_DX, curX + MAX_SINGLE_HOP_DX), best.scale || 1);
+      if (abs(sx - curX) > MAX_SINGLE_HOP_DX + 2) break;
+      steps.push({ ledge: best, x: sx }); curY = best.y; curX = sx;
     }
-
-    const finalMaxDy = steps.length === 0 && isFromComposerUp ? COMPOSER_LAUNCH_DY : MAX_SINGLE_HOP_DY + 20;
-    if (abs(targetLedge.y - curY) <= finalMaxDy && horizGapToLedge(curX, targetLedge) <= MAX_SINGLE_HOP_DX) {
+    const fDy = steps.length === 0 && isFromComposerUp ? COMPOSER_LAUNCH_DY : MAX_SINGLE_HOP_DY + 20;
+    if (abs(targetLedge.y - curY) <= fDy && horizGapToLedge(curX, targetLedge) <= MAX_SINGLE_HOP_DX) {
       const fx = clampOnLedge(targetLedge, clamp(clampedTx, curX - MAX_SINGLE_HOP_DX, curX + MAX_SINGLE_HOP_DX), targetLedge.scale || 1);
-      if (abs(fx - curX) <= MAX_SINGLE_HOP_DX + 2) {
-        steps.push({ ledge: targetLedge, x: fx, onLandPose: opts.onLandPose, onLandSym: opts.onLandSym, onLandDur: opts.onLandDur, recall: opts.recall });
-      }
+      if (abs(fx - curX) <= MAX_SINGLE_HOP_DX + 2) steps.push({ ledge: targetLedge, x: fx, onLandPose: opts.onLandPose, onLandSym: opts.onLandSym, onLandDur: opts.onLandDur, recall: opts.recall });
     }
     if (!steps.length) {
-      if (opts.recall) {
-        pet.recalled = true;
-        startGentleFall(pet, now, { vx: clamp((targetLedge.x1 + targetLedge.x2) * 0.5 - pet.x, -90, 90), vy: 36, pose: 'balance' });
-        return true;
-      }
+      if (opts.recall) { pet.recalled = true; startGentleFall(pet, now, { vx: clamp((targetLedge.x1 + targetLedge.x2) * 0.5 - pet.x, -90, 90), vy: 36, pose: 'balance' }); return true; }
       if (pet.ledge && abs(clampedTx - pet.x) > MAX_SINGLE_HOP_DX) {
-        const walkX = clampOnLedge(pet.ledge, clampedTx, pet.scale);
-        if (abs(walkX - pet.x) >= 16) {
-          pet.state = STATES.WALK_LEDGE; pet.walkTargetX = walkX; pet.mirror = walkX < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now;
-          return true;
-        }
+        const wx = clampOnLedge(pet.ledge, clampedTx, pet.scale);
+        if (abs(wx - pet.x) >= 16) { pet.state = STATES.WALK_LEDGE; pet.walkTargetX = wx; pet.mirror = wx < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; }
       }
       return false;
     }
@@ -210,8 +218,7 @@
     pet.y = ledge.y;
     pet.paneId = ledge.kind === 'floor' && pm?.paneIdAtX && opts.terrain?.panes?.length ? pm.paneIdAtX(opts.terrain.panes, pet.x) : (ledge.paneId || 'chat');
     pet.inViewport = Boolean(ledge.inViewport); pet.stackedOn = null; pet.stackUntil = 0;
-    const sh = ledge.paneScrollEl || opts.terrain?.viewportEl, sr = ledge.paneScrollRect || opts.terrain?.vpRect;
-    if (pet.inViewport && sr && sh) { pet.scrollX = pet.x - sr.left + (Number(sh.scrollLeft) || 0); pet.scrollY = pet.y - sr.top + (Number(sh.scrollTop) || 0); }
+    syncScroll(pet, ledge, opts.terrain);
     pet.targetScale = sc; pet.state = STATES.IDLE; pet.offscreenAt = 0;
     pet.sqW = 1; pet.sqH = -1; pet.sqUntil = now + 120;
     if (pet.recoilSettle) { pet.recoilSettle = 0; pet.recoilBounces = 0; pet.jellyPop = { startAt: now, dur: 380, axis: 'h', dir: -1, strength: 0.32, mode: 'recoil', cycles: 2.8 }; }
@@ -311,71 +318,97 @@
       pet.nextDecisionAt = now + randRange(quietSpot ? 12000 : 9000, quietSpot ? 22000 : 18000);
       return;
     }
-    if (actsMod?.trySignatureIdleAct?.(pet, allPets, terrain, now, { activity: activityKey })) {
-      pet.nextDecisionAt = now + randRange(preset.roamIntervalMs[0], preset.roamIntervalMs[1]); return;
-    }
+    const sched = () => { pet.nextDecisionAt = now + randRange(preset.roamIntervalMs[0], preset.roamIntervalMs[1]); };
+    if (actsMod?.trySignatureIdleAct?.(pet, allPets, terrain, now, { activity: activityKey })) { sched(); return; }
 
     const isSpotTaken = (l, cx) => allPets.some((o) => o !== pet && o.ledge && abs(o.y - l.y) < 18 && abs(o.x - cx) < 34);
     const occupiedYs = allPets.filter((o) => o !== pet && o.ledge).map((o) => o.y);
     const isCrowded = (l) => occupiedYs.some((oy) => abs(oy - l.y) < 32);
-    const sleepy = now - pet.lastActivityAt > preset.sleepAfterMs * 0.62;
-
-    const roll = random();
-    // 1) Cozy short stroll strictly along current ledge (subtly biased away from crowded left zones)
+    const sleepy = now - pet.lastActivityAt > preset.sleepAfterMs * 0.62, roll = random();
     if (pet.ledge && roll < 0.44 && pet.ledge.x2 - pet.ledge.x1 > 56) {
       const candX = evMod?.pickStrollTargetX
         ? evMod.pickStrollTargetX(pet, pet.ledge, allPets, terrain, ledgeBoundsX)
         : (() => { const { lo, hi } = ledgeBoundsX(pet.ledge, pet.scale); const step = randRange(24, min(72, hi - lo)); return clamp(pet.x + (random() < 0.5 ? -step : step), lo, hi); })();
       if (abs(candX - pet.x) >= 16 && !isSpotTaken(pet.ledge, candX)) {
-        pet.state = STATES.WALK_LEDGE; pet.walkTargetX = candX; pet.mirror = candX < pet.x;
-        pet.pose = 'walk'; pet.poseUntil = 0; pet.stateChangedAt = now;
-        pet.nextDecisionAt = now + randRange(preset.roamIntervalMs[0], preset.roamIntervalMs[1]);
-        return;
+        pet.state = STATES.WALK_LEDGE; pet.walkTargetX = candX; pet.mirror = candX < pet.x; pet.pose = 'walk'; pet.poseUntil = 0; pet.stateChangedAt = now;
+        sched(); return;
       }
     }
-
-    // 2) Shimeji wall climb ONLY when already close to a window edge or sidebar sash (<= 120px)
     if (roll < 0.44 + preset.climbChance && terrain.walls.length) {
       const nearWalls = terrain.walls.filter((w) => abs(w.x - pet.x) <= 120);
       if (nearWalls.length) {
-        const wall = nearWalls[Math.floor(random() * nearWalls.length)];
-        const jumpX = wall.side === 'left' ? wall.x + 14 : wall.x - 14;
-        const jumpY = clamp(pet.y + randRange(-42, 42), wall.y1 + 32, wall.y2 - 32);
-        const pseudoLedge = { id: wall.id, kind: 'wall', inViewport: false, x1: jumpX - 4, x2: jumpX + 4, y: jumpY, scale: 0.88, _attachWall: wall };
-        startJumpToLedge(pet, pseudoLedge, jumpX, now);
-        pet.nextDecisionAt = now + randRange(preset.roamIntervalMs[0], preset.roamIntervalMs[1]);
-        return;
+        const w = nearWalls[Math.floor(random() * nearWalls.length)], jx = w.side === 'left' ? w.x + 14 : w.x - 14;
+        const jy = clamp(pet.y + randRange(-42, 42), w.y1 + 32, w.y2 - 32);
+        startJumpToLedge(pet, { id: w.id, kind: 'wall', inViewport: false, x1: jx - 4, x2: jx + 4, y: jy, scale: 0.88, _attachWall: w }, jx, now);
+        sched(); return;
       }
     }
-
-    // 2.5) Cross-pane jelly-squeeze exploration (1C adaptive across narrow/medium/wide screens)
-    const panesMod = getMod('__agPrismMascotRoamPanes');
-    if (panesMod?.tryCrossPaneSqueeze?.(pet, terrain, { pickRestX, landPetOnLedge, startGentleFall, startJumpToLedge, ledgeBoundsX, STATES }, now)) { pet.nextDecisionAt = now + randRange(preset.roamIntervalMs[0], preset.roamIntervalMs[1]); return; }
-
-    // 3) Hop STRICTLY 1-2 lines vertically & <= MAX_SINGLE_HOP_DX horizontally (composer first-leap allows charged 230px launch!)
+    const pm = getMod('__agPrismMascotRoamPanes');
+    if (pm?.tryCrossPaneSqueeze?.(pet, terrain, { pickRestX, landPetOnLedge, startGentleFall, startJumpToLedge, ledgeBoundsX, STATES }, now)) { sched(); return; }
     if (terrain.textLedges.length && random() < preset.textHopChance) {
-      const curPane = pet.ledge?.kind === 'floor' ? (panesMod?.paneIdAtX?.(terrain.panes, pet.x) || pet.paneId || 'chat') : (pet.ledge?.paneId || pet.paneId || 'chat');
-      const maxDy = pet.ledge && pet.ledge.kind === 'composer' ? COMPOSER_LAUNCH_DY : MAX_SINGLE_HOP_DY;
-      const nearby = terrain.textLedges.filter((l) => l !== pet.ledge && (l.paneId || 'chat') === curPane && abs(l.y - pet.y) <= maxDy && abs(l.y - pet.y) >= 10 && horizGapToLedge(pet.x, l) <= MAX_SINGLE_HOP_DX);
-      const free = nearby.filter((l) => !isCrowded(l));
-      const pool = free.length ? free : nearby;
+      const curP = pet.ledge?.kind === 'floor' ? (pm?.paneIdAtX?.(terrain.panes, pet.x) || pet.paneId || 'chat') : (pet.ledge?.paneId || pet.paneId || 'chat');
+      const maxDy = pet.ledge?.kind === 'composer' ? COMPOSER_LAUNCH_DY : MAX_SINGLE_HOP_DY;
+      const nearby = terrain.textLedges.filter((l) => l !== pet.ledge && (l.paneId || 'chat') === curP && abs(l.y - pet.y) <= maxDy && abs(l.y - pet.y) >= 10 && horizGapToLedge(pet.x, l) <= MAX_SINGLE_HOP_DX);
+      const free = nearby.filter((l) => !isCrowded(l)), pool = free.length ? free : nearby;
       if (pool.length) {
         const pick = evMod?.pickWeightedNearbyLedge
           ? evMod.pickWeightedNearbyLedge(pet, allPets, terrain, pool, sleepy, MAX_SINGLE_HOP_DX, ledgeBoundsX)
-          : (() => { const chosen = pool[Math.floor(random() * pool.length)]; return { ledge: chosen, destX: pickRestX(chosen, pet.x, chosen.scale || 1, MAX_SINGLE_HOP_DX) }; })();
+          : (() => { const ch = pool[Math.floor(random() * pool.length)]; return { ledge: ch, destX: pickRestX(ch, pet.x, ch.scale || 1, MAX_SINGLE_HOP_DX) }; })();
         if (pick?.ledge && abs(pick.destX - pet.x) <= MAX_SINGLE_HOP_DX + 2 && !isSpotTaken(pick.ledge, pick.destX)) {
-          startJumpToLedge(pet, pick.ledge, pick.destX, now);
-          pet.nextDecisionAt = now + randRange(preset.roamIntervalMs[0], preset.roamIntervalMs[1]);
-          return;
+          startJumpToLedge(pet, pick.ledge, pick.destX, now); sched(); return;
         }
       }
     }
-
-    // 4) If near bottom of chat, calmly hop down to composer within MAX_SINGLE_HOP_DX
     if (terrain.composerLedge && pet.ledge !== terrain.composerLedge && abs(terrain.composerLedge.y - pet.y) <= 200 && horizGapToLedge(pet.x, terrain.composerLedge) <= MAX_SINGLE_HOP_DX) {
       startJumpToLedge(pet, terrain.composerLedge, pickRestX(terrain.composerLedge, pet.x, 1, MAX_SINGLE_HOP_DX), now);
     }
-    pet.nextDecisionAt = now + randRange(preset.roamIntervalMs[0], preset.roamIntervalMs[1]);
+    sched();
+  }
+
+  function dropWithRiders(pet, allPets, now) {
+    pet.routeQueue = [];
+    startGentleFall(pet, now, { vx: 0, vy: 26, pose: 'balance' });
+    if (!Array.isArray(allPets)) return;
+    for (let i = 0; i < allPets.length; i++) {
+      const r = allPets[i];
+      if (r && r.stackedOn === pet.id) { r.stackedOn = null; r.stackUntil = 0; if (r.state !== STATES.DRAG) startGentleFall(r, now, { vx: randRange(-26, 26), vy: 22, pose: 'balance' }); }
+    }
+  }
+
+  function findLiveSupportLedge(pet, terrain, paneOverride) {
+    const list = terrain?.ledges, pl = pet?.ledge;
+    if (!pl || !Array.isArray(list)) return null;
+    if (pl.kind === 'floor') return terrain.floorLedge || null;
+    const pPane = paneOverride || pl.paneId || pet.paneId || 'chat';
+    if (pl.kind === 'composer') {
+      if (pPane !== 'chat') return null;
+      const m = list.find((l) => l && l.kind === 'composer' && pet.x >= l.x1 - 6 && pet.x <= l.x2 + 6 && abs(l.y - pet.y) <= 18);
+      return m || (terrain.composerLedge && pet.x >= terrain.composerLedge.x1 - 6 && pet.x <= terrain.composerLedge.x2 + 6 && abs(terrain.composerLedge.y - pet.y) <= 18 ? terrain.composerLedge : null);
+    }
+    let best = null, bestD = 12;
+    for (let i = 0; i < list.length; i++) {
+      const l = list[i];
+      if (!l || l.kind === 'floor' || (l.paneId || 'chat') !== pPane || pet.x < l.x1 - 4 || pet.x > l.x2 + 4) continue;
+      const d = abs(l.y - pet.y);
+      if (d <= bestD && (!best || (pl.anchorEl && l.anchorEl === pl.anchorEl) || l.id === pl.id || d < bestD)) { best = l; bestD = d; }
+    }
+    return best;
+  }
+
+  function reconcilePetsWithTerrain(pets, terrain, now, resolveAnchor) {
+    if (!Array.isArray(pets) || !terrain) return;
+    for (let i = 0; i < pets.length; i++) {
+      const pet = pets[i];
+      if (!pet || pet.stackedOn || pet.imagePhoto || pet.imageSwim || pet.offscreenAt) continue;
+      if (pet.state !== STATES.IDLE && pet.state !== STATES.SLEEP_ON_LINE && pet.state !== STATES.WALK_LEDGE) continue;
+      const live = findLiveSupportLedge(pet, terrain);
+      if (live) { pet.ledge = live; pet.y = live.y; pet.inViewport = Boolean(live.inViewport); pet.x = clampOnLedge(live, pet.x, pet.scale); syncScroll(pet, live, terrain); continue; }
+      if (pet.ledge?.kind === 'textLine' && pet.ledge.anchorEl && terrain.textLedges?.length >= 40 && typeof resolveAnchor === 'function') {
+        const res = resolveAnchor(pet.ledge);
+        if (res?.connected && res.x2 - res.x1 >= 18 && pet.x >= res.x1 - 4 && pet.x <= res.x2 + 4 && abs(res.y - pet.y) <= 12) continue;
+      }
+      dropWithRiders(pet, pets, now);
+    }
   }
 
   function stepPet(pet, dtSec, terrain, resolveAnchorPosition, allPets, opts = {}) {
@@ -391,22 +424,32 @@
     if (pet.symUntil && now >= pet.symUntil) { pet.sym = null; pet.symUntil = 0; }
     if (pet.poseUntil && now >= pet.poseUntil && pet.state === STATES.IDLE) { pet.pose = 'idle'; pet.poseUntil = 0; pet.rot = 0; }
 
-    const dropOff = () => { pet.routeQueue = []; startGentleFall(pet, now, { vx: 0, vy: 26, pose: 'balance' }); };
-    if ((pet.state === STATES.IDLE || pet.state === STATES.SLEEP_ON_LINE || pet.state === STATES.WALK_LEDGE) && !pet.stackedOn && !pet.imagePhoto && !pet.imageSwim) {
+    const dropOff = () => dropWithRiders(pet, allPets, now);
+    const isGrounded = pet.state === STATES.IDLE || pet.state === STATES.SLEEP_ON_LINE || pet.state === STATES.WALK_LEDGE;
+    if (isGrounded && pet.stackedOn) {
+      const h = Array.isArray(allPets) ? allPets.find((p) => p && p.id === pet.stackedOn) : null;
+      if (!h || !h.ledge || h.stackedOn || (h.state !== STATES.IDLE && h.state !== STATES.SLEEP_ON_LINE)) {
+        pet.stackedOn = null; pet.stackUntil = 0; dropOff(); return;
+      }
+    } else if (isGrounded && !pet.imagePhoto && !pet.imageSwim) {
       if (!pet.ledge) { dropOff(); return; }
       const pr = pet.ledge.paneScrollRect || terrain?.vpRect;
       if (pet.ledge.inViewport && (!pr || pr.width < 80 || pr.height < 60)) { dropOff(); return; }
       if (pet.ledge.anchorEl) {
         const res = resolveAnchorPosition(pet.ledge);
-        if (!res?.connected) { dropOff(); return; }
+        if (!res?.connected || res.x2 - res.x1 < 18 || res.y - pet.y > 14) { dropOff(); return; }
         pet.y = pet.ledge.y = res.y; pet.ledge.x1 = res.x1; pet.ledge.x2 = res.x2;
         const lp = Array.isArray(terrain?.panes) ? terrain.panes.find((pn) => pn?.id === (pet.ledge.paneId || 'chat')) : null;
-        const outP = Boolean(lp?.rect && (pet.x < lp.rect.left - 4 || pet.x > lp.rect.right + 4));
-        if (outP || ((pet.x < res.x1 - 4 || pet.x > res.x2 + 4) && pet.state !== STATES.WALK_LEDGE)) { dropOff(); return; }
+        if ((lp?.rect && (pet.x < lp.rect.left - 4 || pet.x > lp.rect.right + 4)) || pet.x < res.x1 - 4 || pet.x > res.x2 + 4) { dropOff(); return; }
         pet.x = clampOnLedge(pet.ledge, pet.x, pet.scale);
-        const sh = pet.ledge.paneScrollEl || terrain?.viewportEl, sr = pet.ledge.paneScrollRect || terrain?.vpRect;
-        if (pet.inViewport && sr && sh) { pet.scrollX = pet.x - sr.left + (Number(sh.scrollLeft) || 0); pet.scrollY = pet.y - sr.top + (Number(sh.scrollTop) || 0); }
-      } else if (pet.ledge.kind === 'floor' && terrain?.winH && abs(pet.y - (terrain.winH - 4)) > 6) { dropOff(); return; }
+        syncScroll(pet, pet.ledge, terrain);
+      } else if (pet.ledge.kind === 'floor') {
+        if ((terrain && terrain.floorLedge === null) || (terrain?.winH && abs(pet.y - (terrain.winH - 4)) > 6)) { dropOff(); return; }
+      } else if (Array.isArray(terrain?.ledges)) {
+        const live = findLiveSupportLedge(pet, terrain);
+        if (!live) { dropOff(); return; }
+        pet.ledge = live; pet.y = live.y;
+      }
     }
 
     // Organic offscreen re-entry after brief grace period
@@ -437,17 +480,11 @@
 
     if (pet.state === STATES.WAKE_ON_SCROLL) {
       if (now >= pet.wakeUntil) {
-        if (pet.wakeScrollSpeed >= 180) {
-          startGentleFall(pet, now, { vx: randRange(-30, 30), vy: 24, pose: 'balance', sym: 'sweat' });
-        } else {
-          const vp = terrain?.vpRect, curP = pet.ledge?.paneId || pet.paneId || 'chat';
-          const lower = vp ? pickLowerVisibleLedge(terrain, vp.top + 48, vp.bottom - 20, pet.x, curP) : null;
-          if (lower && lower !== pet.ledge) {
-            startJumpToLedge(pet, lower, pickRestX(lower, pet.x, lower.scale || 1, MAX_SINGLE_HOP_DX), now);
-          } else {
-            pet.state = STATES.IDLE;
-            pet.pose = 'idle';
-          }
+        if (pet.wakeScrollSpeed >= 180) startGentleFall(pet, now, { vx: randRange(-30, 30), vy: 24, pose: 'balance', sym: 'sweat' });
+        else {
+          const vp = terrain?.vpRect, low = vp ? pickLowerVisibleLedge(terrain, vp.top + 48, vp.bottom - 20, pet.x, pet.ledge?.paneId || pet.paneId || 'chat') : null;
+          if (low && low !== pet.ledge) startJumpToLedge(pet, low, pickRestX(low, pet.x, low.scale || 1, MAX_SINGLE_HOP_DX), now);
+          else { pet.state = STATES.IDLE; pet.pose = 'idle'; }
         }
       }
       return;
@@ -476,13 +513,14 @@
       pet.x = j.x0 + (j.x1 - j.x0) * ease;
       const baseY = j.y0 + (j.y1 - j.y0) * ease;
       pet.y = baseY - sin(t * PI) * j.apex;
-      pet.rot = (j.x1 >= j.x0 ? 1 : -1) * sin(t * PI) * 10;
+      pet.rot = j.mantle ? j.rot0 * (1 - ease) : (j.x1 >= j.x0 ? 1 : -1) * sin(t * PI) * 10;
       if (t >= 1) {
         if (j.wallKick) {
-          const wk = j.wallKick;
+          const wk = j.wallKick, needHurdle = wk.side === 'right' && terrain?.habitatRect;
+          const kApex = needHurdle ? max(54, round((pet.y - wk.targetLedge.y) + 28)) : max(24, round((pet.y - wk.targetLedge.y) * 0.5 + 14));
           pet.jellyPop = { startAt: now, dur: 280, axis: 'v', dir: wk.side === 'left' ? -1 : 1, strength: 1 };
           pet.sym = 'spark'; pet.symUntil = now + 760; pet.popUpUntil = now + 340;
-          startJumpToLedge(pet, wk.targetLedge, wk.landX, now, { durationMs: 320, minApex: max(54, round((pet.y - wk.targetLedge.y) + 28)), recall: j.recall, allowWide: true, onLandPose: 'happy', onLandSym: 'spark', onLandDur: 720 });
+          startJumpToLedge(pet, wk.targetLedge, wk.landX, now, { durationMs: needHurdle ? 320 : 250, minApex: kApex, recall: j.recall, allowWide: true, onLandPose: 'happy', onLandSym: 'spark', onLandDur: 720 });
           return;
         }
         if (j.targetLedge && j.targetLedge._attachWall) {
@@ -550,75 +588,49 @@
     }
 
     if (pet.state === STATES.CLIMB_WALL) {
-      const wall = pet.wall;
-      if (!wall) { startGentleFall(pet, now); return; }
-      const climbSpeed = pet.recalled ? (pet.climbDir > 0 ? 180 : 145) : 42;
-      pet.y += pet.climbDir * climbSpeed * dt;
+      const w = pet.wall;
+      if (!w) { startGentleFall(pet, now); return; }
+      pet.y += pet.climbDir * (pet.recalled ? (pet.climbDir > 0 ? 180 : 145) : 42) * dt;
       pet.pose = 'walk';
-      if (pet.y <= wall.y1 + 24) { pet.y = wall.y1 + 24; pet.climbDir = 1; }
-      if (pet.y >= wall.y2 - 24) { pet.y = wall.y2 - 24; pet.climbDir = -1; }
-      if (wall.compClimb && !pet.recalled && terrain?.composerLedge && pet.y <= terrain.composerLedge.y - (wall.fromRight && terrain.habitatRect ? 56 : 44)) {
-        const c = terrain.composerLedge, sm = getMod('__agPrismMascotRoamStack');
-        const raw = wall.fromRight ? c.x2 - 28 : c.x1 + 32, lx = sm?.avoidHabitatX ? sm.avoidHabitatX(raw, c, terrain, pet.scale) : raw;
-        startJumpToLedge(pet, c, lx, now, { durationMs: 310, minApex: wall.fromRight ? 52 : 36, allowWide: true, onLandPose: 'happy', onLandSym: 'spark', onLandDur: 700 });
-        return;
-      }
+      if (pet.y <= w.y1 + 24) { pet.y = w.y1 + 24; pet.climbDir = 1; }
+      if (pet.y >= w.y2 - 24) { pet.y = w.y2 - 24; pet.climbDir = -1; }
+      if (w.compClimb && !pet.recalled && finishComposerWallClimb(pet, terrain, now, { fromRight: w.fromRight })) return;
       if (now >= pet.climbUntil) {
-        const target = pickLowerVisibleLedge(terrain, max(60, pet.y - 120), min(terrain.winH - 40, pet.y + 180), pet.x, pet.paneId || 'chat');
-        if (target && startJumpToLedge(pet, target, pickRestX(target, pet.x, target.scale || 1, MAX_SINGLE_HOP_DX), now)) return;
+        const tgt = pickLowerVisibleLedge(terrain, max(60, pet.y - 120), min(terrain.winH - 40, pet.y + 180), pet.x, pet.paneId || 'chat');
+        if (tgt && startJumpToLedge(pet, tgt, pickRestX(tgt, pet.x, tgt.scale || 1, MAX_SINGLE_HOP_DX), now)) return;
         startGentleFall(pet, now);
       }
       return;
     }
 
     if (pet.state === STATES.WALK_LEDGE) {
-      const ledge = pet.ledge;
-      if (!ledge) { pet.state = STATES.IDLE; return; }
-      const isRecWalk = Boolean(pet.recalled && Number.isFinite(pet.recallTargetX));
-      const speed = (isRecWalk ? 285 : 36) * clamp(pet.scale, isRecWalk ? 0.85 : 0.65, 1.08);
-      const clampedTarget = clampOnLedge(ledge, pet.walkTargetX, pet.scale);
-      const dx = clampedTarget - pet.x;
-      if (abs(dx) <= speed * dt + 2) {
-        pet.x = clampedTarget;
-        pet.state = STATES.IDLE;
-        pet.pose = 'idle';
-        pet.stateChangedAt = now;
-      } else {
-        const dir = dx > 0 ? 1 : -1;
-        pet.x = clampOnLedge(ledge, pet.x + dir * speed * dt, pet.scale);
-        pet.mirror = dir < 0;
-        pet.pose = 'walk';
-      }
-      if (pet.inViewport) {
-        const sh = pet.ledge?.paneScrollEl || terrain?.viewportEl;
-        const sr = pet.ledge?.paneScrollRect || terrain?.vpRect;
-        if (sh && sr) { pet.scrollX = pet.x - sr.left + (Number(sh.scrollLeft) || 0); pet.scrollY = pet.y - sr.top + (Number(sh.scrollTop) || 0); }
-      }
+      const l = pet.ledge;
+      if (!l) { pet.state = STATES.IDLE; return; }
+      const isRec = Boolean(pet.recalled && Number.isFinite(pet.recallTargetX));
+      const spd = (isRec ? 285 : 36) * clamp(pet.scale, isRec ? 0.85 : 0.65, 1.08);
+      const tx = clampOnLedge(l, pet.walkTargetX, pet.scale), dx = tx - pet.x;
+      if (abs(dx) <= spd * dt + 2) { pet.x = tx; pet.state = STATES.IDLE; pet.pose = 'idle'; pet.stateChangedAt = now; }
+      else { const d = dx > 0 ? 1 : -1; pet.x = clampOnLedge(l, pet.x + d * spd * dt, pet.scale); pet.mirror = d < 0; pet.pose = 'walk'; }
+      syncScroll(pet, pet.ledge, terrain);
       return;
     }
 
-    // Advance multi-step route queue one 1-2 line hop at a time (re-validating pane & horizontal cap)
     if (pet.state === STATES.IDLE && Array.isArray(pet.routeQueue) && pet.routeQueue.length > 0 && now >= pet.routePauseUntil) {
-      const nextStep = pet.routeQueue.shift();
-      const curP = pet.ledge?.paneId || pet.paneId || 'chat', np = nextStep?.ledge?.paneId || 'chat';
-      if (nextStep && nextStep.ledge && (nextStep.recall || (curP === np && abs(nextStep.x - pet.x) <= MAX_SINGLE_HOP_DX + 10))) {
-        startJumpToLedge(pet, nextStep.ledge, nextStep.x, now, {
-          onLandPose: nextStep.onLandPose, onLandSym: nextStep.onLandSym, onLandDur: nextStep.onLandDur, recall: nextStep.recall,
-        });
+      const ns = pet.routeQueue.shift(), cp = pet.ledge?.paneId || pet.paneId || 'chat', np = ns?.ledge?.paneId || 'chat';
+      if (ns?.ledge && (ns.recall || (cp === np && abs(ns.x - pet.x) <= MAX_SINGLE_HOP_DX + 10))) {
+        startJumpToLedge(pet, ns.ledge, ns.x, now, { onLandPose: ns.onLandPose, onLandSym: ns.onLandSym, onLandDur: ns.onLandDur, recall: ns.recall });
         return;
       }
       pet.routeQueue = [];
     }
 
-    // Autonomous decision tick for IDLE / SLEEP_ON_LINE
     if (!pet.recalled && !pet.crossPlan && !pet.viewDocked && !opts.paused && now >= pet.nextDecisionAt) {
       if (pet.state === STATES.SLEEP_ON_LINE) {
         pet.state = STATES.IDLE;
-        const spoutWake = pet.kind === 'whale' && random() < 0.45;
-        pet.pose = spoutWake ? 'whaleSpout' : 'yawn'; pet.poseUntil = now + (spoutWake ? 1600 : 1100);
-        pet.sym = spoutWake ? 'spark' : 'tilde'; pet.symUntil = now + (spoutWake ? 1500 : 900);
-        pet.lastActivityAt = now;
-        pet.nextDecisionAt = now + randRange(3500, 7500);
+        const sw = pet.kind === 'whale' && random() < 0.45;
+        pet.pose = sw ? 'whaleSpout' : 'yawn'; pet.poseUntil = now + (sw ? 1600 : 1100);
+        pet.sym = sw ? 'spark' : 'tilde'; pet.symUntil = now + (sw ? 1500 : 900);
+        pet.lastActivityAt = now; pet.nextDecisionAt = now + randRange(3500, 7500);
       } else if (pet.state === STATES.IDLE && (!pet.poseUntil || now >= pet.poseUntil) && !(pet.sulkUntil > now) && !(pet.dizzyUntil > now) && !pet.deepThink) {
         chooseAutonomousAction(pet, allPets, terrain, activityKey, now);
       }
@@ -627,22 +639,12 @@
 
   function releaseDrag(pet, vx, vy, terrain, now) {
     if (!pet) return;
-    const speed = Math.hypot(vx, vy);
-    if (speed < 220) {
+    if (Math.hypot(vx, vy) < 220) {
       const drop = findDropTarget(terrain, pet.x, pet.y, true);
-      // Only seat immediately when feet are already touching the surface (<= 3px);
-      // releasing at ANY height above a ledge or edge always plays a real gravity fall!
-      if (drop && drop.kind !== 'floor' && abs(drop.y - pet.y) <= 3 && pet.x >= drop.x1 - 4 && pet.x <= drop.x2 + 4) {
-        landPetOnLedge(pet, drop, pet.x, now, { terrain });
-        return;
-      }
-      const nearWall = findNearWall(terrain, pet.x, pet.y, 14);
-      if (nearWall && (nearWall.id === 'wall-left' || nearWall.id === 'wall-right')) {
-        startWallClimb(pet, nearWall, pet.y, now);
-        return;
-      }
-      startGentleFall(pet, now, { vx: vx * 0.25, vy: 24, pose: 'balance' });
-      return;
+      if (drop && drop.kind !== 'floor' && abs(drop.y - pet.y) <= 3 && pet.x >= drop.x1 - 4 && pet.x <= drop.x2 + 4) { landPetOnLedge(pet, drop, pet.x, now, { terrain }); return; }
+      const nw = findNearWall(terrain, pet.x, pet.y, 14);
+      if (nw && (nw.id === 'wall-left' || nw.id === 'wall-right')) { startWallClimb(pet, nw, pet.y, now); return; }
+      startGentleFall(pet, now, { vx: vx * 0.25, vy: 24, pose: 'balance' }); return;
     }
     pet.state = STATES.TOSS_BALLISTIC; pet.ledge = null; pet.wall = null; pet.inViewport = false;
     pet.vx = clamp(vx, -560, 560); pet.vy = clamp(vy, -620, 420);
@@ -651,7 +653,7 @@
 
   return {
     STATES, ACTIVITY_PRESETS, MAX_SINGLE_HOP_DY, MAX_SINGLE_HOP_DX, ledgeBoundsX, clampOnLedge,
-    createPetEntity, pickRestX, startJumpToLedge, navigateToLedge, startWallClimb, startGentleFall,
-    landPetOnLedge, handleViewportScroll, findDropTarget, findNearWall, stepPet, releaseDrag,
+    createPetEntity, pickRestX, startJumpToLedge, finishComposerWallClimb, navigateToLedge, startWallClimb, startGentleFall,
+    landPetOnLedge, handleViewportScroll, findDropTarget, findNearWall, dropWithRiders, findLiveSupportLedge, reconcilePetsWithTerrain, stepPet, releaseDrag,
   };
 });
