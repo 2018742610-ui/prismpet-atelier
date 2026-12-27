@@ -60,47 +60,28 @@
     return m === dT ? 'top' : m === dL ? 'left' : m === dR ? 'right' : 'bottom';
   }
 
-  function roundedBoxMetrics(cr, sc, terrain) {
-    const rPet = BODY_HALF_PX * sc;
-    const w = max(1, cr.right - cr.left);
-    const h = max(1, cr.bottom - cr.top);
+  function roundedBoxMetrics(cr, sc, t) {
+    const rPet = BODY_HALF_PX * sc, w = max(1, cr.right - cr.left), h = max(1, cr.bottom - cr.top);
     const R = clamp(Number.isFinite(Number(cr.radius)) ? Number(cr.radius) : 10, 4, min(32, min(w, h) * 0.48));
-    const winH = max(cr.bottom, Number(terrain?.winH) || cr.bottom);
-    const hasUnderSpace = (winH - cr.bottom) >= round(40 * sc);
-    const coreL = cr.left + R;
-    const coreR = cr.right - R;
-    const coreT = cr.top + R;
-    const coreB = hasUnderSpace ? (cr.bottom - R) : max(winH + 999, cr.bottom + 999);
-    const rEff = R + rPet;
+    const winH = max(cr.bottom, Number(t?.winH) || cr.bottom), hasUnderSpace = (winH - cr.bottom) >= round(40 * sc);
     return {
-      rPet, R, rEff, winH, hasUnderSpace,
-      coreL, coreR, coreT, coreB,
-      leftWall: cr.left - rPet,
-      rightWall: cr.right + rPet,
-      topWall: cr.top - rPet,
+      rPet, R, rEff: R + rPet, winH, hasUnderSpace,
+      coreL: cr.left + R, coreR: cr.right - R, coreT: cr.top + R,
+      coreB: hasUnderSpace ? (cr.bottom - R) : max(winH + 999, cr.bottom + 999),
+      leftWall: cr.left - rPet, rightWall: cr.right + rPet, topWall: cr.top - rPet,
       botWall: hasUnderSpace ? (cr.bottom + rPet) : max(winH + 999, cr.bottom + 999),
     };
   }
 
   function segmentTouchesRoundedBox(x0, y0, x1, y1, m) {
-    const qx1 = clamp(x1, m.coreL, m.coreR);
-    const qy1 = clamp(y1, m.coreT, m.coreB);
-    if (hypot(x1 - qx1, y1 - qy1) < m.rEff) return true;
-    const dx = x1 - x0, dy = y1 - y0;
-    const lenSq = dx * dx + dy * dy;
-    // Check if segment passes through any corner-arc disk or straight core band
-    const corners = m.hasUnderSpace
-      ? [[m.coreL, m.coreT], [m.coreR, m.coreT], [m.coreL, m.coreB], [m.coreR, m.coreB]]
-      : [[m.coreL, m.coreT], [m.coreR, m.coreT]];
-    for (let i = 0; i < corners.length; i++) {
-      const [cx, cy] = corners[i];
-      const u = lenSq > 1e-6 ? clamp(((cx - x0) * dx + (cy - y0) * dy) / lenSq, 0, 1) : 0;
+    if (hypot(x1 - clamp(x1, m.coreL, m.coreR), y1 - clamp(y1, m.coreT, m.coreB)) < m.rEff) return true;
+    const dx = x1 - x0, dy = y1 - y0, ls = dx * dx + dy * dy;
+    const cs = m.hasUnderSpace ? [[m.coreL, m.coreT], [m.coreR, m.coreT], [m.coreL, m.coreB], [m.coreR, m.coreB]] : [[m.coreL, m.coreT], [m.coreR, m.coreT]];
+    for (const [cx, cy] of cs) {
+      const u = ls > 1e-6 ? clamp(((cx - x0) * dx + (cy - y0) * dy) / ls, 0, 1) : 0;
       if (hypot(x0 + u * dx - cx, y0 + u * dy - cy) < m.rEff) return true;
     }
-    // Check intersection with inner cross-bars (flat top/bottom/side bands excluding corner cutouts)
-    if (segmentHitComposerFace(x0, y0, x1, y1, m.coreL, m.coreR, m.topWall, m.botWall, m.hasUnderSpace)) return true;
-    if (segmentHitComposerFace(x0, y0, x1, y1, m.leftWall, m.rightWall, m.coreT, m.coreB, m.hasUnderSpace)) return true;
-    return false;
+    return Boolean(segmentHitComposerFace(x0, y0, x1, y1, m.coreL, m.coreR, m.topWall, m.botWall, m.hasUnderSpace) || segmentHitComposerFace(x0, y0, x1, y1, m.leftWall, m.rightWall, m.coreT, m.coreB, m.hasUnderSpace));
   }
 
   function clampDragOutsideComposer(pet, nx, ny, terrain, now) {
@@ -237,13 +218,13 @@
       const ox = drawX - shift * cos(ang);
       const oy = drawY - shift * sin(ang);
       const leanStr = abs(lean) > 0.2 ? ` rotate(${lean.toFixed(1)}deg)` : '';
-      return `translate3d(${ox.toFixed(1)}px,${oy.toFixed(1)}px,0) scale(${sc.toFixed(3)}) translate(0px,-${BODY_HALF_PX}px) rotate(${deg.toFixed(1)}deg) scale(${ln.toFixed(3)},${lt.toFixed(3)}) rotate(${(-deg).toFixed(1)}deg)${leanStr} translate(0px,${BODY_HALF_PX}px)`;
+      return `translate3d(${ox.toFixed(2)}px,${oy.toFixed(2)}px,0) scale(${sc.toFixed(3)}) translate(0px,-${BODY_HALF_PX}px) rotate(${deg.toFixed(1)}deg) scale(${ln.toFixed(3)},${lt.toFixed(3)}) rotate(${(-deg).toFixed(1)}deg)${leanStr} translate(0px,${BODY_HALF_PX}px)`;
     }
     const sx = sc * (pet.jellySx || 1) * (pop?.sx || 1) * (1 + ((pet.sqW || 0) + (hopFx?.sqW || 0)) * 0.04);
     const sy = sc * (pet.jellySy || 1) * (pop?.sy || 1) * (1 + ((pet.sqH || 0) + (hopFx?.sqH || 0)) * 0.04);
     const skew = (pet.jellySkew || 0) + (pop?.skew || 0);
     const skewStr = abs(skew) > 0.2 ? ` skewY(${skew.toFixed(1)}deg)` : '';
-    return `translate3d(${drawX.toFixed(1)}px,${drawY.toFixed(1)}px,0) scale(${sx.toFixed(3)},${sy.toFixed(3)}) rotate(${(pet.rot || 0).toFixed(1)}deg)${skewStr}`;
+    return `translate3d(${drawX.toFixed(2)}px,${drawY.toFixed(2)}px,0) scale(${sx.toFixed(3)},${sy.toFixed(3)}) rotate(${(pet.rot || 0).toFixed(1)}deg)${skewStr}`;
   }
 
   function startGapWedge(pet, side, cr, paneBounds, terrain, now, targetLedge) {
@@ -299,69 +280,48 @@
    * - Pets CANNOT stand on, overlap, or walk through it; walking into it triggers a clean hurdle jump OVER it!
    * - Jumping over it automatically raises arc apex above its top; falling/tossing onto it bounces off cleanly.
    */
-  function enforceHabitatObstacle(pet, terrain, physics, now, prevX, prevY) {
-    const hr = terrain?.habitatRect;
-    if (!pet || !hr || !physics) return false;
-    const S = physics.STATES;
+  function enforceHabitatObstacle(pet, t, phy, now, pX0, pY0) {
+    const hr = t?.habitatRect;
+    if (!pet || !hr || !phy) return false;
+    const S = phy.STATES;
     if (pet.state === S.DRAG || pet.state === 'WEDGE_GAP' || pet.state === 'SQUEEZE_DIVIDER') return false;
-    const sc = clamp(Number(pet.scale) || 1, 0.55, 1.15);
-    const padX = round(BODY_HALF_PX * sc);
-    const obsL = hr.left - padX, obsR = hr.right + padX;
-    const tNow = now || Date.now();
-
+    const sc = clamp(Number(pet.scale) || 1, 0.55, 1.15), pad = round(BODY_HALF_PX * sc), oL = hr.left - pad, oR = hr.right + pad, tn = now || Date.now();
     if (pet.state === S.JUMP_ARC || pet.state === S.RECALL_COMPOSER) {
       const j = pet.jump;
       if (!j) return false;
-      if (j.targetLedge?.kind === 'composer') j.x1 = avoidHabitatX(j.x1, j.targetLedge, terrain, sc);
-      if (min(j.x0, j.x1) < hr.right + 6 && max(j.x0, j.x1) > hr.left - 6 && max(j.y0, j.y1) >= hr.top - 12) {
-        j.apex = max(j.apex || 18, round((min(j.y0, j.y1) - hr.top) + 22));
-      }
+      if (j.targetLedge?.kind === 'composer') j.x1 = avoidHabitatX(j.x1, j.targetLedge, t, sc);
+      if (min(j.x0, j.x1) < hr.right + 6 && max(j.x0, j.x1) > hr.left - 6 && max(j.y0, j.y1) >= hr.top - 12) j.apex = max(j.apex || 18, round((min(j.y0, j.y1) - hr.top) + 22));
       return false;
     }
-
     if (pet.state === S.WALK_LEDGE && pet.ledge?.kind === 'composer') {
-      const pX = Number.isFinite(prevX) ? prevX : pet.x;
-      const crossed = (pet.x > obsL && pet.x < obsR) || (min(pX, pet.x) <= obsL && max(pX, pet.x) >= obsR);
-      if (!crossed) return false;
-      const dir = (Number.isFinite(pet.walkTargetX) ? pet.walkTargetX : pet.x) >= pX ? 1 : -1;
-      const { lo, hi } = physics.ledgeBoundsX(pet.ledge, sc);
-      pet.x = dir > 0 ? min(obsL - 1, pX) : max(obsR + 1, pX);
-      const wantOtherSide = dir > 0 ? (pet.walkTargetX > hr.right && obsR + 5 <= hi) : (pet.walkTargetX < hr.left && obsL - 5 >= lo);
-      if (wantOtherSide) {
-        let dest = avoidHabitatX(pet.walkTargetX, pet.ledge, terrain, sc);
-        dest = dir > 0 ? max(obsR + 6, dest) : min(obsL - 6, dest);
-        physics.startJumpToLedge(pet, pet.ledge, dest, tNow, { minApex: max(36, round((pet.ledge.y - hr.top) + 24)), durationMs: 360 });
-      } else {
-        pet.state = S.IDLE; pet.pose = 'idle'; pet.mirror = dir > 0; pet.stateChangedAt = tNow;
-      }
+      const pX = Number.isFinite(pX0) ? pX0 : pet.x;
+      if (!((pet.x > oL && pet.x < oR) || (min(pX, pet.x) <= oL && max(pX, pet.x) >= oR))) return false;
+      const d = (Number.isFinite(pet.walkTargetX) ? pet.walkTargetX : pet.x) >= pX ? 1 : -1, { lo, hi } = phy.ledgeBoundsX(pet.ledge, sc);
+      pet.x = d > 0 ? min(oL - 1, pX) : max(oR + 1, pX);
+      if (d > 0 ? (pet.walkTargetX > hr.right && oR + 5 <= hi) : (pet.walkTargetX < hr.left && oL - 5 >= lo)) {
+        const dest = d > 0 ? max(oR + 6, avoidHabitatX(pet.walkTargetX, pet.ledge, t, sc)) : min(oL - 6, avoidHabitatX(pet.walkTargetX, pet.ledge, t, sc));
+        phy.startJumpToLedge(pet, pet.ledge, dest, tn, { minApex: max(36, round((pet.ledge.y - hr.top) + 24)), durationMs: 360 });
+      } else Object.assign(pet, { state: S.IDLE, pose: 'idle', mirror: d > 0, stateChangedAt: tn });
       return true;
     }
-
     if (pet.state === S.FALL_GLIDE || pet.state === S.TOSS_BALLISTIC) {
-      if (pet.x <= obsL || pet.x >= obsR || pet.y <= hr.top || (pet.y - padX * 2) >= hr.bottom) return false;
-      const comp = getComposerBoxes(terrain).find((b) => hr.right > b.rect.left - 24 && hr.left < b.rect.right + 24)?.ledge || terrain.composerLedge;
-      const compLo = comp ? comp.x1 + padX : 0, compHi = comp ? comp.x2 - padX : (Number(terrain.winW) || 1200);
-      const canL = obsL - 6 >= compLo, canR = obsR + 6 <= compHi;
-      const pX = Number.isFinite(prevX) ? prevX : pet.x;
-      const pushLeft = canL && (!canR || pX <= (hr.left + hr.right) * 0.5);
-      const outDir = pushLeft ? -1 : 1;
-      const fromTop = Number.isFinite(prevY) && prevY <= hr.top + 8;
-      pet.x = pushLeft ? obsL - 2 : obsR + 2;
-      if (fromTop) {
-        pet.y = min(pet.y, hr.top - 1);
-        pet.state = S.TOSS_BALLISTIC; pet.vx = outDir * 95; pet.vy = -125;
-        pet.jellyPop = { startAt: tNow, dur: 320, axis: 'h', dir: -1, strength: 0.9 };
+      if (pet.x <= oL || pet.x >= oR || pet.y <= hr.top || (pet.y - pad * 2) >= hr.bottom) return false;
+      const c = getComposerBoxes(t).find((b) => hr.right > b.rect.left - 24 && hr.left < b.rect.right + 24)?.ledge || t.composerLedge;
+      const cL = c ? c.x1 + pad : 0, cH = c ? c.x2 - pad : (Number(t.winW) || 1200), pX = Number.isFinite(pX0) ? pX0 : pet.x;
+      const goL = oL - 6 >= cL && (oR + 6 > cH || pX <= (hr.left + hr.right) * 0.5), od = goL ? -1 : 1;
+      pet.x = goL ? oL - 2 : oR + 2;
+      if (Number.isFinite(pY0) && pY0 <= hr.top + 8) {
+        pet.y = min(pet.y, hr.top - 1); pet.state = S.TOSS_BALLISTIC; pet.vx = od * 95; pet.vy = -125;
+        pet.jellyPop = { startAt: tn, dur: 320, axis: 'h', dir: -1, strength: 0.9 };
       } else {
-        pet.vx = outDir * clamp(abs(pet.vx) * 0.55, 80, 180); pet.vy = min(pet.vy, -85);
-        pet.jellyPop = { startAt: tNow, dur: 320, axis: 'v', dir: outDir, strength: 0.95 };
+        pet.vx = od * clamp(abs(pet.vx) * 0.55, 80, 180); pet.vy = min(pet.vy, -85);
+        pet.jellyPop = { startAt: tn, dur: 320, axis: 'v', dir: od, strength: 0.95 };
       }
-      pet.pose = 'wow'; pet.poseUntil = tNow + 680; pet.sym = 'bang'; pet.symUntil = tNow + 700; pet.stateChangedAt = tNow;
+      Object.assign(pet, { pose: 'wow', poseUntil: tn + 680, sym: 'bang', symUntil: tn + 700, stateChangedAt: tn });
       return true;
     }
-
-    if ((pet.state === S.IDLE || pet.state === S.SLEEP_ON_LINE) && pet.ledge?.kind === 'composer' && pet.x > obsL && pet.x < obsR) {
-      const safeX = avoidHabitatX(pet.x, pet.ledge, terrain, sc);
-      physics.startJumpToLedge(pet, pet.ledge, safeX, tNow, { minApex: max(32, round((pet.ledge.y - hr.top) + 20)), durationMs: 300 });
+    if ((pet.state === S.IDLE || pet.state === S.SLEEP_ON_LINE) && pet.ledge?.kind === 'composer' && pet.x > oL && pet.x < oR) {
+      phy.startJumpToLedge(pet, pet.ledge, avoidHabitatX(pet.x, pet.ledge, t, sc), tn, { minApex: max(32, round((pet.ledge.y - hr.top) + 20)), durationMs: 300 });
       return true;
     }
     return false;

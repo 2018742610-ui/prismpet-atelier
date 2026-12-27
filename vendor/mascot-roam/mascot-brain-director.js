@@ -49,180 +49,72 @@
   const RE_TIRED = /(?:好累|好困|熬夜|睡觉|休息|扛不住|太晚了|下班|tired|sleepy|exhausted|late night|need sleep)/i;
   const RE_RELIEVED = /(?:终于|总算|还好|松口气|原来如此|明白了|懂了|finally|phew|got it|makes sense|relieved)/i;
 
-  function pickTargetLedgeIndex(ledges, preferRole, keywordRe) {
-    if (!Array.isArray(ledges) || !ledges.length) return -1;
-    if (keywordRe) {
-      for (let i = ledges.length - 1; i >= 0; i--) {
-        if (keywordRe.test(String(ledges[i].textSnippet || ''))) return i;
-      }
-    }
-    if (preferRole) {
-      for (let i = ledges.length - 1; i >= 0; i--) {
-        if (ledges[i].role === preferRole) return i;
-      }
-    }
-    return ledges.length - 1;
+  function pickTargetLedgeIndex(ls, role, re) {
+    if (!Array.isArray(ls) || !ls.length) return -1;
+    if (re) for (let i = ls.length - 1; i >= 0; i--) if (re.test(String(ls[i].textSnippet || ''))) return i;
+    if (role) for (let i = ls.length - 1; i >= 0; i--) if (ls[i].role === role) return i;
+    return ls.length - 1;
   }
 
-  /**
-   * Tier 1: Zero-latency local semantic & emotion analyzer (< 2ms, 0 external calls).
-   */
   function analyzeLocalContext(turns = [], ledges = [], opts = {}) {
-    const recent = Array.isArray(turns) ? turns.slice(-3) : [];
-    const latest = recent.length ? recent[recent.length - 1] : null;
-    const latestText = String(latest?.text || '').trim();
-    const combinedText = recent.map((t) => String(t?.text || '')).join('\n');
-    const availableKinds = Array.isArray(opts.petKinds) && opts.petKinds.length ? opts.petKinds : ['clawd', 'cat'];
-    const hour = Number.isFinite(opts.hour) ? opts.hour : new Date().getHours();
-    const hasCodeLedge = Array.isArray(ledges) && ledges.some((l) => l.role === 'code' || l.kind === 'code');
-
-    let mood = 'neutral';
-    let scene = 'read_together';
-    let intensity = 0.45;
-    let targetLineIndex = -1;
-
-    if (RE_ERROR.test(latestText)) {
-      mood = 'frustrated';
-      scene = 'inspect_bug';
-      intensity = 0.85;
-      targetLineIndex = pickTargetLedgeIndex(ledges, hasCodeLedge ? 'code' : latest?.role, RE_ERROR);
-    } else if (RE_EXCITED.test(latestText)) {
-      mood = 'excited';
-      scene = 'celebrate';
-      intensity = 0.88;
-      targetLineIndex = pickTargetLedgeIndex(ledges, latest?.role || 'user', RE_EXCITED);
-    } else if (RE_RELIEVED.test(latestText)) {
-      mood = 'relieved';
-      scene = 'chill';
-      intensity = 0.72;
-      targetLineIndex = pickTargetLedgeIndex(ledges, latest?.role || 'user', RE_RELIEVED);
-    } else if (RE_TIRED.test(latestText) || ((hour >= 23 || hour < 5) && latestText.length > 0 && latestText.length < 160 && !RE_CURIOUS.test(latestText))) {
-      mood = 'tired';
-      scene = 'comfort';
-      intensity = 0.7;
-      targetLineIndex = pickTargetLedgeIndex(ledges, 'user', RE_TIRED);
-    } else if (RE_CURIOUS.test(latestText)) {
-      mood = 'curious';
-      scene = 'read_together';
-      intensity = 0.65;
-      targetLineIndex = pickTargetLedgeIndex(ledges, latest?.role || 'user', RE_CURIOUS);
-    } else if (hasCodeLedge || /```|function\s+|const\s+|class\s+|import\s+/i.test(combinedText)) {
-      mood = 'focused';
-      scene = 'read_together';
-      intensity = 0.6;
-      targetLineIndex = pickTargetLedgeIndex(ledges, 'code', null);
-    } else if (latestText) {
-      mood = 'neutral';
-      scene = 'read_together';
-      intensity = 0.45;
-      targetLineIndex = pickTargetLedgeIndex(ledges, latest?.role || 'user', null);
-    }
-
-    // Score pets by personality affinity; high intensity triggers 2-3 pet ensemble!
-    const ranked = availableKinds
-      .map((kind) => {
-        const prof = PET_PROFILES[kind] || PET_PROFILES.clawd;
-        const score = (prof.affinities[scene] || 0) + (prof.affinities[mood] || 0) + Math.random() * 0.6;
-        return { kind, score, prof };
-      })
-      .sort((a, b) => b.score - a.score);
-
-    const actorCount = intensity >= 0.82 ? Math.min(3, ranked.length) : intensity >= 0.65 ? Math.min(2, ranked.length) : 1;
-    const actors = ranked.slice(0, actorCount).map(({ kind, prof }) => {
-      const rx = prof.reactions[mood] || prof.reactions.neutral;
-      return { pet: kind, move: rx.move, pose: rx.pose, sym: rx.sym };
-    });
-
-    return {
-      source: 'tier1-local',
-      mood,
-      scene,
-      intensity,
-      targetLineIndex,
-      actors,
-    };
+    const rec = Array.isArray(turns) ? turns.slice(-3) : [], lat = rec[rec.length - 1] || null;
+    const txt = String(lat?.text || '').trim(), comb = rec.map((t) => String(t?.text || '')).join('\n');
+    const kinds = Array.isArray(opts.petKinds) && opts.petKinds.length ? opts.petKinds : ['clawd', 'cat'];
+    const hr = Number.isFinite(opts.hour) ? opts.hour : new Date().getHours();
+    const hasCode = Array.isArray(ledges) && ledges.some((l) => l.role === 'code' || l.kind === 'code');
+    let mood = 'neutral', scene = 'read_together', intensity = 0.45, targetLineIndex = -1;
+    const set = (m, s, k, r, re) => { mood = m; scene = s; intensity = k; targetLineIndex = pickTargetLedgeIndex(ledges, r, re); };
+    if (RE_ERROR.test(txt)) set('frustrated', 'inspect_bug', 0.85, hasCode ? 'code' : lat?.role, RE_ERROR);
+    else if (RE_EXCITED.test(txt)) set('excited', 'celebrate', 0.88, lat?.role || 'user', RE_EXCITED);
+    else if (RE_RELIEVED.test(txt)) set('relieved', 'chill', 0.72, lat?.role || 'user', RE_RELIEVED);
+    else if (RE_TIRED.test(txt) || ((hr >= 23 || hr < 5) && txt.length > 0 && txt.length < 160 && !RE_CURIOUS.test(txt))) set('tired', 'comfort', 0.7, 'user', RE_TIRED);
+    else if (RE_CURIOUS.test(txt)) set('curious', 'read_together', 0.65, lat?.role || 'user', RE_CURIOUS);
+    else if (hasCode || /```|function\s+|const\s+|class\s+|import\s+/i.test(comb)) set('focused', 'read_together', 0.6, 'code', null);
+    else if (txt) set('neutral', 'read_together', 0.45, lat?.role || 'user', null);
+    const ranked = kinds.map((k) => { const p = PET_PROFILES[k] || PET_PROFILES.clawd; return { k, p, s: (p.affinities[scene] || 0) + (p.affinities[mood] || 0) + Math.random() * 0.6 }; }).sort((a, b) => b.s - a.s);
+    const cnt = intensity >= 0.82 ? Math.min(3, ranked.length) : intensity >= 0.65 ? Math.min(2, ranked.length) : 1;
+    const actors = ranked.slice(0, cnt).map(({ k, p }) => { const r = p.reactions[mood] || p.reactions.neutral; return { pet: k, move: r.move, pose: r.pose, sym: r.sym }; });
+    return { source: 'tier1-local', mood, scene, intensity, targetLineIndex, actors };
   }
 
-  /**
-   * Strict validator & normalizer for both Tier 1 and Tier 2 (LLM JSON) behavior plans.
-   * Ensures zero invalid poses/symbols and zero text bubbles.
-   */
-  function validateBehaviorPlan(raw, availableKinds = [], ledges = []) {
+  function validateBehaviorPlan(raw, avail = [], ledges = []) {
     if (!raw || typeof raw !== 'object') return null;
-    const mood = VALID_MOODS.has(raw.mood) ? raw.mood : 'neutral';
-    const scene = VALID_SCENES.has(raw.scene) ? raw.scene : 'read_together';
-    const rawInt = Number(raw.intensity);
-    const intensity = Number.isFinite(rawInt) ? Math.max(0.1, Math.min(1, rawInt)) : 0.6;
-    const maxIdx = Array.isArray(ledges) ? ledges.length - 1 : -1;
-    const rawIdx = Number(raw.targetLineIndex);
-    const targetLineIndex = Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx <= maxIdx ? rawIdx : maxIdx;
-
-    const kindSet = new Set(Array.isArray(availableKinds) && availableKinds.length ? availableKinds : ['clawd', 'cat', 'dragon', 'whale']);
-    const seen = new Set();
-    const actors = [];
-    const rawActors = Array.isArray(raw.actors) ? raw.actors : [];
-    for (let i = 0; i < rawActors.length && actors.length < 3; i++) {
-      const a = rawActors[i];
-      if (!a || typeof a !== 'object') continue;
+    const mood = VALID_MOODS.has(raw.mood) ? raw.mood : 'neutral', scene = VALID_SCENES.has(raw.scene) ? raw.scene : 'read_together';
+    const ri = Number(raw.intensity), intensity = Number.isFinite(ri) ? Math.max(0.1, Math.min(1, ri)) : 0.6;
+    const mx = Array.isArray(ledges) ? ledges.length - 1 : -1, rx = Number(raw.targetLineIndex);
+    const targetLineIndex = Number.isInteger(rx) && rx >= 0 && rx <= mx ? rx : mx;
+    const ks = new Set(Array.isArray(avail) && avail.length ? avail : ['clawd', 'cat', 'dragon', 'whale']), seen = new Set(), actors = [];
+    for (const a of (Array.isArray(raw.actors) ? raw.actors : [])) {
+      if (actors.length >= 3 || !a || typeof a !== 'object') continue;
       let pet = String(a.pet || '').trim().toLowerCase();
       if (pet === 'crab') pet = 'clawd';
-      if (!kindSet.has(pet) || seen.has(pet)) continue;
+      if (!ks.has(pet) || seen.has(pet)) continue;
       seen.add(pet);
-      const prof = PET_PROFILES[pet] || PET_PROFILES.clawd;
-      const fb = prof.reactions[mood] || prof.reactions.neutral;
-      const move = VALID_MOVES.has(a.move) ? a.move : fb.move;
-      const pose = VALID_POSES.has(a.pose) ? a.pose : fb.pose;
-      const sym = a.sym === null ? null : VALID_SYMS.has(a.sym) ? a.sym : fb.sym;
-      actors.push({ pet, move, pose, sym });
+      const fb = (PET_PROFILES[pet] || PET_PROFILES.clawd).reactions[mood] || PET_PROFILES.clawd.reactions.neutral;
+      actors.push({ pet, move: VALID_MOVES.has(a.move) ? a.move : fb.move, pose: VALID_POSES.has(a.pose) ? a.pose : fb.pose, sym: a.sym === null ? null : VALID_SYMS.has(a.sym) ? a.sym : fb.sym });
     }
-    if (!actors.length && kindSet.size > 0) {
-      const first = Array.from(kindSet)[0];
-      const fb = (PET_PROFILES[first] || PET_PROFILES.clawd).reactions[mood] || PET_PROFILES.clawd.reactions.neutral;
-      actors.push({ pet: first, move: fb.move, pose: fb.pose, sym: fb.sym });
+    if (!actors.length && ks.size > 0) {
+      const f = Array.from(ks)[0], fb = (PET_PROFILES[f] || PET_PROFILES.clawd).reactions[mood] || PET_PROFILES.clawd.reactions.neutral;
+      actors.push({ pet: f, move: fb.move, pose: fb.pose, sym: fb.sym });
     }
-
-    return {
-      source: String(raw.source || 'tier2-llm'),
-      mood,
-      scene,
-      intensity,
-      targetLineIndex,
-      actors,
-    };
+    return { source: String(raw.source || 'tier2-llm'), mood, scene, intensity, targetLineIndex, actors };
   }
 
-  /**
-   * Extracts compact, privacy-conscious recent turns from the visible conversation DOM.
-   */
-  function extractRecentTurns(doc, maxTurns = 4) {
+  function extractRecentTurns(doc, maxT = 4) {
     if (!doc || typeof doc.querySelectorAll !== 'function') return [];
-    const nodes = Array.from(
-      doc.querySelectorAll('[data-testid="user-message"], [data-testid="agent-response"], [data-testid="planner-response-text"]')
-    );
-    const out = [];
-    for (let i = Math.max(0, nodes.length - maxTurns * 2); i < nodes.length; i++) {
-      const el = nodes[i];
-      const tid = el.getAttribute?.('data-testid') || '';
-      const role = tid === 'user-message' ? 'user' : 'assistant';
-      const raw = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+    const ns = Array.from(doc.querySelectorAll('[data-testid="user-message"], [data-testid="agent-response"], [data-testid="planner-response-text"]')), out = [];
+    for (let i = Math.max(0, ns.length - maxT * 2); i < ns.length; i++) {
+      const el = ns[i], raw = String(el.textContent || '').replace(/\s+/g, ' ').trim();
       if (!raw) continue;
-      // Keep compact snippet so LLM prompts stay tiny (~200-600 tokens)
-      const text = raw.length > 360 ? `${raw.slice(0, 180)} ... ${raw.slice(-160)}` : raw;
-      out.push({ role, text });
+      out.push({ role: el.getAttribute?.('data-testid') === 'user-message' ? 'user' : 'assistant', text: raw.length > 360 ? `${raw.slice(0, 180)} ... ${raw.slice(-160)}` : raw });
     }
-    return out.slice(-maxTurns);
+    return out.slice(-maxT);
   }
 
-  function compactLineCatalog(ledges, maxLines = 16) {
-    if (!Array.isArray(ledges) || !ledges.length) return [];
-    const slice = ledges.slice(-maxLines);
-    const offset = ledges.length - slice.length;
-    return slice.map((l, idx) => ({
-      i: offset + idx,
-      role: l.role || 'assistant',
-      kind: l.kind || 'textLine',
-      text: String(l.textSnippet || '').slice(0, 90),
-    }));
+  function compactLineCatalog(ls, maxL = 16) {
+    if (!Array.isArray(ls) || !ls.length) return [];
+    const sl = ls.slice(-maxL), off = ls.length - sl.length;
+    return sl.map((l, i) => ({ i: off + i, role: l.role || 'assistant', kind: l.kind || 'textLine', text: String(l.textSnippet || '').slice(0, 90) }));
   }
 
   function executeBehaviorPlan(plan, pets, terrain, physics, now) {

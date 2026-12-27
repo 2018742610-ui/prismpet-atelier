@@ -62,14 +62,14 @@
     const rpcBridge = brM.createBrainRpcBridge(win);
     let terrain = trM.scanTerrain(doc, win);
     let pets = [], petNodes = new Map(), recalledMode = false, selectingText = false, occluded = false, viewHidden = false, paused = false;
-    let rafId = 0, lastFrameAt = 0, tickIdx = 0, lastTickAt = 0, lastTerrainAt = 0, lastOccludeAt = 0, toastTimer = 0, lastViewCtx = null, lastPaneSig = '', prevPanes = [], lastStageCutout = '', domDirty = true, lastUiDrag = false, scrollDirty = false, scrollAccumY = 0;
+    let rafId = 0, lastFrameAt = 0, vsyncOff = NaN, tickIdx = 0, lastTickAt = 0, lastTerrainAt = 0, lastOccludeAt = 0, lastAncAt = 0, layoutGen = 1, toastTimer = 0, lastViewCtx = null, lastPaneSig = '', prevPanes = [], lastStageCutout = '', domDirty = true, lastUiDrag = false, scrollDirty = false, scrollAccumY = 0;
     let watchedVp = null, vpCleanup = null, lastScrollTop = 0, lastScrollAt = 0, lastScrollActiveAt = 0;
     let chatObserver = null, lastUserMsgCount = 0, wasStreaming = false, lastStreamChaseAt = 0, llmReqSeq = 0, lastLlmAt = 0, llmBackoffUntil = 0;
     let lastBrainStatus = { mode: 'tier1-local', latencyMs: 0, lastMood: 'neutral', lastError: '' };
     const cursor = { x: NaN, y: NaN, movedAt: 0 };
     const panePool = pnM?.createPaneScrollLayerPool?.(doc, (paneId, host, dy, vel, now) => {
       if (destroyed) return;
-      lastScrollActiveAt = now; scrollDirty = true; scrollAccumY += Math.abs(dy || 0);
+      lastScrollActiveAt = now; scrollDirty = true; scrollAccumY += Math.abs(dy || 0); layoutGen++;
       phM.handleViewportScroll(pets, terrain, trM.resolveAnchorPosition, dy, vel, now, paneId);
     }) || null;
     const eventBridge = evM?.createHostEventBridge?.({
@@ -78,7 +78,7 @@
     }) || null;
     const nestedWatcher = vcM?.createNestedScrollWatcher?.((el) => {
       if (destroyed) return;
-      const now = Date.now();
+      const now = Date.now(); layoutGen++;
       for (let i = 0; i < pets.length; i++) {
         const p = pets[i];
         if (!p.ledge || p.ledge.nestedScrollEl !== el) continue;
@@ -107,6 +107,7 @@
     }
     function rescanTerrain(rec, now) {
       terrain = trM.scanTerrain(doc, win);
+      layoutGen++;
       syncVpClipBounds();
       attachViewportScrollWatcher();
       if (rec) phM.reconcilePetsWithTerrain?.(pets, terrain, now || Date.now(), trM.resolveAnchorPosition);
@@ -132,8 +133,7 @@
           pet.dragMoved = true; clearTimeout(petHoldTimer);
           skM?.dismountRidersOf?.(pet, pets, terrain, phM, now);
           Object.assign(pet, { stackedOn: null, stackUntil: 0, state: S.DRAG, ledge: null, wall: null, inViewport: false, recalled: false, recallTargetX: null, recallSaluted: false, recallGapTries: 0, recallWallPlan: null, crossPlan: null });
-          mdM?.clearPetImageState?.(pet);
-          wrap.setAttribute('data-dragging', '1');
+          mdM?.clearPetImageState?.(pet); wrap.setAttribute('data-dragging', '1');
         }
         if (!pet.dragMoved) return;
         const dt = Math.max(8, now - lastT) / 1000, cl = skM?.clampDragOutsideComposer?.(pet, ev.clientX, ev.clientY + 14 * pet.scale, terrain, now) || { x: ev.clientX, y: ev.clientY + 14 * pet.scale, blocked: false };
@@ -144,13 +144,11 @@
         if (!cl.blocked) { pnM?.evalUniversalBoundaryJelly?.(pet, lastX, lastY, terrain?.boundaries || [], now); acM?.trackDragShake?.(pet, pet.vx, now); }
         lastX = nx; lastY = ny; lastT = now;
       };
-
       const onPtrUp = (ev) => {
         if (activePid !== null && ev?.pointerId !== undefined && ev.pointerId !== activePid) return;
         clearTimeout(petHoldTimer); clearPtr(); wrap.removeAttribute('data-dragging');
-        const wasMoved = pet.dragMoved; pet.dragMoved = false; activePid = null;
-        const now = Date.now();
-        if (wasMoved) {
+        const wasM = pet.dragMoved, now = Date.now(); pet.dragMoved = false; activePid = null;
+        if (wasM) {
           terrain = trM.scanTerrain(doc, win);
           if (!skM?.releaseCompressedDrag?.(pet, terrain, phM, now)) {
             pet.jellySx = pet.jellySy = 1; pet.jellySkew = 0;
@@ -163,7 +161,6 @@
           recordBond(pk?.bondId || 'poke', pet.kind);
         }
       };
-
       const onPtrDown = (ev) => {
         if (ev.button !== 0 || selectingText) return;
         ev.stopPropagation(); ev.preventDefault();
@@ -171,22 +168,20 @@
         Object.assign(pet, { vx: 0, vy: 0, dragElasticUntil: 0, jellyLean: 0, recoilBounces: 0, recoilSettle: 0, dragLockSide: null, dragPress: null, jellyAngle: null, jellyN: 1, jellyT: 1 });
         pet.dragMoved = petHoldFired = false;
         petHoldTimer = setTimeout(() => {
-          if (!pet.dragMoved && !destroyed) {
-            petHoldFired = true; const n = Date.now();
-            if (acM?.handlePetHold) acM.handlePetHold(pet, n, tickIdx);
-            else Object.assign(pet, { pose: 'pet', poseUntil: n + 1200, sym: 'heart', symUntil: n + 1200, lastActivityAt: n });
-            recordBond('pet', pet.kind);
-          }
+          if (pet.dragMoved || destroyed) return;
+          petHoldFired = true; const n = Date.now();
+          if (acM?.handlePetHold) acM.handlePetHold(pet, n, tickIdx);
+          else Object.assign(pet, { pose: 'pet', poseUntil: n + 1200, sym: 'heart', symUntil: n + 1200, lastActivityAt: n });
+          recordBond('pet', pet.kind);
         }, 360);
         win.addEventListener('pointermove', onPtrMove, { passive: true });
         win.addEventListener('pointerup', onPtrUp); win.addEventListener('pointercancel', onPtrUp);
       };
-
       const onCtx = (ev) => {
         ev.preventDefault(); ev.stopPropagation();
-        const now = Date.now();
-        if (acM?.handleRandomFeed) { const fd = acM.handleRandomFeed(pet, pets, terrain, phM, now, tickIdx); recordBond(fd.bondId || 'feed_donut', pet.kind); }
-        else { Object.assign(pet, { pose: 'feedDonut', poseUntil: now + 2200, sym: 'heart', symUntil: now + 2200, lastActivityAt: now }); recordBond('feed_donut', pet.kind); }
+        const now = Date.now(), fd = acM?.handleRandomFeed?.(pet, pets, terrain, phM, now, tickIdx);
+        if (!fd) Object.assign(pet, { pose: 'feedDonut', poseUntil: now + 2200, sym: 'heart', symUntil: now + 2200, lastActivityAt: now });
+        recordBond(fd?.bondId || 'feed_donut', pet.kind);
       };
 
       hit.addEventListener('pointerdown', onPtrDown); hit.addEventListener('contextmenu', onCtx);
@@ -232,7 +227,9 @@
     function syncWorkspaceOcclusion() {
       syncStageCutout();
       const settingsEl = stM?.findVisibleSettingsModal?.(doc, win) || null;
-      const snapOpts = { settingsEl };
+      const ovEl = settingsEl ? null : (vcM?.findVisibleOverviewPanel?.(doc, win) || null);
+      const allComps = vcM ? vcM.findAllVisibleComposers(doc, win, ovEl) : [];
+      const snapOpts = { settingsEl, composers: allComps, skipScroll: true };
       const next = Boolean(trM.isMainWorkspaceOccluded?.(doc, win, snapOpts));
       if (next !== occluded) {
         occluded = next;
@@ -246,7 +243,7 @@
       if (overModal) stageEl.setAttribute('data-over-modal', '1'); else stageEl.removeAttribute('data-over-modal');
       const livePanes = pnM?.detectPanesAndDividers?.(doc, win, snapOpts)?.panes || [];
       const q2 = (el) => { const r = stM?.safeRect ? stM.safeRect(el) : el?.getBoundingClientRect?.(); return r ? `${Math.round(r.left / 2)}:${Math.round(r.right / 2)}:${Math.round(r.top / 2)}` : '0'; };
-      const cSig = vcM.findAllVisibleComposers(doc, win).map((c) => q2(c.el)).join(',');
+      const cSig = allComps.map((c) => q2(c.el)).join(',');
       const sSig = q2(settingsEl);
       const nextPaneSig = `${livePanes.map((p) => `${p.id}:${Math.round(p.rect.left / 8)}:${Math.round(p.rect.width / 8)}`).join('|')}|c=${cSig}|s=${sSig}`;
       const viewChanged = !lastViewCtx || lastViewCtx.mode !== nextCtx.mode || lastViewCtx.convKey !== nextCtx.convKey;
@@ -290,93 +287,56 @@
         if (destroyed || !watchedVp) return;
         const now = Date.now(), curTop = watchedVp.scrollTop || 0, dy = curTop - lastScrollTop;
         const vel = dy / Math.max(0.016, (now - lastScrollAt) / 1000);
-        lastScrollTop = curTop; lastScrollAt = now; lastScrollActiveAt = now; scrollDirty = true; scrollAccumY += Math.abs(dy || 0);
+        lastScrollTop = curTop; lastScrollAt = now; lastScrollActiveAt = now; scrollDirty = true; scrollAccumY += Math.abs(dy || 0); layoutGen++;
         phM.handleViewportScroll(pets, terrain, trM.resolveAnchorPosition, dy, vel, now, 'chat');
       };
       vpEl.addEventListener('scroll', onScroll, { passive: true });
       vpCleanup = () => { try { vpEl.removeEventListener('scroll', onScroll); } catch {} };
     }
 
-    function triggerSemanticReaction(triggerKind) {
+    function triggerSemanticReaction(trigger) {
       if (destroyed || recalledMode || cfg.mascotBrain === 'off' || !pets.length) return;
       const now = Date.now();
       rescanTerrain(false, now);
-
-      const turns = brM.extractRecentTurns(doc, 4);
-      const ledges = (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat');
-      const petKinds = pets.map((p) => p.kind);
-      if (!turns.length && !ledges.length) return;
-
-      const localPlan = brM.analyzeLocalContext(turns, ledges, { petKinds });
-      const validLocal = brM.validateBehaviorPlan(localPlan, petKinds, ledges);
-      if (validLocal) {
-        brM.executeBehaviorPlan(validLocal, pets, terrain, phM, now);
-        lastBrainStatus = { mode: 'tier1-local', latencyMs: 1, lastMood: validLocal.mood, lastError: '' };
-      }
-
-      if (cfg.mascotBrain !== 'auto') return;
-      if (now < llmBackoffUntil || now - lastLlmAt < 1800) return;
+      const turns = brM.extractRecentTurns(doc, 4), ls = (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat'), ks = pets.map((p) => p.kind);
+      if (!turns.length && !ls.length) return;
+      const vl = brM.validateBehaviorPlan(brM.analyzeLocalContext(turns, ls, { petKinds: ks }), ks, ls);
+      if (vl) { brM.executeBehaviorPlan(vl, pets, terrain, phM, now); lastBrainStatus = { mode: 'tier1-local', latencyMs: 1, lastMood: vl.mood, lastError: '' }; }
+      if (cfg.mascotBrain !== 'auto' || now < llmBackoffUntil || now - lastLlmAt < 1800) return;
       lastLlmAt = now;
       const seq = ++llmReqSeq;
-      const lines = brM.compactLineCatalog(ledges, 16);
-
-      rpcBridge.call('analyze', { trigger: triggerKind, turns, lines, petKinds, endpoint: cfg.mascotBrainEndpoint || 'http://127.0.0.1:11434', model: cfg.mascotBrainModel || 'qwen3:4b' }, 9000).then((res) => {
+      rpcBridge.call('analyze', { trigger, turns, lines: brM.compactLineCatalog(ls, 16), petKinds: ks, endpoint: cfg.mascotBrainEndpoint || 'http://127.0.0.1:11434', model: cfg.mascotBrainModel || 'qwen3:4b' }, 9000).then((res) => {
         if (destroyed || recalledMode || seq !== llmReqSeq) return;
-        if (!res || !res.ok || !res.plan) {
-          const errStr = String(res?.error || '');
-          lastBrainStatus = { ...lastBrainStatus, lastError: errStr };
-          if (/model_not_installed|http_404|ECONNREFUSED|fetch_failed|timeout|aborted/i.test(errStr)) llmBackoffUntil = Date.now() + 180000;
+        if (!res?.ok || !res.plan) {
+          const e = String(res?.error || ''); lastBrainStatus = { ...lastBrainStatus, lastError: e };
+          if (/model_not_installed|http_404|ECONNREFUSED|fetch_failed|timeout|aborted/i.test(e)) llmBackoffUntil = Date.now() + 180000;
           return;
         }
-        llmBackoffUntil = 0;
-        const freshTerrain = trM.scanTerrain(doc, win);
-        terrain = freshTerrain;
-        const freshChatLedges = (freshTerrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat');
-        const validLlm = brM.validateBehaviorPlan({ ...res.plan, source: 'tier2-llm' }, petKinds, freshChatLedges);
-        if (validLlm) {
-          brM.executeBehaviorPlan(validLlm, pets, freshTerrain, phM, Date.now());
-          lastBrainStatus = { mode: `tier2:${res.provider || 'llm'}:${res.model || cfg.mascotBrainModel}`, latencyMs: Number(res.latencyMs) || 0, lastMood: validLlm.mood, lastError: '' };
-        }
+        llmBackoffUntil = 0; terrain = trM.scanTerrain(doc, win);
+        const fLs = (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat');
+        const v2 = brM.validateBehaviorPlan({ ...res.plan, source: 'tier2-llm' }, ks, fLs);
+        if (v2) { brM.executeBehaviorPlan(v2, pets, terrain, phM, Date.now()); lastBrainStatus = { mode: `tier2:${res.provider || 'llm'}:${res.model || cfg.mascotBrainModel}`, latencyMs: Number(res.latencyMs) || 0, lastMood: v2.mood, lastError: '' }; }
       }).catch(() => {});
     }
 
     function checkChatActivity(now) {
-      const userMsgs = doc.querySelectorAll?.('[data-testid="user-message"]');
-      const userCount = userMsgs ? userMsgs.length : 0;
-      if (lastUserMsgCount > 0 && userCount > lastUserMsgCount) {
-        lastUserMsgCount = userCount;
-        triggerSemanticReaction('user-send');
-      } else if (lastUserMsgCount === 0) {
-        lastUserMsgCount = userCount;
-      }
-
-      const streamingNow = doc.documentElement?.getAttribute?.('data-ag-cs-stream-active') === '1';
-      if (streamingNow && !recalledMode && now - lastStreamChaseAt > 5600) {
-        lastStreamChaseAt = now;
-        terrain = trM.scanTerrain(doc, win);
-        const ledges = (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat');
-        if (ledges.length && pets.length) {
-          const campKind = evM?.CAMP_TO_KIND?.[String(eventBridge?.getHostState?.()?.camp || '').toLowerCase()] || '';
-          const idleChat = pets.filter((p) => p.state === S.IDLE && (p.ledge?.paneId || p.paneId || 'chat') === 'chat' && !p.imagePhoto && !p.imageSwim);
-          const chaser = idleChat.find((p) => p.kind !== campKind) || idleChat[0] || null;
-          if (chaser) {
-            const newest = ledges[ledges.length - 1];
-            phM.navigateToLedge(chaser, newest, phM.pickRestX(newest, chaser.x, newest.scale || 1, phM.MAX_SINGLE_HOP_DX), now, {
-              terrain,
-              onLandPose: chaser.kind === 'dragon' ? 'cheerSticks' : 'readAlong',
-              onLandSym: chaser.kind === 'dragon' ? 'spark' : 'note',
-              onLandDur: 2200,
-            });
-          }
+      const uc = doc.querySelectorAll?.('[data-testid="user-message"]')?.length || 0;
+      if (lastUserMsgCount > 0 && uc > lastUserMsgCount) { lastUserMsgCount = uc; triggerSemanticReaction('user-send'); }
+      else if (lastUserMsgCount === 0) lastUserMsgCount = uc;
+      const stNow = doc.documentElement?.getAttribute?.('data-ag-cs-stream-active') === '1';
+      if (stNow && !recalledMode && now - lastStreamChaseAt > 5600) {
+        lastStreamChaseAt = now; terrain = trM.scanTerrain(doc, win);
+        const ls = (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat');
+        if (ls.length && pets.length) {
+          const ck = evM?.CAMP_TO_KIND?.[String(eventBridge?.getHostState?.()?.camp || '').toLowerCase()] || '';
+          const ic = pets.filter((p) => p.state === S.IDLE && (p.ledge?.paneId || p.paneId || 'chat') === 'chat' && !p.imagePhoto && !p.imageSwim);
+          const ch = ic.find((p) => p.kind !== ck) || ic[0], nw = ls[ls.length - 1];
+          if (ch) phM.navigateToLedge(ch, nw, phM.pickRestX(nw, ch.x, nw.scale || 1, phM.MAX_SINGLE_HOP_DX), now, { terrain, onLandPose: ch.kind === 'dragon' ? 'cheerSticks' : 'readAlong', onLandSym: ch.kind === 'dragon' ? 'spark' : 'note', onLandDur: 2200 });
         }
       }
-      if (wasStreaming && !streamingNow) {
-        if (eventBridge) eventBridge.onStreamAttrChange(false);
-        else triggerSemanticReaction('assistant-complete');
-      } else if (streamingNow && !wasStreaming && eventBridge) {
-        eventBridge.onStreamAttrChange(true);
-      }
-      wasStreaming = streamingNow;
+      if (wasStreaming && !stNow) { if (eventBridge) eventBridge.onStreamAttrChange(false); else triggerSemanticReaction('assistant-complete'); }
+      else if (stNow && !wasStreaming && eventBridge) eventBridge.onStreamAttrChange(true);
+      wasStreaming = stNow;
     }
 
     const emitRoamState = () => {
@@ -429,22 +389,33 @@
     if (stM?.bindHabitatToggle) cleanups.push(stM.bindHabitatToggle(doc, toggleRecall, () => destroyed || selectingText));
     on(doc, 'dblclick', (ev) => {
       const t = ev.target;
-      if (!destroyed && t?.closest?.(stM?.SEL?.COMP || '[data-testid="agent-input-box"]') && !t.closest('[contenteditable="true"], textarea, input, button, .ag-v2-habitat-prop')) toggleRecall();
+      if (!destroyed && !occluded && t?.closest?.(stM?.SEL?.COMP || '[data-testid="agent-input-box"]') && !t.closest('[contenteditable="true"], textarea, input, button, .ag-v2-habitat-prop')) toggleRecall();
     });
 
     on(win, 'pointermove', (ev) => { cursor.x = ev.clientX; cursor.y = ev.clientY; cursor.movedAt = Date.now(); }, { passive: true });
     on(win, 'resize', () => { if (!destroyed) { domDirty = true; rescanTerrain(true); syncWorkspaceOcclusion(); } }, { passive: true });
     on(win, 'popstate', () => { if (!destroyed) setTimeout(() => { if (!destroyed) { domDirty = true; syncWorkspaceOcclusion(); } }, 60); }, { passive: true });
     on(win, 'hashchange', () => { if (!destroyed) { domDirty = true; syncWorkspaceOcclusion(); } }, { passive: true });
-    on(doc, 'visibilitychange', () => { paused = Boolean(doc.hidden); if (!paused) domDirty = true; });
+    on(doc, 'visibilitychange', () => { paused = Boolean(doc.hidden); if (!paused) { lastFrameAt = 0; domDirty = true; } });
 
     if (typeof MutationObserver === 'function' && doc.body) {
       let mutTimer = 0;
-      chatObserver = new MutationObserver(() => {
-        if (destroyed) return;
+      chatObserver = new MutationObserver((muts) => {
+        if (destroyed || (Array.isArray(muts) && !muts.some((m) => !m.target?.closest?.('[data-ag-prism-mascot-roam-owned="1"]')))) return;
         domDirty = true;
         if (mutTimer) return;
-        mutTimer = setTimeout(() => { mutTimer = 0; if (!destroyed) checkChatActivity(Date.now()); }, 280);
+        mutTimer = setTimeout(() => {
+          mutTimer = 0;
+          if (destroyed) return;
+          const t = Date.now();
+          layoutGen++;
+          for (const p of pets) {
+            if (p && !p.stackedOn && !p.imagePhoto && !p.imageSwim && p.ledge?.anchorEl && (p.state === S.IDLE || p.state === S.SLEEP_ON_LINE || p.state === S.WALK_LEDGE)) {
+              if (!trM.resolveAnchorPosition(p.ledge, true)?.connected) phM.dropWithRiders(p, pets, t);
+            }
+          }
+          checkChatActivity(t);
+        }, 280);
       });
       chatObserver.observe(doc.body, { childList: true, subtree: true });
       let attrObserver = null;
@@ -465,21 +436,25 @@
       rafId = win.requestAnimationFrame(renderLoop);
       if (paused) return;
 
-      const now = Date.now();
+      const wallNow = Date.now();
+      if (!Number.isFinite(vsyncOff) || Math.abs(wallNow - (vsyncOff + ts)) > 250) vsyncOff = wallNow - ts;
+      const now = vsyncOff + ts;
       const dtSec = lastFrameAt ? (ts - lastFrameAt) / 1000 : 0.016;
       lastFrameAt = ts;
 
       const anyMoving = pets.some((p) => (p.recalled && !p.recallSaluted) || p.state === S.JUMP_ARC || p.state === S.RECALL_COMPOSER || p.state === S.FALL_GLIDE || p.state === S.TOSS_BALLISTIC || p.state === S.SQUEEZE_DIVIDER || p.state === S.CLIMB_WALL || p.state === S.WEDGE_GAP);
-      const occInterval = domDirty ? 60 : (anyMoving ? 450 : 220);
+      const isActivelyScrolling = now - lastScrollActiveAt < 180, idleSc = !isActivelyScrolling;
+      const checkAnchor = domDirty || isActivelyScrolling || now - lastAncAt >= 15;
+      if (checkAnchor) lastAncAt = now;
+      const occInterval = domDirty ? (anyMoving ? 180 : 120) : (anyMoving ? 500 : 280);
       if (now - lastOccludeAt >= occInterval) {
         lastOccludeAt = now;
         domDirty = false;
         syncWorkspaceOcclusion();
       }
-      if (occluded || viewHidden) return;
+      if (viewHidden) return;
 
-      const isActivelyScrolling = now - lastScrollActiveAt < 180, idleSc = !isActivelyScrolling;
-      if ((scrollAccumY >= 70 && now - lastTerrainAt >= 120) || (idleSc && now - lastTerrainAt >= (anyMoving ? (scrollDirty ? 160 : 2600) : 900))) {
+      if ((scrollAccumY >= 70 && now - lastTerrainAt >= 120) || (idleSc && now - lastTerrainAt >= (anyMoving ? (scrollDirty ? 180 : 2600) : 900))) {
         lastTerrainAt = now; scrollAccumY = 0;
         if (idleSc) scrollDirty = false;
         rescanTerrain(idleSc, now);
@@ -501,7 +476,7 @@
         } else if (pScrolling && pet.inViewport && pLayer && (pet.state === S.IDLE || pet.state === S.SLEEP_ON_LINE || pet.state === S.WAKE_ON_SCROLL)) {
           skM?.screenFromScrollCoords?.(pet, terrain);
         } else {
-          phM.stepPet(pet, dtSec, terrain, trM.resolveAnchorPosition, pets, { now, activity: cfg.mascotRoamActivity, paused: paused || cfg.motionLevel === 'off' });
+          phM.stepPet(pet, dtSec, terrain, trM.resolveAnchorPosition, pets, { now, activity: cfg.mascotRoamActivity, paused: paused || cfg.motionLevel === 'off', checkAnchor });
           mdM?.stepPetMedia?.(pet, dtSec, terrain, phM, cursor, now);
         }
         if (pet.state !== S.DRAG) pnM?.evalUniversalBoundaryJelly?.(pet, prevX, prevY, terrain?.boundaries || [], now);
@@ -512,7 +487,7 @@
       }
 
       eventBridge?.syncStreamingIdlePoses?.(now);
-      if (tickChanged) { acM?.stepSocialMicroScenes?.(pets, terrain, phM, now, tickIdx); acM?.stepCursorCuriosity?.(pets, cursor, now, tickIdx); }
+      if (tickChanged) { acM?.stepSocialMicroScenes?.(pets, terrain, phM, now, tickIdx); if (!occluded) acM?.stepCursorCuriosity?.(pets, cursor, now, tickIdx); }
       skM?.resolvePetOverlapAndStacking?.(pets, terrain, phM, now);
       nestedWatcher?.sync?.(pets);
 
@@ -536,8 +511,11 @@
         if (vcM && wantVp) {
           const clipLedge = pet.ledge || mdM?.resolveMediaClipLedge?.(pet, terrain);
           if (clipLedge) {
-            const clipInfo = vcM.computeEffectiveClipInfo(clipLedge, terrain, win);
-            clipFx = vcM.computePetClipAndFade(pet, clipInfo, hopFx.offsetY);
+            let cc = pet._clipC;
+            if (!cc || cc.l !== clipLedge || cc.g !== layoutGen || Math.abs(pet.y - cc.y) >= 2 || now - cc.at >= 180) {
+              cc = pet._clipC = { l: clipLedge, g: layoutGen, y: pet.y, at: now, info: vcM.computeEffectiveClipInfo(clipLedge, terrain, win) };
+            }
+            clipFx = vcM.computePetClipAndFade(pet, cc.info, hopFx.offsetY);
             if (pet.ledge) vcM.maybeEvacuateClippedPet(pet, clipFx, terrain, phM, now);
           }
         }
@@ -558,7 +536,7 @@
         const drawY = (wantVp ? pet.scrollY : pet.y) - BASE_FOOT_Y + hopFx.offsetY + whaleBob;
         const tf = skM?.buildActorTransform
           ? skM.buildActorTransform(pet, drawX, drawY, pop, hopFx)
-          : `translate3d(${drawX.toFixed(1)}px,${drawY.toFixed(1)}px,0) scale(${(pet.scale || 1).toFixed(3)})`;
+          : `translate3d(${drawX.toFixed(2)}px,${drawY.toFixed(2)}px,0) scale(${(pet.scale || 1).toFixed(3)})`;
         if (node.lastTf !== tf) { node.lastTf = tf; node.wrap.style.transform = tf; }
         if (vcM) vcM.applyPetClipVisuals(node, clipFx);
         mdM?.applyPetMediaVisuals?.(pet, node, terrain, doc, now);
@@ -596,50 +574,40 @@
       releaseRoaming,
       toggleRecall,
       interactPet(kind, action = 'pet') {
-        const pet = pets.find((p) => p.kind === kind);
-        if (!pet || destroyed) return false;
-        const now = Date.now();
-        if (action === 'feed') { const fd = acM?.handleRandomFeed?.(pet, pets, terrain, phM, now, tickIdx); recordBond(fd?.bondId || 'feed_donut', pet.kind); return true; }
-        if (action === 'poke') { const pk = acM?.handlePoke?.(pet, now, tickIdx); recordBond(pk?.bondId || 'poke', pet.kind); return true; }
-        acM?.handlePetHold?.(pet, now, tickIdx); recordBond('pet', pet.kind); return true;
+        const p = pets.find((x) => x.kind === kind);
+        if (!p || destroyed) return false;
+        const n = Date.now();
+        if (action === 'feed') recordBond(acM?.handleRandomFeed?.(p, pets, terrain, phM, n, tickIdx)?.bondId || 'feed_donut', p.kind);
+        else if (action === 'poke') recordBond(acM?.handlePoke?.(p, n, tickIdx)?.bondId || 'poke', p.kind);
+        else { acM?.handlePetHold?.(p, n, tickIdx); recordBond('pet', p.kind); }
+        return true;
       },
       triggerReaction: triggerSemanticReaction,
-      onHostEvent: (name, payload) => eventBridge?.onHostEvent?.(name, payload) || false,
-      onHostState: (state) => eventBridge?.onHostState?.(state),
-      onUserType: (text) => eventBridge?.onUserType?.(text),
-      probeModels() { llmBackoffUntil = 0; return rpcBridge.call('probe-models', { endpoint: cfg.mascotBrainEndpoint || 'http://127.0.0.1:11434' }, 6000); },
-      testBrainConnection() { llmBackoffUntil = 0; return rpcBridge.call('test-connection', { endpoint: cfg.mascotBrainEndpoint || 'http://127.0.0.1:11434', model: cfg.mascotBrainModel || 'qwen3:4b' }, 10000); },
-      getStatus() { return { status: destroyed ? 'destroyed' : recalledMode ? 'recalled' : 'roaming', petCount: pets.length, ledgeCount: terrain?.textLedges?.length || 0, brain: { ...lastBrainStatus } }; },
-      getDebugState() {
-        return {
-          destroyed, recalledMode, viewHidden, viewCtx: lastViewCtx ? { ...lastViewCtx } : null, cfg: { ...cfg }, brain: { ...lastBrainStatus },
-          hostState: eventBridge?.getHostState?.() || null,
-          terrain: {
-            viewMode: terrain?.viewMode || 'chat',
-            panes: (terrain?.panes || []).map((p) => p.id),
-            dividers: (terrain?.dividers || []).map((d) => ({ id: d.id, x: d.x })),
-            textLedgeCount: terrain?.textLedges?.length || 0,
-            imageFrameCount: terrain?.imageFrames?.length || 0,
-            totalLedgeCount: terrain?.ledges?.length || 0,
-          },
-          pets: pets.map((p) => ({ id: p.id, kind: p.kind, paneId: p.paneId || 'chat', state: p.state, x: Math.round(p.x), y: Math.round(p.y), scale: Math.round(p.scale * 100) / 100, pose: p.pose, sym: p.sym, inViewport: p.inViewport, viewDocked: Boolean(p.viewDocked) })),
-        };
-      },
+      onHostEvent: (n, p) => eventBridge?.onHostEvent?.(n, p) || false,
+      onHostState: (s) => eventBridge?.onHostState?.(s),
+      onUserType: (t) => eventBridge?.onUserType?.(t),
+      probeModels: () => { llmBackoffUntil = 0; return rpcBridge.call('probe-models', { endpoint: cfg.mascotBrainEndpoint || 'http://127.0.0.1:11434' }, 6000); },
+      testBrainConnection: () => { llmBackoffUntil = 0; return rpcBridge.call('test-connection', { endpoint: cfg.mascotBrainEndpoint || 'http://127.0.0.1:11434', model: cfg.mascotBrainModel || 'qwen3:4b' }, 10000); },
+      getStatus: () => ({ status: destroyed ? 'destroyed' : recalledMode ? 'recalled' : 'roaming', petCount: pets.length, ledgeCount: terrain?.textLedges?.length || 0, brain: { ...lastBrainStatus } }),
+      getDebugState: () => ({
+        destroyed, recalledMode, viewHidden, viewCtx: lastViewCtx ? { ...lastViewCtx } : null, cfg: { ...cfg }, brain: { ...lastBrainStatus },
+        hostState: eventBridge?.getHostState?.() || null,
+        terrain: { viewMode: terrain?.viewMode || 'chat', panes: (terrain?.panes || []).map((p) => p.id), dividers: (terrain?.dividers || []).map((d) => ({ id: d.id, x: d.x })), textLedgeCount: terrain?.textLedges?.length || 0, imageFrameCount: terrain?.imageFrames?.length || 0, totalLedgeCount: terrain?.ledges?.length || 0 },
+        pets: pets.map((p) => ({ id: p.id, kind: p.kind, paneId: p.paneId || 'chat', state: p.state, x: Math.round(p.x), y: Math.round(p.y), scale: Math.round(p.scale * 100) / 100, pose: p.pose, sym: p.sym, inViewport: p.inViewport, viewDocked: Boolean(p.viewDocked) })),
+      }),
       destroy() {
         if (destroyed) return;
         destroyed = true; clearTimeout(toastTimer);
         eventBridge?.dispose?.(); nestedWatcher?.dispose?.(); panePool?.dispose?.();
-        if (rafId && typeof win.cancelAnimationFrame === 'function') { try { win.cancelAnimationFrame(rafId); } catch {} }
+        if (rafId) try { win.cancelAnimationFrame?.(rafId); } catch {}
         if (vpCleanup) { vpCleanup(); vpCleanup = null; }
-        for (const [, node] of petNodes) node.cleanup?.();
+        for (const [, nd] of petNodes) nd.cleanup?.();
         petNodes.clear(); pets = [];
-        while (cleanups.length) { const fn = cleanups.pop(); try { fn(); } catch {} }
+        while (cleanups.length) try { cleanups.pop()(); } catch {}
         rpcBridge.dispose();
-        try { scrollLayerEl.parentElement?.removeAttribute?.('data-ag-roam-scroll-host'); scrollLayerEl.remove(); } catch {}
-        try { stageEl.remove(); } catch {}
+        try { scrollLayerEl.parentElement?.removeAttribute?.('data-ag-roam-scroll-host'); scrollLayerEl.remove(); stageEl.remove(); } catch {}
         stM?.syncHabitatToggleUi?.(doc, null); stM?.removeRoamStyle?.(doc);
-        const de = doc.documentElement;
-        de?.removeAttribute?.('data-ag-roam-active'); de?.removeAttribute?.('data-ag-roam-selecting'); de?.removeAttribute?.('data-ag-prism-mascot-roam');
+        for (const a of ['data-ag-roam-active', 'data-ag-roam-selecting', 'data-ag-prism-mascot-roam']) doc.documentElement?.removeAttribute?.(a);
       },
     };
   }

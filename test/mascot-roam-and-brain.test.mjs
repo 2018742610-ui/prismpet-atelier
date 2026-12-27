@@ -2576,3 +2576,111 @@ test('Real-time ground-support engine: Settings Wide->Narrow immediate drop, sta
   physicsMod.stepPet(offPet, 0.016, scTerrain, () => ({ x1: 420, x2: 880, y: 360, connected: true }), [offPet], { now: now + 5000, paused: true });
   assert.equal(offPet.y, 360, 'recalled pet never force-teleports via offscreenGraceMs timeout');
 });
+
+test('Bug fixes: Settings modal drops divider wall-climbers & collapsed/shrunken/hidden text never creates phantom mid-air ledges', () => {
+  const now = 950000;
+  // 1) Bug 1: Settings modal overlapping sidebar/chat divider clips wall & immediately drops climbing / attaching pets
+  const setBox = { left: 223, top: 92, right: 1247, bottom: 827, width: 1024, height: 735 };
+  const divWall = { id: 'wall-div-sb-chat', side: 'left', x: 278.5, y1: 0, y2: 920 };
+  const setTerrain = {
+    winW: 1470, winH: 920, inSettingsModal: true, settingsRect: setBox,
+    walls: [
+      { id: 'wall-left', side: 'left', x: 0, y1: 44, y2: 898 },
+      { id: 'wall-right', side: 'right', x: 1470, y1: 44, y2: 898 },
+      { id: 'wall-div-sb-chat-top', side: 'left', x: 278.5, y1: 0, y2: 82 },
+      { id: 'wall-div-sb-chat-bot', side: 'left', x: 278.5, y1: 837, y2: 920 },
+    ],
+    ledges: [{ id: 'window-floor', kind: 'floor', paneId: 'chat', inViewport: false, x1: 16, x2: 1454, y: 916, scale: 1 }],
+    textLedges: [], panes: [], dividers: [{ id: 'div-sb-chat', x: 278.5, leftPane: 'sidebar', rightPane: 'chat' }],
+  };
+  const claude = physicsMod.createPetEntity('roam-clawd', 'clawd', 292.5, 520, { now });
+  physicsMod.startWallClimb(claude, divWall, 520, now);
+  assert.equal(claude.state, physicsMod.STATES.CLIMB_WALL);
+  physicsMod.stepPet(claude, 0.016, setTerrain, terrainMod.resolveAnchorPosition, [claude], { now: now + 16, paused: true });
+  assert.equal(claude.state, physicsMod.STATES.FALL_GLIDE, 'pet climbing divider occluded by Settings modal must detach and fall immediately');
+
+  // Reconciler also drops occluded wall-climber
+  const claude2 = physicsMod.createPetEntity('roam-clawd', 'clawd', 292.5, 520, { now });
+  physicsMod.startWallClimb(claude2, divWall, 520, now);
+  physicsMod.reconcilePetsWithTerrain([claude2], setTerrain, now + 32, terrainMod.resolveAnchorPosition);
+  assert.equal(claude2.state, physicsMod.STATES.FALL_GLIDE, 'reconcilePetsWithTerrain drops divider wall-climber occluded by Settings');
+
+  // Mid-jump landing on occluded _attachWall falls cleanly instead of attaching inside Settings
+  const jumper = physicsMod.createPetEntity('roam-cat', 'cat', 310, 520, { now });
+  physicsMod.startJumpToLedge(jumper, { id: 'wall-div-sb-chat', kind: 'wall', x1: 288, x2: 296, y: 520, scale: 0.88, _attachWall: divWall }, 292.5, now, { durationMs: 200 });
+  physicsMod.stepPet(jumper, 0.016, setTerrain, terrainMod.resolveAnchorPosition, [jumper], { now: now + 260, paused: true });
+  assert.equal(jumper.state, physicsMod.STATES.FALL_GLIDE, 'jumping onto occluded divider wall falls cleanly instead of climbing inside Settings');
+
+  // 2) Bug 2a: Collapsed overflow:hidden (height=0) accordion hides inner text even when Range rect is at y=560
+  const collapsedAcc = {
+    isConnected: true, hidden: false, tagName: 'DIV', className: 'overflow-hidden',
+    scrollHeight: 220, clientHeight: 0, scrollTop: 0, parentElement: null,
+    getBoundingClientRect: () => ({ left: 400, top: 480, right: 1100, bottom: 480, width: 700, height: 0 }),
+  };
+  const innerSpan = {
+    isConnected: true, hidden: false, tagName: 'SPAN', textContent: 'collapsed tool output line',
+    parentElement: collapsedAcc,
+    getBoundingClientRect: () => ({ left: 410, top: 560, right: 860, bottom: 582, width: 450, height: 22 }),
+  };
+  const vpBox = { left: 280, top: 40, right: 1400, bottom: 800, width: 1120, height: 760 };
+  const clipWin = {
+    getComputedStyle: (el) => {
+      if (el === collapsedAcc) return { display: 'block', visibility: 'visible', opacity: '1', overflowY: 'hidden', overflowX: 'hidden' };
+      return { display: 'block', visibility: 'visible', opacity: '1', color: 'rgb(220,220,220)' };
+    },
+  };
+  const prevWin = globalThis.window;
+  globalThis.window = { ...clipWin, __agPrismMascotRoamStyles: stylesMod, __agPrismMascotRoamViewClip: viewClipMod };
+  try {
+    const cd = viewClipMod.collectClipAncestors(innerSpan, { tagName: 'MAIN' }, clipWin);
+    assert.equal(cd.ancestors.length, 1, 'height:0 overflow:hidden collapsible MUST be recorded in clipAncestors');
+    const phantomLedge = {
+      id: 'ln-phantom', kind: 'textLine', paneId: 'chat', inViewport: true,
+      paneScrollRect: vpBox, x1: 410, x2: 860, y: 560, spanWidth: 450,
+      offsetXInAnchor: 0, offsetYInAnchor: 0, anchorEl: innerSpan, clipAncestors: cd.ancestors,
+    };
+    const ci = viewClipMod.computeEffectiveClipInfo(phantomLedge, { vpRect: vpBox, stickyOccluders: [] }, clipWin);
+    assert.equal(ci.collapsed, true, 'height:0 overflow:hidden ancestor MUST collapse effective clip info');
+    assert.equal(terrainMod.resolveAnchorPosition(phantomLedge, true).connected, false, 'live ancestor check rejects text inside dynamically collapsed overflow:hidden box');
+
+    // 2b) Bug 2b: Shrunken anchorEl (offsetYInAnchor now below r.bottom) & emptied textContent immediately drop pet!
+    let paraRect = { left: 400, top: 440, right: 980, bottom: 620, width: 580, height: 180 };
+    const shrinkEl = { isConnected: true, hidden: false, tagName: 'P', textContent: 'streaming paragraph line', parentElement: null, getBoundingClientRect: () => paraRect };
+    const lineLedge = { id: 'ln-shrink', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 400, x2: 800, y: 580, spanWidth: 400, offsetXInAnchor: 0, offsetYInAnchor: 140, anchorEl: shrinkEl };
+    assert.equal(terrainMod.resolveAnchorPosition(lineLedge).connected, true);
+    paraRect = { left: 400, top: 440, right: 980, bottom: 470, width: 580, height: 30 }; // shrank upward!
+    assert.equal(terrainMod.resolveAnchorPosition(lineLedge).connected, false, 'shrunken anchorEl whose bottom moved above line y MUST disconnect immediately');
+
+    paraRect = { left: 400, top: 440, right: 980, bottom: 620, width: 580, height: 180 };
+    shrinkEl.textContent = '   ';
+    assert.equal(terrainMod.resolveAnchorPosition(lineLedge).connected, false, 'emptied text element MUST disconnect immediately');
+  } finally {
+    globalThis.window = prevWin;
+  }
+
+  // 3) Arbitrary high-refresh-rate (280Hz / 480Hz / 1000Hz) frame-rate invariance & sub-frame anchor throttle
+  const lWalk = { id: 'ln-hr', kind: 'textLine', paneId: 'chat', inViewport: false, x1: 100, x2: 600, y: 400, scale: 1 };
+  const p60 = physicsMod.createPetEntity('p60', 'cat', 150, 400, { ledge: lWalk, now });
+  const p280 = physicsMod.createPetEntity('p280', 'cat', 150, 400, { ledge: lWalk, now });
+  const p480 = physicsMod.createPetEntity('p480', 'cat', 150, 400, { ledge: lWalk, now });
+  for (const p of [p60, p280, p480]) { p.state = physicsMod.STATES.WALK_LEDGE; p.walkTargetX = 500; p.targetScale = 0.72; }
+  const walkT = { winW: 1200, winH: 800, ledges: [lWalk], textLedges: [lWalk], walls: [] };
+  for (let i = 0; i < 60; i++) physicsMod.stepPet(p60, 1 / 60, walkT, () => null, [p60], { now: now + (i + 1) * (1000 / 60), paused: true });
+  for (let i = 0; i < 280; i++) physicsMod.stepPet(p280, 1 / 280, walkT, () => null, [p280], { now: now + (i + 1) * (1000 / 280), paused: true });
+  for (let i = 0; i < 480; i++) physicsMod.stepPet(p480, 1 / 480, walkT, () => null, [p480], { now: now + (i + 1) * (1000 / 480), paused: true });
+  assert.ok(Math.abs(p280.x - p60.x) < 0.8 && Math.abs(p480.x - p60.x) < 0.8, `1s walk distance must match across 60/280/480Hz: 60=${p60.x.toFixed(2)}, 280=${p280.x.toFixed(2)}, 480=${p480.x.toFixed(2)}`);
+  assert.ok(Math.abs(p280.scale - p60.scale) < 0.002 && Math.abs(p480.scale - p60.scale) < 0.002, 'exponential scale lerp must be strictly frame-rate invariant across 60/280/480Hz');
+  let ancCalls = 0;
+  const subPet = physicsMod.createPetEntity('sub', 'clawd', 200, 400, { ledge: { ...lWalk, anchorEl: { isConnected: true } }, now });
+  physicsMod.stepPet(subPet, 1 / 280, walkT, () => { ancCalls++; return { x1: 100, x2: 600, y: 400, connected: true }; }, [subPet], { now: now + 3.57, paused: true, checkAnchor: false });
+  assert.equal(ancCalls, 0, 'intermediate high-Hz sub-frames skip redundant getBoundingClientRect when checkAnchor=false');
+  const tf = stackMod.buildActorTransform(p280, 123.456, 456.789, { sx: 1, sy: 1, skew: 0 }, { sqW: 0, sqH: 0 });
+  assert.ok(tf.includes('translate3d(123.46px,456.79px,0)'), `high-Hz transform must keep 0.01px precision, got ${tf}`);
+
+  // 4) Fullscreen blurred image lightbox keeps pets live & moving behind backdrop-filter (non-interactive, never hidden/frozen)
+  assert.equal(stylesMod.ROAM_CSS.includes('[data-occluded="1"],[data-view-hidden="1"]){opacity:0'), false, 'occluded lightbox must NOT hide pets with opacity:0');
+  assert.ok(stylesMod.ROAM_CSS.includes('.ag-roam-stage[data-occluded="1"]{z-index:24!important}'), 'occluded stage stays at z:24 strictly below lightbox backdrop-filter blur');
+  assert.ok(stylesMod.ROAM_CSS.includes('[data-occluded="1"],[data-view-hidden="1"]) .ag-roam-hit'), 'occluded background pets remain non-clickable');
+  const clientSrc = fs.readFileSync(path.join(ROOT, 'vendor/mascot-roam/mascot-roam-client.js'), 'utf8');
+  assert.equal(clientSrc.includes('if (occluded || viewHidden) return'), false, 'renderLoop must keep running while blurred lightbox is open');
+});

@@ -84,38 +84,27 @@
       return true;
     }
 
+    const onH = (el) => el.state !== 'DRAG';
     function onHostEvent(evName, pl = {}) {
       const nm = String(evName || ''), now = Date.now(), pets = getPets();
       if (!nm || !pets.length) return false;
       lastEv = { name: nm, at: now };
       const tick = getTick(), rm = isRM(), wks = resolveWorkers(pets, hs.camp), ws = new Set(wks), pts = pets.filter((p) => !ws.has(p));
-      const act = (list, fn) => { for (const p of list) if (p.state !== 'DRAG') fn(p); return true; };
+      const act = (list, fn) => { for (const p of list) if (onH(p)) fn(p); return true; };
       if (nm === 'aura-complete') return celeb('aura-complete', now);
       if (nm === 'complete' || nm === 'streamDone') {
         if (nm === 'streamDone' && pl?.error) { lastAt = now; clearTimeout(stTmr); stTmr = 0; return act(pets, (p) => applyPoseClip(p, 'worry', 2000, now, tick, { sym: 'sweat', sqW: 2, sqH: -1 })); }
         return celeb((Number(pl?.durationMs) || 0) >= 15000 ? 'aura-complete' : 'complete', now);
       }
       if (nm === 'slash-cmd') return runSlash(pl?.cmd, now) || onHostEvent('send', pl);
-      if (nm === 'send') {
-        act(wks, (w) => { applyPoseClip(w, 'salute', 1100, now, tick, { sym: 'spark' }); if (!rm) startInPlaceHop(w, now, { dur: 320, amp: 9 }); });
-        return act(pts, (p) => applyPoseClip(p, 'lookNod', 1100, now, tick));
-      }
+      if (nm === 'send') return act(wks, (w) => { applyPoseClip(w, 'salute', 1100, now, tick, { sym: 'spark' }); if (!rm) startInPlaceHop(w, now, { dur: 320, amp: 9 }); }) && act(pts, (p) => applyPoseClip(p, 'lookNod', 1100, now, tick));
       if (nm === 'files-changed') return act(wks, (w) => applyPoseClip(w, 'salute', 950, now, tick, { sym: 'spark' }));
       if (nm === 'code-copied') return act(wks, (w) => applyPoseClip(w, w.pose || 'idle', 900, now, tick, { sym: 'note', sqW: 1, sqH: -1, sqDur: 180 }));
-      if (nm === 'effort-tier') {
-        const tr = String(pl?.tier || '').toLowerCase();
-        return (tr === 'high' || tr === 'xhigh') && act(wks, (w) => { applyPoseClip(w, 'slashBoost', 2200, now, tick, { sym: 'spark' }); if (!rm) startInPlaceHop(w, now, { dur: 380, amp: 13 }); });
-      }
-      if (nm === 'vial-high') {
-        const lm = pets.reduce((b, c) => (c.x < b.x ? c : b), pets[0]);
-        if (lm && lm.state !== 'DRAG') applyPoseClip(lm, 'worry', 2200, now, tick, { sym: 'sweat' });
-        return true;
-      }
+      if (nm === 'effort-tier') return /^(high|xhigh)$/i.test(String(pl?.tier || '')) && act(wks, (w) => { applyPoseClip(w, 'slashBoost', 2200, now, tick, { sym: 'spark' }); if (!rm) startInPlaceHop(w, now, { dur: 380, amp: 13 }); });
+      if (nm === 'vial-high') { const lm = pets.reduce((b, c) => (c.x < b.x ? c : b), pets[0]); if (lm && onH(lm)) applyPoseClip(lm, 'worry', 2200, now, tick, { sym: 'sweat' }); return true; }
       if (nm === 'model-shift' || nm === 'orchestrator' || nm === 'vial-opened') return (nm !== 'orchestrator' || Boolean(pl?.on)) && act(nm === 'model-shift' ? wks : pets, (p) => applyPoseClip(p, 'gaze', 900, now, tick, { sym: 'spark' }));
-      if (nm === 'ripple') {
-        const rx = Number(pl?.x);
-        if (!Number.isFinite(rx)) return false;
-        for (const p of pets) if (p.state === 'IDLE' && (!p.poseUntil || now >= p.poseUntil)) { p.mirror = rx < p.x; applyPoseClip(p, 'gaze', 650, now, tick); }
+      if (nm === 'ripple' && Number.isFinite(Number(pl?.x))) {
+        for (const p of pets) if (p.state === 'IDLE' && (!p.poseUntil || now >= p.poseUntil)) { p.mirror = Number(pl.x) < p.x; applyPoseClip(p, 'gaze', 650, now, tick); }
         return true;
       }
       return false;

@@ -154,11 +154,8 @@
     return { r, g, b, luma, filter };
   }
 
-  function clearPetImageState(pet) {
-    if (!pet) return;
-    pet.imagePhoto = null; pet.imageSwim = null; pet.imagePeek = null;
-    pet.inImageFrameId = null; pet.wantImageSwim = null; pet.imageEnteredAt = 0;
-    pet.swimBubblesUntil = 0; pet.photoFlashUntil = 0;
+  function clearPetImageState(p) {
+    if (p) Object.assign(p, { imagePhoto: null, imageSwim: null, imagePeek: null, inImageFrameId: null, wantImageSwim: null, imageEnteredAt: 0, swimBubblesUntil: 0, photoFlashUntil: 0 });
   }
 
   function resolveMediaClipLedge(pet, t) {
@@ -274,7 +271,7 @@
     if (pet.imageSwim) {
       const sw = pet.imageSwim, f = byId(t, sw.frameId), r = f ? getLiveFrameRect(f) : null;
       if (!f || !r || now >= sw.until) { pet.imageSwim = null; pet.swimBubblesUntil = 0; phy?.startGentleFall?.(pet, now, { vx: 0, vy: 22, pose: 'balance' }); return; }
-      const dt = clamp(dtSec || 0.016, 0.004, 0.06), pad = min(20, r.width * 0.22);
+      const dt = clamp(dtSec || 0.016, 0.0005, 0.06), pad = min(20, r.width * 0.22);
       sw.offX += sw.dir * 26 * dt;
       if (sw.offX <= pad) { sw.offX = pad; sw.dir = 1; } else if (sw.offX >= r.width - pad) { sw.offX = r.width - pad; sw.dir = -1; }
       const bob = sin((now - sw.startAt) / 520) * min(8, r.height * 0.12);
@@ -314,25 +311,26 @@
 
   function drawMediaOverlays(ctx, pet, now) {
     if (!ctx || !pet) return;
+    const rc = (c, x, y, w = 3, h = 3) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
     if ((pet.photoFlashUntil || 0) > now) {
-      const t = clamp((now - (pet.photoFlashStartAt || (pet.photoFlashUntil - 480))) / 480, 0, 1), r = round(6 + t * 18);
-      ctx.save(); ctx.globalAlpha = max(0, 1 - t * 0.92); ctx.fillStyle = t < 0.35 ? '#ffffff' : '#fff2a6';
-      ctx.fillRect(45, 42 - r, 6, 3); ctx.fillRect(45, 42 + r, 6, 3); ctx.fillRect(45 - r, 42, 3, 6); ctx.fillRect(48 + r, 42, 3, 6);
-      if (t < 0.5) { const d = round(r * 0.65); ctx.fillStyle = '#ffffff'; ctx.fillRect(45 - d, 42 - d, 3, 3); ctx.fillRect(48 + d, 42 - d, 3, 3); ctx.fillRect(45 - d, 42 + d, 3, 3); ctx.fillRect(48 + d, 42 + d, 3, 3); }
+      const t = clamp((now - (pet.photoFlashStartAt || (pet.photoFlashUntil - 480))) / 480, 0, 1), r = round(6 + t * 18), c = t < 0.35 ? '#fff' : '#fff2a6';
+      ctx.save(); ctx.globalAlpha = max(0, 1 - t * 0.92);
+      rc(c, 45, 42 - r, 6, 3); rc(c, 45, 42 + r, 6, 3); rc(c, 45 - r, 42, 3, 6); rc(c, 48 + r, 42, 3, 6);
+      if (t < 0.5) { const d = round(r * 0.65); for (const [ox, oy] of [[-d, -d], [d, -d], [-d, d], [d, d]]) rc('#fff', (ox < 0 ? 45 : 48) + ox, 42 + oy); }
       ctx.restore();
     }
     if ((pet.imgRippleUntil || 0) > now) {
-      const t = clamp((now - (pet.imgRippleStartAt || (pet.imgRippleUntil - 420))) / 420, 0, 1), pts = [[-1.3, -0.6], [1.3, -0.6], [-1.0, 0.7], [1.0, 0.7]];
-      ctx.save(); ctx.globalAlpha = max(0, (1 - t) * 0.85); ctx.fillStyle = '#a8dcff';
-      for (const p of pts) ctx.fillRect(round(46 + p[0] * (8 + t * 14)), round(58 + p[1] * (5 + t * 10)), 3, 3);
+      const t = clamp((now - (pet.imgRippleStartAt || (pet.imgRippleUntil - 420))) / 420, 0, 1);
+      ctx.save(); ctx.globalAlpha = max(0, (1 - t) * 0.85);
+      for (const [px, py] of [[-1.3, -0.6], [1.3, -0.6], [-1, 0.7], [1, 0.7]]) rc('#a8dcff', round(46 + px * (8 + t * 14)), round(58 + py * (5 + t * 10)));
       ctx.restore();
     }
     if ((pet.swimBubblesUntil || 0) > now) {
       ctx.save();
       for (let i = 0; i < 3; i++) {
         const ph = ((now + i * 420) % 1260) / 1260;
-        ctx.globalAlpha = max(0, (1 - ph) * 0.85); ctx.fillStyle = i % 2 === 0 ? '#9be0ff' : '#ffffff';
-        ctx.fillRect(round((pet.mirror ? 36 : 58) + sin(ph * PI * 2 + i) * 3), round(52 - ph * 24), 3, 3);
+        ctx.globalAlpha = max(0, (1 - ph) * 0.85);
+        rc(i % 2 === 0 ? '#9be0ff' : '#fff', round((pet.mirror ? 36 : 58) + sin(ph * PI * 2 + i) * 3), round(52 - ph * 24));
       }
       ctx.restore();
     }

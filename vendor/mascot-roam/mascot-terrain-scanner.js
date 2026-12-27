@@ -80,10 +80,10 @@
     const out = [];
     if (!doc || !vpEl || !vpR || vpR.width < 80 || vpR.height < 60) return out;
     const msgs = safeQa(vpEl, MESSAGE_SEL), roots = msgs.length ? msgs : [vpEl], seen = new Set();
-    const rng = typeof doc.createRange === 'function' ? doc.createRange() : null, tmp = { vpRect: vpR, stickyOccluders: stO };
+    const rng = typeof doc.createRange === 'function' ? doc.createRange() : null, tmp = { vpRect: vpR, stickyOccluders: stO }, ancCache = new Map();
     let sn = 0;
-    const pushIfVis = (id, kind, role, x1, x2, y, fs, lh, anc, ox, oy, snip, isBlk) => {
-      const cd = vc?.collectClipAncestors?.(anc, vpEl, win) || { ancestors: [], nestedScrollEl: null };
+    const pushIfVis = (id, kind, role, x1, x2, y, fs, lh, anc, ox, oy, snip, isBlk, clipEl) => {
+      const cd = vc?.collectClipAncestors?.(clipEl || anc, vpEl, win, ancCache) || { ancestors: [], nestedScrollEl: null };
       const c = {
         id, kind, role, paneId: 'chat', inViewport: true, paneScrollEl: vpEl, paneScrollRect: vpR,
         x1: r1(x1), x2: r1(x2), y: r1(y), fontSize: fs, lineHeight: r1(lh), anchorEl: anc,
@@ -125,16 +125,16 @@
         if (!pe || (btn && !btn.matches?.(ALLOWED_BTN_TEXT_SEL)) || pe.closest?.(IGNORE_ANCESTOR_SEL)) continue;
         const pr = safeRect(pe), cs = pr && win?.getComputedStyle ? win.getComputedStyle(pe) : null;
         if (!pr || pr.width <= 2 || pr.height <= 2 || pr.bottom < vpR.top - 20 || pr.top > vpR.bottom + 20) continue;
-        if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05 || /^rect\(\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*\)$/i.test(String(cs.clip || '')) || /^inset\(\s*(?:50|100)%/i.test(String(cs.clipPath || '')))) continue;
+        if (stMod()?.isHidCs?.(cs) || (cs?.color && !isVisColor(cs.color)) || (cs?.fontSize && parseFloat(cs.fontSize) < 6)) continue;
         sn++;
         try {
           rng.selectNodeContents(tn);
           const rs = typeof rng.getClientRects === 'function' ? Array.from(rng.getClientRects()) : [];
-          const tp = readTypo(pe, win, rs[0]?.height);
+          const tp = readTypo(pe, win, rs[0]?.height), peClipY = cs && (cs.overflowY === 'hidden' || cs.overflowY === 'clip');
           const anc = pe.closest?.('p, li, pre, h1, h2, h3, h4, blockquote, [data-testid="user-message-bubble"], .agy-user-bubble') || pe;
           const ar = safeRect(anc) || pr, inPre = Boolean(pe.closest?.('pre')), inCode = inPre || Boolean(pe.closest?.('code')), inH = Boolean(pe.closest?.('h1, h2, h3, h4'));
           for (const r of rs) {
-            if (!r || r.width < 22 || r.height < 8 || r.top < vpR.top + 6 || r.top > vpR.bottom - 12) continue;
+            if (!r || r.width < 22 || r.height < 8 || r.top < vpR.top + 6 || r.top > vpR.bottom - 12 || (peClipY && (r.top > pr.bottom - 2 || r.bottom < pr.top + 2))) continue;
             const rx1 = clamp(r.left, vpR.left + 8, vpR.right - 22), rx2 = clamp(r.right, rx1 + 18, vpR.right - 8);
             let mg = null;
             for (let gi = gs.length - 1; gi >= max(0, gs.length - 6); gi--) {
@@ -145,7 +145,7 @@
               mg.x1 = min(mg.x1, rx1); mg.x2 = max(mg.x2, rx2); mg.y = min(mg.y, r.top);
               if (mg.snip.length < 110) mg.snip = `${mg.snip} ${raw.trim()}`.trim().slice(0, 120);
             } else {
-              gs.push({ kind: inPre ? 'code' : inH ? 'heading' : 'textLine', role: inCode ? 'code' : role, x1: rx1, x2: rx2, y: r.top, fs: tp.fontSize, lh: max(tp.lineHeight, r.height), anc, at: ar.top, al: ar.left, snip: raw.replace(/\s+/g, ' ').trim().slice(0, 120) });
+              gs.push({ kind: inPre ? 'code' : inH ? 'heading' : 'textLine', role: inCode ? 'code' : role, x1: rx1, x2: rx2, y: r.top, fs: tp.fontSize, lh: max(tp.lineHeight, r.height), anc, pe, at: ar.top, al: ar.left, snip: raw.replace(/\s+/g, ' ').trim().slice(0, 120) });
             }
           }
         } catch {}
@@ -153,7 +153,7 @@
       for (let gi = 0; gi < gs.length && out.length < MAX_LEDGES; gi++) {
         const g = gs[gi];
         if (g.x2 - g.x1 < 34 || out.some((e) => e.inViewport && abs(e.y - g.y) < 7 && abs(e.x1 - g.x1) < 28 && abs(e.x2 - g.x2) < 48)) continue;
-        pushIfVis(`ln-${out.length}`, g.kind, g.role, g.x1, g.x2, g.y, g.fs, g.lh, g.anc, g.x1 - g.al, g.y - g.at, g.snip, false);
+        pushIfVis(`ln-${out.length}`, g.kind, g.role, g.x1, g.x2, g.y, g.fs, g.lh, g.anc, g.x1 - g.al, g.y - g.at, g.snip, false, g.pe);
       }
     }
     return out;
@@ -259,6 +259,13 @@
       ledges.push({ id: 'settings-roof', kind: 'bubble', isBlockBox: true, role: 'ui', paneId: 'chat', inViewport: false, x1: sx1, x2: sx2, y: r1(setR.top - 1), fontSize: 14, lineHeight: 28, anchorEl: settingsEl, offsetXInAnchor: 16, offsetYInAnchor: -1, spanWidth: r1(sx2 - sx1), textSnippet: '', restZones: buildRestZones(sx1, sx2, 'bubble') });
     }
     for (const dv of dividers) walls.push({ id: `wall-${dv.id}`, side: 'left', x: dv.x, y1: dv.y1, y2: dv.y2 });
+    const finalWalls = setR && setR.width >= 40 && setR.height >= 40 ? walls.flatMap((wl) => {
+      if (wl.x < setR.left - 18 || wl.x > setR.right + 18) return [wl];
+      const outW = [], t2 = r1(min(wl.y2, setR.top - 10)), b1 = r1(max(wl.y1, setR.bottom + 10));
+      if (t2 - wl.y1 >= 56) outW.push({ ...wl, id: `${wl.id}-top`, y2: t2 });
+      if (wl.y2 - b1 >= 56) outW.push({ ...wl, id: `${wl.id}-bot`, y1: b1 });
+      return outW;
+    }) : walls;
 
     const stickyOccluders = vc?.collectStickyOccluders?.(d, w, viewportEl, vpRect) || [];
     const boundaries = pm?.collectBoundaries?.(d, w, dividers) || [];
@@ -296,9 +303,10 @@
 
     return {
       ts: Date.now(), winW, winH, viewMode, inOverview: Boolean(overviewEl), inSettingsModal: Boolean(settingsEl),
+      settingsRect: setR && setR.width >= 40 && setR.height >= 40 ? { left: r1(setR.left), top: r1(setR.top), right: r1(setR.right), bottom: r1(setR.bottom) } : null,
       panes, dividers, boundaries, stickyOccluders, viewportEl,
       vpRect: vpRect ? { left: r1(vpRect.left), top: r1(vpRect.top), right: r1(vpRect.right), bottom: r1(vpRect.bottom), width: r1(vpRect.width), height: r1(vpRect.height) } : null,
-      composerRect, habitatRect, composerLedge, composerBoxes, floorLedge, imageFrames: mediaRes.frames, textLedges: finalText, ledges, walls,
+      composerRect, habitatRect, composerLedge, composerBoxes, floorLedge, imageFrames: mediaRes.frames, textLedges: finalText, ledges, walls: finalWalls,
     };
   }
 
@@ -350,18 +358,31 @@
     if (!el || el.isConnected === false || el.hidden) return { ...dead, connected: !el };
     const r = safeRect(el);
     if (!r || r.width < 12 || r.height < 4) return dead;
-    if (checkStyle) {
-      const cs = stMod()?.safeCs?.(el, typeof window !== 'undefined' ? window : null);
-      if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05)) return dead;
-    }
     let x1, x2, y;
+    const isBox = Boolean(ledge.isBlockBox || ledge.kind === 'bubble' || ledge.kind === 'imageTop' || ledge.kind === 'imageFloor');
     if (ledge.kind === 'composer') {
       const ins = min(12, max(6, r.width * 0.05));
       x1 = r1(r.left + ins); x2 = r1(r.right - ins); y = r1(r.top - 1);
     } else {
-      const ox = ledge.offsetXInAnchor || 0, isBox = Boolean(ledge.isBlockBox || ledge.kind === 'bubble' || ledge.kind === 'imageTop' || ledge.kind === 'imageFloor');
+      const ox = ledge.offsetXInAnchor || 0;
       x1 = r1(r.left + ox); y = ledge.kind === 'imageFloor' ? r1(r.bottom - 2) : r1(r.top + (ledge.offsetYInAnchor || 0));
       x2 = max(x1 + 24, isBox ? r1(r.right - max(0, ox)) : min(r1(x1 + (ledge.spanWidth || max(24, ledge.x2 - ledge.x1))), r1(r.right)));
+      if (!isBox && (y < r.top - 4 || y > r.bottom + 4 || x1 >= r.right - 8 || (typeof el.textContent === 'string' && el.textContent.trim().length < 2))) return dead;
+    }
+    if (checkStyle) {
+      const w = typeof window !== 'undefined' ? window : null, sm = stMod(), cs = sm?.safeCs?.(el, w);
+      if (sm?.isHidCs?.(cs) || (cs?.color && !isVisColor(cs.color))) return dead;
+      const isC = (v) => v === 'hidden' || v === 'clip' || v === 'auto' || v === 'scroll';
+      for (let p = el.parentElement, d = 0; p && p !== ledge.paneScrollEl && p.tagName !== 'BODY' && d++ < 28; p = p.parentElement) {
+        if (p.hidden) return dead;
+        const pcs = sm?.safeCs?.(p, w);
+        if (sm?.isHidCs?.(pcs)) return dead;
+        const cY = isC(pcs?.overflowY), cX = isC(pcs?.overflowX);
+        if (cY || cX) {
+          const pr = safeRect(p);
+          if (pr && ((cY && (pr.height < 6 || y < pr.top - 2 || y > pr.bottom + 2)) || (cX && (pr.width < 6 || x2 <= pr.left + 4 || x1 >= pr.right - 4)))) return dead;
+        }
+      }
     }
     const oc = ledge.clipOccluderEl;
     if (oc && oc.isConnected !== false && !oc.hidden) {

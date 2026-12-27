@@ -9,579 +9,226 @@
 
   const { abs, cos, floor, hypot, max, min, random, round, sin, PI } = Math;
 
-  // Authentic internet-community personality profiles for the 4 AI mascots (Claude / GPT / Gemini / DeepSeek)
+  const mkP = (ai, archetype, feedPool, sulkMs, socialChance, cliffChance, cursorSens, actCooldownMs) => Object.freeze({ ai, archetype, feedPool, sulkMs, socialChance, cliffChance, cursorSens, actCooldownMs });
   const AI_PERSONAS = Object.freeze({
-    clawd: Object.freeze({
-      ai: 'Claude',
-      archetype: 'gentle-craftsman',
-      feedPool: ['feedCoffee', 'feedCoffee', 'feedDonut', 'eat'],
-      sulkMs: 12000,
-      socialChance: 0.24,
-      cliffChance: 0.14,
-      cursorSens: 0.35,
-      actCooldownMs: 17000,
-    }),
-    dragon: Object.freeze({
-      ai: 'GPT',
-      archetype: 'golden-retriever-hype',
-      feedPool: ['feedDonut', 'feedDonut', 'feedCoffee', 'eat'],
-      sulkMs: 9000,
-      socialChance: 0.62,
-      cliffChance: 0.18,
-      cursorSens: 0.48,
-      actCooldownMs: 15000,
-    }),
-    cat: Object.freeze({
-      ai: 'Gemini',
-      archetype: 'curious-sensitive-cat',
-      feedPool: ['eatFish', 'eatFish', 'feedDonut', 'eat'],
-      sulkMs: 12000,
-      socialChance: 0.38,
-      cliffChance: 0.36,
-      cursorSens: 0.82,
-      actCooldownMs: 15500,
-    }),
-    whale: Object.freeze({
-      ai: 'DeepSeek',
-      archetype: 'deep-thinker-chill-poet',
-      feedPool: ['eat', 'eat', 'eatFish', 'feedCoffee'],
-      sulkMs: 12000,
-      socialChance: 0.20,
-      cliffChance: 0.12,
-      cursorSens: 0.28,
-      actCooldownMs: 17500,
-    }),
+    clawd: mkP('Claude', 'gentle-craftsman', ['feedCoffee', 'feedCoffee', 'feedDonut', 'eat'], 12000, 0.24, 0.14, 0.35, 17000),
+    dragon: mkP('GPT', 'golden-retriever-hype', ['feedDonut', 'feedDonut', 'feedCoffee', 'eat'], 9000, 0.62, 0.18, 0.48, 15000),
+    cat: mkP('Gemini', 'curious-sensitive-cat', ['eatFish', 'eatFish', 'feedDonut', 'eat'], 12000, 0.38, 0.36, 0.82, 15500),
+    whale: mkP('DeepSeek', 'deep-thinker-chill-poet', ['eat', 'eat', 'eatFish', 'feedCoffee'], 12000, 0.20, 0.12, 0.28, 17500),
   });
-
-  const getPersona = (kind) => AI_PERSONAS[kind] || AI_PERSONAS.clawd;
-
-  function isLateNight(now = Date.now()) {
-    const h = new Date(now).getHours();
-    return h >= 22 || h < 5;
-  }
+  const getPersona = (k) => AI_PERSONAS[k] || AI_PERSONAS.clawd;
+  const isLateNight = (now = Date.now()) => { const h = new Date(now).getHours(); return h >= 22 || h < 5; };
+  const busy = (p, now) => (p.sulkUntil || 0) > now || (p.dizzyUntil || 0) > now;
+  const setAct = (p, pose, sym, dur, now, tick, symDur = dur) => {
+    p.pose = pose; p.poseStartTick = tick; p.poseUntil = now + dur;
+    p.sym = sym; p.symUntil = sym ? now + symDur : 0; p.lastActivityAt = now;
+  };
+  const pick = (a) => a[floor(random() * a.length)];
 
   function getSleepBias(pet, now = Date.now()) {
-    const night = isLateNight(now);
     const k = pet?.kind;
-    if (night) {
-      if (k === 'whale' || k === 'cat') return { waitMul: 0.70, probBonus: 0.16 };
-      return { waitMul: 0.82, probBonus: 0.08 };
-    }
-    if (k === 'whale') return { waitMul: 0.88, probBonus: 0.08 };
-    return { waitMul: 1, probBonus: 0 };
+    if (isLateNight(now)) return k === 'whale' || k === 'cat' ? { waitMul: 0.70, probBonus: 0.16 } : { waitMul: 0.82, probBonus: 0.08 };
+    return k === 'whale' ? { waitMul: 0.88, probBonus: 0.08 } : { waitMul: 1, probBonus: 0 };
   }
 
   function triggerIdeaBulb(pet, now, durMs = 1200) {
     if (!pet) return;
-    pet.ideaStartAt = now;
-    pet.ideaUntil = now + max(500, Number(durMs) || 1200);
+    pet.ideaStartAt = now; pet.ideaUntil = now + max(500, Number(durMs) || 1200);
   }
 
   function clearSulk(pet) {
     if (!pet) return false;
-    const was = Boolean(pet.sulkUntil && pet.sulkUntil > 0);
-    pet.sulkUntil = 0;
-    pet.pokeCount = 0;
-    return was;
+    const w = Boolean(pet.sulkUntil > 0);
+    pet.sulkUntil = pet.pokeCount = 0;
+    return w;
   }
 
-  /**
-   * Restrained, character-authentic signature idle actions + text cliff peek + candle relight + late-night coffee.
-   */
-  function trySignatureIdleAct(pet, allPets, terrain, now, opts = {}) {
-    if (!pet || pet.state !== 'IDLE' || pet.recalled || pet.viewDocked) return false;
-    if ((pet.sulkUntil || 0) > now || (pet.dizzyUntil || 0) > now || pet.deepThink) return false;
-    const persona = getPersona(pet.kind);
-    const cd = persona.actCooldownMs * (opts.activity === 'lively' ? 0.72 : opts.activity === 'calm' ? 1.35 : 1);
+  const IDLE_POOLS = {
+    clawd: [['write', 'note', 2800], ['letter', 'heart', 2900], ['polish', 'spark', 2600], ['nightSip', 'tilde', 2800]],
+    dragon: [['cheerSticks', 'spark', 2400], ['spinHop', 'spark', 1450], ['polish', 'spark', 2400], ['dragonFlame', 'fireSpark0', 2000]],
+    cat: [['chaseDot', 'spark', 2600], ['catStretch', 'tilde', 2600], ['groom', null, 2400], ['peek', 'q', 1950]],
+    whale: [['eatFish', 'heart', 2800], ['whaleSpout', 'spark', 2100]],
+  };
+
+  function trySignatureIdleAct(pet, _all, terrain, now, opts = {}) {
+    if (!pet || pet.state !== 'IDLE' || pet.recalled || pet.viewDocked || busy(pet, now) || pet.deepThink) return false;
+    const per = getPersona(pet.kind), cd = per.actCooldownMs * (opts.activity === 'lively' ? 0.72 : opts.activity === 'calm' ? 1.35 : 1);
     if (now - (pet.lastActAt || 0) < cd) return false;
-
-    const tickIdx = Number(opts.tickIdx) || 0;
-    const night = isLateNight(now);
-
-    // 1) Roaming-exclusive "Text Cliff Peek": near the edge of a text line, gently lean forward & peek down
-    const l = pet.ledge;
-    if (l && l.inViewport && l.kind !== 'composer' && l.kind !== 'floor' && (l.x2 - l.x1) >= 48) {
-      const nearL = pet.x - l.x1 <= 24;
-      const nearR = l.x2 - pet.x <= 24;
-      if ((nearL || nearR) && random() < persona.cliffChance) {
-        pet.mirror = nearL;
-        pet.pose = 'peek';
-        pet.poseStartTick = tickIdx;
-        pet.poseUntil = now + 1750;
-        pet.sym = 'q';
-        pet.symUntil = now + 1450;
-        pet.rot = nearL ? -10 : 10;
-        pet.cliffPeekUntil = now + 1750;
-        pet.lastActAt = now;
-        pet.lastActivityAt = now;
-        return true;
+    const tick = Number(opts.tickIdx) || 0, l = pet.ledge;
+    if (l?.inViewport && l.kind !== 'composer' && l.kind !== 'floor' && l.x2 - l.x1 >= 48) {
+      const nL = pet.x - l.x1 <= 24, nR = l.x2 - pet.x <= 24;
+      if ((nL || nR) && random() < per.cliffChance) {
+        pet.mirror = nL; pet.rot = nL ? -10 : 10; pet.cliffPeekUntil = now + 1750; pet.lastActAt = now;
+        setAct(pet, 'peek', 'q', 1750, now, tick, 1450); return true;
       }
     }
-
-    // 2) GPT Dragon candle-relight easter egg when standing near the composer habitat candle/lamp
     const hr = terrain?.habitatRect;
     if (pet.kind === 'dragon' && l?.kind === 'composer' && hr && abs(pet.x - hr.left) <= 98 && random() < 0.52) {
-      pet.mirror = hr.left + hr.width * 0.5 < pet.x;
-      pet.pose = 'dragonFlame';
-      pet.poseStartTick = tickIdx;
-      pet.poseUntil = now + 2100;
-      pet.sym = 'fireSpark0';
-      pet.symUntil = now + 2000;
-      pet.lastActAt = now;
-      pet.lastActivityAt = now;
-      return true;
+      pet.mirror = hr.left + hr.width * 0.5 < pet.x; pet.lastActAt = now;
+      setAct(pet, 'dragonFlame', 'fireSpark0', 2100, now, tick, 2000); return true;
     }
-
-    // Restrained baseline trigger probability so pets stay calm and non-distracting
-    const triggerChance = opts.activity === 'lively' ? 0.42 : opts.activity === 'calm' ? 0.16 : 0.26;
-    if (random() > triggerChance) return false;
-
-    // 3) Per-AI authentic signature daily choreography
-    if (pet.kind === 'clawd') {
-      // Claude: gentle, restrained craftsman — late-night pour-over coffee, quill notes, heartfelt letter, mug polish
-      if (night && random() < 0.56) {
-        pet.pose = 'nightSip'; pet.sym = 'tilde'; pet.poseUntil = now + 3200;
-      } else {
-        const pool = [
-          { pose: 'write', sym: 'note', dur: 2800 },
-          { pose: 'letter', sym: 'heart', dur: 2900 },
-          { pose: 'polish', sym: 'spark', dur: 2600 },
-          { pose: 'nightSip', sym: 'tilde', dur: 2800 },
-        ];
-        const act = pool[floor(random() * pool.length)];
-        pet.pose = act.pose; pet.sym = act.sym; pet.poseUntil = now + act.dur;
-      }
-    } else if (pet.kind === 'dragon') {
-      // GPT: golden-retriever social hype & cheerleader
-      const pool = [
-        { pose: 'cheerSticks', sym: 'spark', dur: 2400 },
-        { pose: 'spinHop', sym: 'spark', dur: 1450 },
-        { pose: 'polish', sym: 'spark', dur: 2400 },
-        { pose: 'dragonFlame', sym: 'fireSpark0', dur: 2000 },
-      ];
-      const act = pool[floor(random() * pool.length)];
-      pet.pose = act.pose; pet.sym = act.sym; pet.poseUntil = now + act.dur;
-    } else if (pet.kind === 'cat') {
-      // Gemini: curious, playful, slightly high-strung multimodal kitty
-      const pool = [
-        { pose: 'chaseDot', sym: 'spark', dur: 2600 },
-        { pose: 'catStretch', sym: 'tilde', dur: 2600 },
-        { pose: 'groom', sym: null, dur: 2400 },
-        { pose: 'peek', sym: 'q', dur: 1950 },
-      ];
-      const act = pool[floor(random() * pool.length)];
-      pet.pose = act.pose; pet.sym = act.sym; pet.poseUntil = now + act.dur;
-    } else if (pet.kind === 'whale') {
-      // DeepSeek: signature 3-stage "Deep Thinking" (dots -> lightbulb -> triumphant spout!), fish snack, spout
-      if (random() < 0.46) {
-        pet.deepThink = { stage: 1, nextAt: now + 2200 };
-        pet.pose = 'tilt';
-        pet.poseStartTick = tickIdx;
-        pet.poseUntil = now + 5200;
-        pet.sym = 'q';
-        pet.symUntil = now + 2100;
-        pet.lastActAt = now;
-        pet.lastActivityAt = now;
-        return true;
-      }
-      const pool = [
-        { pose: 'eatFish', sym: 'heart', dur: 2800 },
-        { pose: 'whaleSpout', sym: 'spark', dur: 2100 },
-      ];
-      const act = pool[floor(random() * pool.length)];
-      pet.pose = act.pose; pet.sym = act.sym; pet.poseUntil = now + act.dur;
-    } else {
-      return false;
-    }
-
-    pet.poseStartTick = tickIdx;
-    pet.symUntil = pet.sym ? pet.poseUntil : 0;
-    pet.lastActAt = now;
-    pet.lastActivityAt = now;
-    return true;
+    if (random() > (opts.activity === 'lively' ? 0.42 : opts.activity === 'calm' ? 0.16 : 0.26)) return false;
+    const pool = IDLE_POOLS[pet.kind];
+    if (!pool) return false;
+    if (pet.kind === 'clawd' && isLateNight(now) && random() < 0.56) setAct(pet, 'nightSip', 'tilde', 3200, now, tick);
+    else if (pet.kind === 'whale' && random() < 0.46) { pet.deepThink = { stage: 1, nextAt: now + 2200 }; setAct(pet, 'tilt', 'q', 5200, now, tick, 2100); }
+    else { const [po, sy, du] = pick(pool); setAct(pet, po, sy, du, now, tick); }
+    pet.lastActAt = now; return true;
   }
 
-  /**
-   * Advances DeepSeek deep-think chain, sulk cooldown, dizzy wobble, cliff-peek lean, and subtle idle twitches.
-   */
-  function stepSpecialStates(pet, now, tickIdx = 0) {
+  function stepSpecialStates(pet, now, tick = 0) {
     if (!pet) return;
-
-    // 1) DeepSeek 3-stage "Deep Thinking" sequence: ponder -> idea bulb! -> whaleSpout!
     if (pet.deepThink) {
-      if (pet.state !== 'IDLE' || pet.recalled || (pet.sulkUntil || 0) > now || (pet.dizzyUntil || 0) > now) {
-        pet.deepThink = null;
-      } else if (now >= pet.deepThink.nextAt) {
+      if (pet.state !== 'IDLE' || pet.recalled || busy(pet, now)) pet.deepThink = null;
+      else if (now >= pet.deepThink.nextAt) {
         if (pet.deepThink.stage === 1) {
-          pet.deepThink.stage = 2;
-          pet.deepThink.nextAt = now + 1050;
-          triggerIdeaBulb(pet, now, 1100);
-          pet.pose = 'wow';
-          pet.poseStartTick = tickIdx;
-          pet.poseUntil = now + 1100;
-          pet.sym = null;
-          pet.symUntil = 0;
-          pet.sqW = -1; pet.sqH = 1; pet.sqUntil = now + 120;
+          pet.deepThink.stage = 2; pet.deepThink.nextAt = now + 1050; triggerIdeaBulb(pet, now, 1100);
+          setAct(pet, 'wow', null, 1100, now, tick); pet.sqW = -1; pet.sqH = 1; pet.sqUntil = now + 120;
         } else if (pet.deepThink.stage === 2) {
-          pet.deepThink.stage = 3;
-          pet.deepThink.nextAt = now + 1850;
-          pet.pose = 'whaleSpout';
-          pet.poseStartTick = tickIdx;
-          pet.poseUntil = now + 1850;
-          pet.sym = 'spark';
-          pet.symUntil = now + 1750;
-        } else {
-          pet.deepThink = null;
-        }
+          pet.deepThink.stage = 3; pet.deepThink.nextAt = now + 1850; setAct(pet, 'whaleSpout', 'spark', 1850, now, tick, 1750);
+        } else pet.deepThink = null;
       }
     }
-
-    // 2) Dizzy wobble (orbiting gold stars)
     if (pet.dizzyUntil) {
-      if (now >= pet.dizzyUntil) {
-        pet.dizzyUntil = 0;
-        if (pet.state === 'IDLE') {
-          pet.rot = 0;
-          pet.pose = 'idle';
-          pet.poseUntil = 0;
-          pet.sqW = 1; pet.sqH = -1; pet.sqUntil = now + 120;
-        }
-      } else if (pet.state !== 'DRAG') {
-        pet.pose = 'worry';
-        pet.poseUntil = pet.dizzyUntil;
-        pet.rot = sin(now * 0.017) * 8;
-      }
+      if (now >= pet.dizzyUntil) { pet.dizzyUntil = 0; if (pet.state === 'IDLE') Object.assign(pet, { rot: 0, pose: 'idle', poseUntil: 0, sqW: 1, sqH: -1, sqUntil: now + 120 }); }
+      else if (pet.state !== 'DRAG') { pet.pose = 'worry'; pet.poseUntil = pet.dizzyUntil; pet.rot = sin(now * 0.017) * 8; }
     }
-
-    // 3) Sulk hold (self-heals after persona.sulkMs, or instantly forgiven via pet/feed!)
     if (pet.sulkUntil) {
-      if (now >= pet.sulkUntil) {
-        pet.sulkUntil = 0;
-        pet.pokeCount = 0;
-        if (pet.state === 'IDLE') { pet.pose = 'idle'; pet.poseUntil = 0; pet.sym = null; pet.symUntil = 0; }
-      } else if (pet.state === 'IDLE') {
-        pet.pose = pet.kind === 'dragon' ? 'worry' : 'sulk';
-        pet.poseUntil = pet.sulkUntil;
-        pet.sym = (pet.kind === 'cat' || pet.kind === 'dragon') ? 'sweat' : 'vein';
-        pet.symUntil = pet.sulkUntil;
-      }
+      if (now >= pet.sulkUntil) { pet.sulkUntil = pet.pokeCount = 0; if (pet.state === 'IDLE') Object.assign(pet, { pose: 'idle', poseUntil: 0, sym: null, symUntil: 0 }); }
+      else if (pet.state === 'IDLE') { pet.pose = pet.kind === 'dragon' ? 'worry' : 'sulk'; pet.poseUntil = pet.symUntil = pet.sulkUntil; pet.sym = (pet.kind === 'cat' || pet.kind === 'dragon') ? 'sweat' : 'vein'; }
     }
-
-    // 4) Cliff-peek reset
-    if (pet.cliffPeekUntil && now >= pet.cliffPeekUntil) {
-      pet.cliffPeekUntil = 0;
-      if (pet.state === 'IDLE' && !pet.dizzyUntil) pet.rot = 0;
-    }
-
-    // 5) Micro idle ear twitch / tail puff / claw snap
+    if (pet.cliffPeekUntil && now >= pet.cliffPeekUntil) { pet.cliffPeekUntil = 0; if (pet.state === 'IDLE' && !pet.dizzyUntil) pet.rot = 0; }
     if (pet.state === 'IDLE' && pet.pose === 'idle' && (!pet.poseUntil || now >= pet.poseUntil)) {
-      const m = (tickIdx + (pet.id ? pet.id.length * 7 : 0)) % 41;
-      pet.earTwitch = m === 0 ? 'L' : m === 19 ? 'R' : null;
-      pet.clawSnap = m === 11 ? 'R' : null;
-    } else {
-      pet.earTwitch = null;
-      pet.clawSnap = null;
-    }
+      const m = (tick + (pet.id ? pet.id.length * 7 : 0)) % 41;
+      pet.earTwitch = m === 0 ? 'L' : m === 19 ? 'R' : null; pet.clawSnap = m === 11 ? 'R' : null;
+    } else pet.earTwitch = pet.clawSnap = null;
   }
 
-  /**
-   * Poke combo (1 -> 2-3 blush jiggle -> 4+ character-specific sulk) + sleeping bubble-pop wake!
-   */
-  function handlePoke(pet, now, tickIdx = 0) {
+  function handlePoke(pet, now, tick = 0) {
     if (!pet) return { level: 0, bondId: 'poke' };
-    pet.deepThink = null;
-    pet.cliffPeekUntil = 0;
-    pet.rot = 0;
-
-    // Poking a sleeping pet pops the snot bubble with a startled jolt!
+    pet.deepThink = null; pet.cliffPeekUntil = pet.rot = 0;
     if (pet.state === 'SLEEP_ON_LINE') {
-      pet.state = 'IDLE';
-      pet.bubblePopUntil = now + 380;
-      pet.pose = 'wow';
-      pet.poseStartTick = tickIdx;
-      pet.poseUntil = now + 1050;
-      pet.sym = 'bang';
-      pet.symUntil = now + 950;
-      pet.sqW = 2; pet.sqH = -2; pet.sqUntil = now + 150;
-      pet.pokeCount = 1;
-      pet.lastPokeAt = now;
-      pet.lastActivityAt = now;
+      pet.state = 'IDLE'; pet.bubblePopUntil = now + 380; pet.sqW = 2; pet.sqH = -2; pet.sqUntil = now + 150;
+      pet.pokeCount = 1; pet.lastPokeAt = now; setAct(pet, 'wow', 'bang', 1050, now, tick, 950);
       return { wokeSleep: true, level: 1, bondId: 'poke' };
     }
-
-    const prevAt = pet.lastPokeAt || 0;
-    const count = now - prevAt <= 4200 ? (pet.pokeCount || 0) + 1 : 1;
-    pet.pokeCount = count;
-    pet.lastPokeAt = now;
-    pet.lastActivityAt = now;
-    pet.poseStartTick = tickIdx;
-
-    if (count === 1) {
-      if (pet.kind === 'cat') { pet.pose = 'wow'; pet.sym = 'bang'; }
-      else if (pet.kind === 'whale') { pet.pose = 'tilt'; pet.sym = 'q'; }
-      else if (pet.kind === 'clawd') { pet.pose = 'salute'; pet.sym = 'spark'; }
-      else { pet.pose = 'happy'; pet.sym = 'spark'; }
-      pet.poseUntil = now + 950;
-      pet.symUntil = now + 950;
-      pet.sqW = 2; pet.sqH = -2; pet.sqUntil = now + 140;
-      return { level: 1, bondId: 'poke' };
+    const c = now - (pet.lastPokeAt || 0) <= 4200 ? (pet.pokeCount || 0) + 1 : 1;
+    pet.pokeCount = c; pet.lastPokeAt = now;
+    if (c === 1) {
+      const [po, sy] = pet.kind === 'cat' ? ['wow', 'bang'] : pet.kind === 'whale' ? ['tilt', 'q'] : pet.kind === 'clawd' ? ['salute', 'spark'] : ['happy', 'spark'];
+      setAct(pet, po, sy, 950, now, tick); pet.sqW = 2; pet.sqH = -2; pet.sqUntil = now + 140; return { level: 1, bondId: 'poke' };
     }
-
-    if (count <= 3) {
+    if (c <= 3) {
       pet.blushUntil = now + 2200;
-      if (pet.kind === 'cat') {
-        pet.pose = 'worry'; pet.sym = 'sweat'; // Gemini high-sensitivity fluster
-      } else {
-        pet.pose = 'jiggle'; pet.sym = pet.kind === 'dragon' ? 'heart' : 'tilde';
-      }
-      pet.poseUntil = now + 1150;
-      pet.symUntil = now + 1150;
-      pet.sqW = 2; pet.sqH = -1; pet.sqUntil = now + 150;
-      return { level: count, bondId: 'poke' };
+      setAct(pet, pet.kind === 'cat' ? 'worry' : 'jiggle', pet.kind === 'cat' ? 'sweat' : pet.kind === 'dragon' ? 'heart' : 'tilde', 1150, now, tick);
+      pet.sqW = 2; pet.sqH = -1; pet.sqUntil = now + 150; return { level: c, bondId: 'poke' };
     }
-
-    // 4+ pokes -> character-authentic sulk (self-heals after persona.sulkMs or instant forgive on pet/feed)
-    const persona = getPersona(pet.kind);
-    pet.mirror = !pet.mirror;
-    pet.sulkUntil = now + persona.sulkMs;
-    pet.pose = pet.kind === 'dragon' ? 'worry' : 'sulk';
-    pet.poseUntil = pet.sulkUntil;
-    pet.sym = (pet.kind === 'cat' || pet.kind === 'dragon') ? 'sweat' : 'vein';
-    pet.symUntil = pet.sulkUntil;
-    pet.sqW = -1; pet.sqH = 1; pet.sqUntil = now + 140;
-    return { level: count, sulked: true, bondId: 'poke' };
+    const ms = getPersona(pet.kind).sulkMs;
+    pet.mirror = !pet.mirror; pet.sulkUntil = now + ms;
+    setAct(pet, pet.kind === 'dragon' ? 'worry' : 'sulk', (pet.kind === 'cat' || pet.kind === 'dragon') ? 'sweat' : 'vein', ms, now, tick);
+    pet.sqW = -1; pet.sqH = 1; pet.sqUntil = now + 140; return { level: c, sulked: true, bondId: 'poke' };
   }
 
-  /**
-   * Long-press gentle pet: pink blush cheeks + heart + instant sulk forgiveness!
-   */
-  function handlePetHold(pet, now, tickIdx = 0) {
+  function handlePetHold(pet, now, tick = 0) {
     if (!pet) return { forgiven: false };
     const forgiven = clearSulk(pet);
-    pet.deepThink = null;
-    pet.dizzyUntil = 0;
-    pet.rot = 0;
+    pet.deepThink = null; pet.dizzyUntil = pet.rot = 0;
     if (pet.state === 'SLEEP_ON_LINE') pet.state = 'IDLE';
-    pet.pose = 'pet';
-    pet.poseStartTick = tickIdx;
-    pet.poseUntil = now + 1500;
-    pet.sym = 'heart';
-    pet.symUntil = now + 1500;
-    pet.blushUntil = now + 2500;
-    pet.lastActivityAt = now;
+    pet.blushUntil = now + 2500; setAct(pet, 'pet', 'heart', 1500, now, tick);
     return { forgiven };
   }
 
-  /**
-   * Right-click character-flavored random feast + nearby pet spectator reaction!
-   */
-  function handleRandomFeed(pet, allPets, terrain, physics, now, tickIdx = 0) {
+  function handleRandomFeed(pet, all, _t, phy, now, tick = 0) {
     if (!pet) return { dish: 'feedDonut', spectators: 0 };
-    const forgiven = clearSulk(pet);
-    pet.deepThink = null;
-    pet.dizzyUntil = 0;
-    pet.rot = 0;
+    const forgiven = clearSulk(pet), dish = pick(getPersona(pet.kind).feedPool) || 'feedDonut';
+    pet.deepThink = null; pet.dizzyUntil = pet.rot = 0;
     if (pet.state === 'SLEEP_ON_LINE') pet.state = 'IDLE';
-
-    const pool = getPersona(pet.kind).feedPool;
-    const dish = pool[floor(random() * pool.length)] || 'feedDonut';
-    pet.pose = dish;
-    pet.poseStartTick = tickIdx;
-    pet.poseUntil = now + 2600;
-    pet.sym = 'heart';
-    pet.symUntil = now + 2600;
-    pet.blushUntil = now + 2400;
-    pet.lastFedAt = now;
-    pet.lastActivityAt = now;
-
-    // Nearby calm pet peeks enviously at the snack (GPT Dragon even trots closer on same ledge!)
+    pet.blushUntil = now + 2400; pet.lastFedAt = now; setAct(pet, dish, 'heart', 2600, now, tick);
     let spectators = 0;
-    const myPane = pet.ledge?.paneId || pet.paneId || 'chat';
-    if (Array.isArray(allPets)) {
-      const cands = allPets
-        .filter((o) => o && o !== pet && o.state === 'IDLE' && !o.recalled && !(o.sulkUntil > now) && !(o.dizzyUntil > now) && (o.ledge?.paneId || o.paneId || 'chat') === myPane)
-        .map((o) => ({ o, d: hypot(o.x - pet.x, o.y - pet.y) }))
-        .filter((x) => x.d <= 200)
+    const mp = pet.ledge?.paneId || pet.paneId || 'chat';
+    if (Array.isArray(all)) {
+      const cs = all.filter((o) => o && o !== pet && o.state === 'IDLE' && !o.recalled && !busy(o, now) && (o.ledge?.paneId || o.paneId || 'chat') === mp)
+        .map((o) => ({ o, d: hypot(o.x - pet.x, o.y - pet.y) })).filter((x) => x.d <= 200)
         .sort((a, b) => (a.o.kind === 'dragon' ? -40 : 0) + a.d - ((b.o.kind === 'dragon' ? -40 : 0) + b.d));
-
-      if (cands.length) {
-        const watcher = cands[0].o;
-        watcher.mirror = pet.x < watcher.x;
-        watcher.pose = 'gaze';
-        watcher.poseStartTick = tickIdx;
-        watcher.poseUntil = now + 2100;
-        watcher.sym = watcher.kind === 'dragon' ? 'spark' : 'q';
-        watcher.symUntil = now + 1950;
-        watcher.lastActivityAt = now;
-        spectators = 1;
-        // Same ledge & comfortable distance -> trot a few steps closer to watch!
-        if (watcher.ledge && pet.ledge && watcher.ledge === pet.ledge && abs(pet.x - watcher.x) > 64 && abs(pet.x - watcher.x) <= 135 && physics?.clampOnLedge) {
-          if (watcher.kind === 'dragon' || random() < 0.55) {
-            const stopX = physics.clampOnLedge(watcher.ledge, pet.x + (watcher.x < pet.x ? -48 : 48), watcher.scale || 1);
-            if (abs(stopX - watcher.x) >= 16) {
-              watcher.state = physics.STATES.WALK_LEDGE;
-              watcher.walkTargetX = stopX;
-              watcher.mirror = stopX < watcher.x;
-              watcher.pose = 'walk';
-              watcher.stateChangedAt = now;
-            }
-          }
+      if (cs.length) {
+        const w = cs[0].o;
+        w.mirror = pet.x < w.x; setAct(w, 'gaze', w.kind === 'dragon' ? 'spark' : 'q', 2100, now, tick, 1950); spectators = 1;
+        if (w.ledge && pet.ledge && w.ledge === pet.ledge && abs(pet.x - w.x) > 64 && abs(pet.x - w.x) <= 135 && phy?.clampOnLedge && (w.kind === 'dragon' || random() < 0.55)) {
+          const sx = phy.clampOnLedge(w.ledge, pet.x + (w.x < pet.x ? -48 : 48), w.scale || 1);
+          if (abs(sx - w.x) >= 16) Object.assign(w, { state: phy.STATES.WALK_LEDGE, walkTargetX: sx, mirror: sx < w.x, pose: 'walk', stateChangedAt: now });
         }
       }
     }
-    const bondId = dish === 'feedCoffee' ? 'feed_coffee' : dish === 'eatFish' ? 'feed_fish' : 'feed_donut';
-    return { dish, forgiven, spectators, bondId };
+    return { dish, forgiven, spectators, bondId: dish === 'feedCoffee' ? 'feed_coffee' : dish === 'eatFish' ? 'feed_fish' : 'feed_donut' };
   }
 
-  /**
-   * Drag shake detector: rapid left-right shaking triggers orbiting 3px gold dizzy stars!
-   */
   function trackDragShake(pet, vx, now) {
     if (!pet) return false;
-    const dir = vx > 175 ? 1 : vx < -175 ? -1 : 0;
-    if (!dir) return false;
-    if (!pet.shakeState || now - pet.shakeState.lastFlipAt > 650) {
-      pet.shakeState = { lastDir: dir, flips: 0, lastFlipAt: now };
-      return false;
-    }
-    if (dir !== pet.shakeState.lastDir) {
-      pet.shakeState.lastDir = dir;
-      pet.shakeState.flips += 1;
-      pet.shakeState.lastFlipAt = now;
-      if (pet.shakeState.flips >= 3) {
-        pet.shakeState.flips = 0;
-        pet.dizzyUntil = now + 1650;
-        pet.pose = 'worry';
-        pet.sym = null;
-        pet.symUntil = 0;
-        return true;
-      }
+    const d = vx > 175 ? 1 : vx < -175 ? -1 : 0;
+    if (!d) return false;
+    if (!pet.shakeState || now - pet.shakeState.lastFlipAt > 650) { pet.shakeState = { lastDir: d, flips: 0, lastFlipAt: now }; return false; }
+    if (d !== pet.shakeState.lastDir) {
+      pet.shakeState.lastDir = d; pet.shakeState.flips++; pet.shakeState.lastFlipAt = now;
+      if (pet.shakeState.flips >= 3) { pet.shakeState.flips = 0; pet.dizzyUntil = now + 1650; pet.pose = 'worry'; pet.sym = null; pet.symUntil = 0; return true; }
     }
     return false;
   }
 
-  function triggerImpactDizzy(pet, impactSpeed, now) {
-    if (!pet || impactSpeed < 420) return false;
-    pet.dizzyUntil = max(pet.dizzyUntil || 0, now + 1450);
-    pet.pose = 'worry';
-    pet.poseUntil = pet.dizzyUntil;
-    pet.sym = null;
-    pet.symUntil = 0;
-    return true;
+  function triggerImpactDizzy(pet, spd, now) {
+    if (!pet || spd < 420) return false;
+    pet.dizzyUntil = max(pet.dizzyUntil || 0, now + 1450); pet.pose = 'worry'; pet.poseUntil = pet.dizzyUntil; pet.sym = null; pet.symUntil = 0; return true;
   }
 
-  /**
-   * Dual-pet social micro-scenes: encounter greetings (GPT leads!) & stacking micro-expressions.
-   */
-  function stepSocialMicroScenes(pets, terrain, physics, now, tickIdx = 0) {
+  function stepSocialMicroScenes(pets, _t, _p, now, tick = 0) {
     if (!Array.isArray(pets) || pets.length < 2) return 0;
-    let triggered = 0;
-
-    // 1) Stacking expressions: bottom holder briefly sweats under load, top rider waves happily!
-    for (let i = 0; i < pets.length; i++) {
-      const rider = pets[i];
-      if (!rider || !rider.stackedOn) continue;
-      const holder = pets.find((p) => p.id === rider.stackedOn);
-      if (!holder) continue;
-      if (now - (rider.lastStackEmoteAt || 0) >= 3400) {
-        rider.lastStackEmoteAt = now;
-        if (holder.state === 'IDLE' && !(holder.sulkUntil > now) && !(holder.dizzyUntil > now)) {
-          holder.pose = 'worry'; holder.poseStartTick = tickIdx; holder.poseUntil = now + 1150;
-          holder.sym = 'sweat'; holder.symUntil = now + 1150;
-        }
-        if (rider.state === 'IDLE' && !(rider.sulkUntil > now) && !(rider.dizzyUntil > now)) {
-          rider.pose = rider.kind === 'whale' ? 'sleep' : 'wave';
-          rider.poseStartTick = tickIdx;
-          rider.poseUntil = now + 1250;
-          rider.sym = rider.kind === 'whale' ? 'z1' : 'note';
-          rider.symUntil = now + 1250;
-        }
-        triggered++;
-      }
+    let n = 0;
+    for (const r of pets) {
+      if (!r?.stackedOn || now - (r.lastStackEmoteAt || 0) < 3400) continue;
+      const h = pets.find((p) => p.id === r.stackedOn);
+      if (!h) continue;
+      r.lastStackEmoteAt = now;
+      if (h.state === 'IDLE' && !busy(h, now)) setAct(h, 'worry', 'sweat', 1150, now, tick);
+      if (r.state === 'IDLE' && !busy(r, now)) setAct(r, r.kind === 'whale' ? 'sleep' : 'wave', r.kind === 'whale' ? 'z1' : 'note', 1250, now, tick);
+      n++;
     }
-
-    // 2) Same-ledge encounter greeting (restrained 22s cooldown per pet)
+    const okG = (p) => p && p.state === 'IDLE' && !p.recalled && !p.stackedOn && !busy(p, now) && !p.deepThink && !(p.poseUntil > now) && now - (p.lastGreetAt || 0) >= 22000;
     for (let i = 0; i < pets.length; i++) {
       const a = pets[i];
-      if (!a || a.state !== 'IDLE' || a.recalled || a.stackedOn || (a.sulkUntil || 0) > now || (a.dizzyUntil || 0) > now || a.deepThink) continue;
-      if (a.poseUntil > now || now - (a.lastGreetAt || 0) < 22000) continue;
+      if (!okG(a)) continue;
       for (let j = i + 1; j < pets.length; j++) {
         const b = pets[j];
-        if (!b || b.state !== 'IDLE' || b.recalled || b.stackedOn || (b.sulkUntil || 0) > now || (b.dizzyUntil || 0) > now || b.deepThink) continue;
-        if (b.poseUntil > now || now - (b.lastGreetAt || 0) < 22000) continue;
-        if (abs(a.y - b.y) > 14) continue;
-        const dx = abs(a.x - b.x);
-        if (dx < 34 || dx > 90) continue;
-        const pSocial = max(getPersona(a.kind).socialChance, getPersona(b.kind).socialChance);
-        if (random() > pSocial * 0.45) { a.lastGreetAt = now - 16000; continue; }
-
-        a.mirror = b.x < a.x;
-        b.mirror = a.x < b.x;
-        a.pose = a.kind === 'dragon' ? 'chatGreet' : 'wave';
-        b.pose = b.kind === 'dragon' ? 'chatGreet' : 'wave';
-        a.poseStartTick = b.poseStartTick = tickIdx;
-        a.poseUntil = b.poseUntil = now + 1750;
-        a.sym = 'heart'; b.sym = 'note';
-        a.symUntil = b.symUntil = now + 1700;
-        a.blushUntil = b.blushUntil = now + 1500;
-        a.lastGreetAt = b.lastGreetAt = now;
-        a.lastActivityAt = b.lastActivityAt = now;
-        triggered++;
-        break;
+        if (!okG(b) || abs(a.y - b.y) > 14 || abs(a.x - b.x) < 34 || abs(a.x - b.x) > 90) continue;
+        if (random() > max(getPersona(a.kind).socialChance, getPersona(b.kind).socialChance) * 0.45) { a.lastGreetAt = now - 16000; continue; }
+        a.mirror = b.x < a.x; b.mirror = a.x < b.x;
+        setAct(a, a.kind === 'dragon' ? 'chatGreet' : 'wave', 'heart', 1750, now, tick, 1700);
+        setAct(b, b.kind === 'dragon' ? 'chatGreet' : 'wave', 'note', 1750, now, tick, 1700);
+        a.blushUntil = b.blushUntil = now + 1500; a.lastGreetAt = b.lastGreetAt = now; n++; break;
       }
     }
-    return triggered;
+    return n;
   }
 
-  /**
-   * Subtle cursor curiosity: nearby stationary cursor triggers eye tracking + gentle curious head tilt (Gemini Cat most attentive!).
-   */
-  function stepCursorCuriosity(pets, cursor, now, tickIdx = 0) {
-    if (!Array.isArray(pets) || !cursor || !Number.isFinite(cursor.x)) return;
-    const idleMs = now - (cursor.movedAt || 0);
-    const active = idleMs >= 380 && idleMs <= 9000;
-    for (let i = 0; i < pets.length; i++) {
-      const p = pets[i];
+  function stepCursorCuriosity(pets, cur, now, tick = 0) {
+    if (!Array.isArray(pets) || !cur || !Number.isFinite(cur.x)) return;
+    const act = now - (cur.movedAt || 0) >= 380 && now - (cur.movedAt || 0) <= 9000;
+    for (const p of pets) {
       if (!p) continue;
-      if (!active || p.state !== 'IDLE' || p.recalled || (p.sulkUntil || 0) > now || (p.dizzyUntil || 0) > now || p.deepThink || (p.poseUntil && p.poseUntil > now && p.pose !== 'tilt')) {
-        p.eyeScan = 0;
-        continue;
-      }
-      const dx = cursor.x - p.x;
-      const dy = cursor.y - (p.y - 14 * (p.scale || 1));
-      const dist = hypot(dx, dy);
-      if (dist >= 44 && dist <= 122) {
-        const wantMirror = dx < -12;
+      if (!act || p.state !== 'IDLE' || p.recalled || busy(p, now) || p.deepThink || (p.poseUntil > now && p.pose !== 'tilt')) { p.eyeScan = 0; continue; }
+      const dx = cur.x - p.x, d = hypot(dx, cur.y - (p.y - 14 * (p.scale || 1)));
+      if (d >= 44 && d <= 122) {
         p.eyeScan = p.mirror ? (dx < -10 ? 1 : dx > 10 ? -1 : 0) : (dx < -10 ? -1 : dx > 10 ? 1 : 0);
         if (now - (p.lastCursorTiltAt || 0) >= 13000) {
           p.lastCursorTiltAt = now;
-          const sens = getPersona(p.kind).cursorSens;
-          if (random() < sens * 0.45) {
-            p.mirror = wantMirror;
-            p.eyeScan = 0;
-            p.pose = 'tilt';
-            p.poseStartTick = tickIdx;
-            p.poseUntil = now + 1350;
-            if (p.kind === 'cat') { p.sym = 'q'; p.symUntil = now + 1200; }
+          if (random() < getPersona(p.kind).cursorSens * 0.45) {
+            p.mirror = dx < -12; p.eyeScan = 0;
+            setAct(p, 'tilt', p.kind === 'cat' ? 'q' : null, 1350, now, tick, 1200);
           }
         }
-      } else {
-        p.eyeScan = 0;
-      }
+      } else p.eyeScan = 0;
     }
   }
 
-  function hasActiveOverlay(pet, now) {
-    if (!pet) return false;
-    return Boolean(
-      pet.state === 'SLEEP_ON_LINE' ||
-      (pet.blushUntil || 0) > now ||
-      (pet.bubblePopUntil || 0) > now ||
-      (pet.dizzyUntil || 0) > now ||
-      (pet.ideaUntil || 0) > now ||
-      (pet.deepThink && pet.deepThink.stage === 1)
-    );
-  }
+  const hasActiveOverlay = (p, now) => Boolean(p && (p.state === 'SLEEP_ON_LINE' || (p.blushUntil || 0) > now || (p.bubblePopUntil || 0) > now || (p.dizzyUntil || 0) > now || (p.ideaUntil || 0) > now || p.deepThink?.stage === 1));
 
   /**
    * Custom 3px pixel-art overlays painted cleanly onto the 96x84 canvas:

@@ -255,6 +255,13 @@
   }
 
   const nearWall = (t, x, y, d = 26) => (t?.walls || []).find((w) => abs(x - w.x) <= d && y >= w.y1 && y <= w.y2) || null;
+  const wallOcc = (w, y, t) => { const sr = t?.settingsRect; return Boolean(sr && w && w.x >= sr.left - 18 && w.x <= sr.right + 18 && y >= sr.top - 10 && y <= sr.bottom + 10); };
+  const liveWall = (w, y, t) => {
+    if (!w || wallOcc(w, y, t)) return null;
+    if (w.compClimb || !Array.isArray(t?.walls) || !t.walls.length) return w;
+    const m = t.walls.find((lw) => lw && lw.side === w.side && abs(lw.x - w.x) <= 8 && y >= lw.y1 - 8 && y <= lw.y2 + 8);
+    return m || ((t.inSettingsModal || String(w.id || '').startsWith('wall-div-')) ? null : w);
+  };
 
   function chooseAct(pet, all, t, actKey, now) {
     if (!t || pet.recalled) return;
@@ -330,6 +337,12 @@
     if (!Array.isArray(pets) || !t) return;
     for (const pet of pets) {
       if (!pet || pet.stackedOn || pet.imagePhoto || pet.imageSwim || pet.offscreenAt) continue;
+      if (pet.state === S.CLIMB_WALL) {
+        const lw = liveWall(pet.wall, pet.y, t);
+        if (!lw) fall(pet, now, { vx: 0, vy: 28, pose: 'balance' });
+        else pet.wall = lw;
+        continue;
+      }
       if (pet.state !== S.IDLE && pet.state !== S.SLEEP_ON_LINE && pet.state !== S.WALK_LEDGE) continue;
       const live = findLiveSupportLedge(pet, t);
       if (live) {
@@ -347,8 +360,8 @@
   }
 
   function stepPet(pet, dtSec, t, resAnc, all, opts = {}) {
-    const now = Number(opts.now) || Date.now(), dt = clamp(dtSec, 0.004, 0.06), actKey = opts.activity || 'balanced';
-    pet.scale += (pet.targetScale - pet.scale) * min(1, dt * 10);
+    const now = Number(opts.now) || Date.now(), dt = clamp(dtSec, 0.0005, 0.06), actKey = opts.activity || 'balanced', chkAnc = opts.checkAnchor !== false;
+    pet.scale += (pet.targetScale - pet.scale) * (1 - Math.exp(-10 * dt));
     if (abs(pet.targetScale - pet.scale) < 0.005) pet.scale = pet.targetScale;
     if (pet.sqUntil && now >= pet.sqUntil) { pet.sqW = pet.sqH = pet.sqUntil = 0; }
     if (pet.symUntil && now >= pet.symUntil) { pet.sym = null; pet.symUntil = 0; }
@@ -364,12 +377,14 @@
       const pr = pet.ledge.paneScrollRect || t?.vpRect;
       if (pet.ledge.inViewport && (!pr || pr.width < 80 || pr.height < 60)) { dropOff(); return; }
       if (pet.ledge.anchorEl) {
-        const res = resAnc(pet.ledge);
-        if (!res?.connected || res.x2 - res.x1 < 18 || (!pet.ledge.inViewport && res.y - pet.y > 14)) { dropOff(); return; }
-        pet.y = pet.ledge.y = res.y; pet.ledge.x1 = res.x1; pet.ledge.x2 = res.x2;
-        const lp = Array.isArray(t?.panes) ? t.panes.find((pn) => pn?.id === (pet.ledge.paneId || 'chat')) : null;
-        if ((lp?.rect && (pet.x < lp.rect.left - 4 || pet.x > lp.rect.right + 4)) || pet.x < res.x1 - 4 || pet.x > res.x2 + 4) { dropOff(); return; }
-        pet.x = cOnL(pet.ledge, pet.x, pet.scale); syncScroll(pet, pet.ledge, t);
+        if (chkAnc) {
+          const res = resAnc(pet.ledge);
+          if (!res?.connected || res.x2 - res.x1 < 18 || (!pet.ledge.inViewport && res.y - pet.y > 14)) { dropOff(); return; }
+          pet.y = pet.ledge.y = res.y; pet.ledge.x1 = res.x1; pet.ledge.x2 = res.x2;
+          const lp = Array.isArray(t?.panes) ? t.panes.find((pn) => pn?.id === (pet.ledge.paneId || 'chat')) : null;
+          if ((lp?.rect && (pet.x < lp.rect.left - 4 || pet.x > lp.rect.right + 4)) || pet.x < res.x1 - 4 || pet.x > res.x2 + 4) { dropOff(); return; }
+          pet.x = cOnL(pet.ledge, pet.x, pet.scale); syncScroll(pet, pet.ledge, t);
+        }
       } else if (pet.ledge.kind === 'floor') {
         if ((t && t.floorLedge === null) || (t?.winH && abs(pet.y - (t.winH - 4)) > 6)) { dropOff(); return; }
       } else if (Array.isArray(t?.ledges)) {
@@ -402,7 +417,7 @@
     if (pet.state === S.JUMP_ARC || pet.state === S.RECALL_COMPOSER) {
       const j = pet.jump;
       if (!j) { pet.state = S.IDLE; return; }
-      if (j.targetLedge?.anchorEl) {
+      if (chkAnc && j.targetLedge?.anchorEl) {
         const res = resAnc(j.targetLedge), jvp = j.targetLedge.inViewport ? (j.targetLedge.paneScrollRect || t?.vpRect) : null;
         if (!res?.connected || (j.recall && j.targetLedge.inViewport && (res.y < j.y0 - 6 || (jvp && (res.y < jvp.top + 8 || res.y > jvp.bottom + 8))))) {
           pet.jump = null; pet.routeQueue = [];
@@ -432,7 +447,11 @@
           jumpTo(pet, wk.targetLedge, wk.landX, now, { durationMs: nh ? 320 : 250, minApex: kA, recall: j.recall, allowWide: true, onLandPose: 'happy', onLandSym: 'spark', onLandDur: 720 });
           return;
         }
-        if (j.targetLedge?._attachWall) startWallClimb(pet, j.targetLedge._attachWall, j.y1, now, pet.recallWallPlan?.dir ? { dir: pet.recallWallPlan.dir } : undefined);
+        if (j.targetLedge?._attachWall) {
+          const lw = liveWall(j.targetLedge._attachWall, j.y1, t);
+          if (lw) startWallClimb(pet, lw, j.y1, now, pet.recallWallPlan?.dir ? { dir: pet.recallWallPlan.dir } : undefined);
+          else fall(pet, now, { vx: 0, vy: 28, pose: 'balance' });
+        }
         else land(pet, j.targetLedge, j.x1, now, { pose: j.onLandPose, sym: j.onLandSym, dur: j.onLandDur, recall: j.recall, terrain: t });
       }
       return;
@@ -477,8 +496,9 @@
     }
 
     if (pet.state === S.CLIMB_WALL) {
-      const w = pet.wall;
-      if (!w) { fall(pet, now); return; }
+      const w = liveWall(pet.wall, pet.y, t);
+      if (!w) { fall(pet, now, { vx: 0, vy: 28, pose: 'balance' }); return; }
+      pet.wall = w;
       pet.y += pet.climbDir * (pet.recalled ? (pet.climbDir > 0 ? 180 : 145) : 42) * dt; pet.pose = 'walk';
       if (pet.y <= w.y1 + 24) { pet.y = w.y1 + 24; pet.climbDir = 1; }
       if (pet.y >= w.y2 - 24) { pet.y = w.y2 - 24; pet.climbDir = -1; }

@@ -26,41 +26,29 @@
   function findPaneScrollContainer(paneEl, paneId, win) {
     if (!paneEl) return null;
     try {
-      if (paneId === 'chat') {
+      const isSc = (el) => { const cs = safeCs(el, win); return Boolean(cs && (cs.overflowY === 'auto' || cs.overflowY === 'scroll')); };
+      if (paneId === 'chat' || paneId === 'aux') {
         const vp = paneEl.querySelector?.(CHAT_VP_SEL);
-        if (isVisibleBox(vp, win, 120, 80)) return vp;
+        if (isVisibleBox(vp, win, paneId === 'chat' ? 120 : 100, 80)) return vp;
       }
       if (paneId === 'sidebar') {
-        const sbList = paneEl.querySelector?.('[data-testid="conversation-list-sidebar"]');
-        if (sbList) {
-          const cs = safeCs(sbList, win);
-          if (cs && (cs.overflowY === 'auto' || cs.overflowY === 'scroll')) return sbList;
-          const inner = sbList.querySelector?.('.overflow-y-auto, [style*="overflow"]');
+        const sb = paneEl.querySelector?.('[data-testid="conversation-list-sidebar"]');
+        if (sb) {
+          if (isSc(sb)) return sb;
+          const inner = sb.querySelector?.('.overflow-y-auto, [style*="overflow"]');
           if (isVisibleBox(inner, win, 80, 100)) return inner;
-          if (isVisibleBox(sbList, win, 80, 100)) return sbList;
+          if (isVisibleBox(sb, win, 80, 100)) return sb;
         }
       }
-      if (paneId === 'aux') {
-        const vp = paneEl.querySelector?.(CHAT_VP_SEL);
-        if (isVisibleBox(vp, win, 100, 80)) return vp;
-      }
-      // General fallback: tallest visible vertically scrollable container inside paneEl (excluding terminal & tiny rows)
       const cands = Array.from(paneEl.querySelectorAll?.('*') || []);
-      let best = null;
-      let bestArea = 0;
+      let best = null, bestA = 0;
       for (let i = 0; i < cands.length && i < 240; i++) {
         const el = cands[i];
-        if (!el || el.closest?.('.xterm, .ag-roam-scroll-layer')) continue;
-        const cs = safeCs(el, win);
-        if (!cs || (cs.overflowY !== 'auto' && cs.overflowY !== 'scroll')) continue;
+        if (!el || el.closest?.('.xterm, .ag-roam-scroll-layer') || !isSc(el)) continue;
         const r = safeRect(el);
-        if (!r || r.width < 90 || r.height < 140) continue;
-        const area = r.width * r.height;
-        if (area > bestArea) { bestArea = area; best = el; }
+        if (r && r.width >= 90 && r.height >= 140 && r.width * r.height > bestA) { bestA = r.width * r.height; best = el; }
       }
-      if (best) return best;
-      const pcs = safeCs(paneEl, win);
-      return pcs && (pcs.overflowY === 'auto' || pcs.overflowY === 'scroll') ? paneEl : null;
+      return best || (isSc(paneEl) ? paneEl : null);
     } catch { return null; }
   }
 
@@ -99,7 +87,7 @@
       if (!el) return;
       const r = safeRect(el);
       if (!r || r.width < 80 || r.height < 120) return;
-      const se = id === 'settings' ? null : findPaneScrollContainer(el, id, win), sr = se ? (safeRect(se) || r) : null;
+      const se = (id === 'settings' || opts?.skipScroll) ? null : findPaneScrollContainer(el, id, win), sr = se ? (safeRect(se) || r) : null;
       panes.push({ id, el, rect: box(r), scrollEl: se, scrollRect: sr ? box(sr) : null });
     };
 
@@ -169,13 +157,13 @@
       if (raw.trim().length < 2) continue;
       const pe = tn.parentElement || tn.parentNode, ig = pe?.closest?.(igSel);
       if (!pe || (ig && ig !== pane.el)) continue;
-      const pR = safeRect(pe);
-      if (!pR || pR.width < 18 || pR.height < 8 || pR.bottom < pr.top + 8 || pR.top > pr.bottom - 14) continue;
+      const pR = safeRect(pe), cs = pR ? safeCs(pe, win) : null;
+      if (!pR || pR.width < 18 || pR.height < 8 || pR.bottom < pr.top + 8 || pR.top > pr.bottom - 14 || stMod()?.isHidCs?.(cs) || (cs?.color && stMod()?.okColor && !stMod().okColor(cs.color))) continue;
       sc++;
       try {
         rng.selectNodeContents(tn);
         const rs = typeof rng.getClientRects === 'function' ? Array.from(rng.getClientRects()) : [];
-        const cs = safeCs(pe, win), fs = cs ? parseFloat(cs.fontSize) : 13, lh = cs ? parseFloat(cs.lineHeight) : 0;
+        const fs = cs ? parseFloat(cs.fontSize) : 13, lh = cs ? parseFloat(cs.lineHeight) : 0;
         const fz = Number.isFinite(fs) && fs >= 8 && fs <= 72 ? round1(fs) : 13, inS = Boolean(scEl && scEl.contains?.(pe));
         const cTop = inS ? max(pr.top, sr.top) : pr.top, cBot = inS ? min(pr.bottom, sr.bottom) : pr.bottom;
         for (const r of rs) {
@@ -192,10 +180,11 @@
       } catch {}
     }
 
+    const ancCache = new Map();
     for (let i = 0; i < gs.length && out.length < maxC; i++) {
       const g = gs[i];
       if (g.x2 - g.x1 < 28 || out.some((e) => abs(e.y - g.y) < 10 && abs(e.x1 - g.x1) < 30)) continue;
-      const cd = g.inS && vc ? vc.collectClipAncestors(g.pe, scEl, win) : { ancestors: [], nestedScrollEl: null };
+      const cd = vc ? vc.collectClipAncestors(g.pe, g.inS ? scEl : pane.el, win, ancCache) : { ancestors: [], nestedScrollEl: null };
       const l = {
         id: `${pane.id}-ln-${out.length}`, kind: pane.id === 'sidebar' ? 'sidebar' : 'textLine', role: 'ui', paneId: pane.id,
         inViewport: g.inS, paneScrollEl: g.inS ? scEl : null, paneScrollRect: g.inS ? sr : null,
@@ -203,8 +192,8 @@
         clipAncestors: cd.ancestors, nestedScrollEl: cd.nestedScrollEl, offsetXInAnchor: round1(g.x1 - g.al), offsetYInAnchor: round1(g.y - g.at),
         spanWidth: round1(g.x2 - g.x1), textSnippet: g.snip, restZones: restFn(g.x1, g.x2, 'textLine'),
       };
-      if (g.inS && vc) {
-        const ci = vc.computeEffectiveClipInfo(l, tmp, win);
+      if (vc) {
+        const ci = vc.computeEffectiveClipInfo(g.inS ? l : { ...l, inViewport: true, paneScrollRect: pr }, tmp, win);
         if (ci && (ci.collapsed || l.y < ci.top + 6 || l.y > ci.bottom - 10)) continue;
       }
       l.scale = scaleFn(l); out.push(l);
@@ -361,34 +350,24 @@
   }
 
   function evalJellyPop(pet, now) {
-    const pop = pet?.jellyPop;
-    if (!pop) return { sx: 1, sy: 1, skew: 0 };
-    const t = (now - pop.startAt) / pop.dur;
+    const p = pet?.jellyPop;
+    if (!p) return { sx: 1, sy: 1, skew: 0 };
+    const t = (now - p.startAt) / p.dur;
     if (t >= 1 || t < 0) { pet.jellyPop = null; return { sx: 1, sy: 1, skew: 0 }; }
-    const str = Number.isFinite(pop.strength) ? pop.strength : 1;
-    const isH = pop.axis === 'h';
-    if (pop.mode === 'recoil') {
-      const cyc = Number.isFinite(pop.cycles) ? pop.cycles : 3.4;
-      const raw = (1 - t) * exp(-2.0 * t) * cos(t * PI * cyc);
-      const s = raw < 0 ? raw * 1.22 : raw;
-      if (Number.isFinite(pop.angle)) return { sx: clamp(1 - 0.38 * str * s, 0.58, 1.28), sy: clamp(1 + 0.32 * str * s, 0.74, 1.34), skew: 0, angle: pop.angle };
-      return isH
-        ? { sx: clamp(1 + 0.34 * str * s, 0.74, 1.36), sy: clamp(1 - 0.38 * str * s, 0.58, 1.28), skew: 0 }
-        : { sx: clamp(1 - 0.38 * str * s, 0.58, 1.28), sy: clamp(1 + 0.30 * str * s, 0.76, 1.32), skew: -(pop.dir || 1) * 5 * str * s };
+    const str = Number.isFinite(p.strength) ? p.strength : 1, isH = p.axis === 'h', d = p.dir || 1;
+    if (p.mode === 'recoil') {
+      const r = (1 - t) * exp(-2 * t) * cos(t * PI * (Number.isFinite(p.cycles) ? p.cycles : 3.4)), s = r < 0 ? r * 1.22 : r;
+      if (Number.isFinite(p.angle)) return { sx: clamp(1 - 0.38 * str * s, 0.58, 1.28), sy: clamp(1 + 0.32 * str * s, 0.74, 1.34), skew: 0, angle: p.angle };
+      return isH ? { sx: clamp(1 + 0.34 * str * s, 0.74, 1.36), sy: clamp(1 - 0.38 * str * s, 0.58, 1.28), skew: 0 }
+        : { sx: clamp(1 - 0.38 * str * s, 0.58, 1.28), sy: clamp(1 + 0.3 * str * s, 0.76, 1.32), skew: -d * 5 * str * s };
     }
-    // Phase 0..0.24: crisp squish through membrane (ensures fast tosses & walks visibly compress!)
     if (t < 0.24) {
       const q = sin((t / 0.24) * PI);
-      return isH
-        ? { sx: 1 + 0.32 * str * q, sy: 1 - 0.44 * str * q, skew: 0 }
-        : { sx: 1 - 0.50 * str * q, sy: 1 + 0.34 * str * q, skew: -(pop.dir || 1) * 8 * str * q };
+      return isH ? { sx: 1 + 0.32 * str * q, sy: 1 - 0.44 * str * q, skew: 0 } : { sx: 1 - 0.5 * str * q, sy: 1 + 0.34 * str * q, skew: -d * 8 * str * q };
     }
-    // Phase 0.24..1.0: damped harmonic elastic "boing!" rebound
-    const p = (t - 0.24) / 0.76;
-    const spring = exp(-4.4 * p) * cos(p * PI * 2.4 - 0.35);
-    return isH
-      ? { sx: clamp(1 - 0.22 * str * spring, 0.76, 1.26), sy: clamp(1 + 0.26 * str * spring, 0.76, 1.28), skew: 0 }
-      : { sx: clamp(1 + 0.28 * str * spring, 0.76, 1.30), sy: clamp(1 - 0.22 * str * spring, 0.76, 1.24), skew: (pop.dir || 1) * 6 * str * exp(-4.8 * p) * sin(p * PI * 2) };
+    const q = (t - 0.24) / 0.76, sp = exp(-4.4 * q) * cos(q * PI * 2.4 - 0.35);
+    return isH ? { sx: clamp(1 - 0.22 * str * sp, 0.76, 1.26), sy: clamp(1 + 0.26 * str * sp, 0.76, 1.28), skew: 0 }
+      : { sx: clamp(1 + 0.28 * str * sp, 0.76, 1.3), sy: clamp(1 - 0.22 * str * sp, 0.76, 1.24), skew: d * 6 * str * exp(-4.8 * q) * sin(q * PI * 2) };
   }
 
   /**
@@ -488,6 +467,8 @@
     const adj = t.dividers.filter((d) => d.leftPane === curP || d.rightPane === curP);
     if (!adj.length || Math.random() >= (curP === 'chat' ? 0.34 : 0.50)) return false;
     for (const div of adj.slice().sort((a, b) => abs(a.x - pet.x) - abs(b.x - pet.x))) {
+      const sr = t.settingsRect;
+      if (sr && div.x >= sr.left - 18 && div.x <= sr.right + 18 && pet.y >= sr.top - 10 && pet.y <= sr.bottom + 10) continue;
       const cg = measurePaneEdgeGap(t, div, curP);
       if (abs(div.x - pet.x) > max(168, (Number.isFinite(cg) ? cg : 0) + 125)) continue;
       const oth = div.leftPane === curP ? div.rightPane : div.leftPane, og = measurePaneEdgeGap(t, div, oth);

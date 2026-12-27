@@ -24,9 +24,11 @@
     const m = String(c).match(/rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+(?:\s*,\s*([\d.]+))?\s*\)/i);
     return !m || m[1] === undefined || parseFloat(m[1]) > 0.025;
   };
+  const isHidCs = (cs) => Boolean(cs && (cs.display === 'none' || cs.visibility === 'hidden' || (cs.opacity !== '' && cs.opacity !== undefined && Number(cs.opacity) <= 0.05) || /^rect\(\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*\)$/i.test(String(cs.clip || '')) || /^inset\(\s*(?:50|100)%/i.test(String(cs.clipPath || ''))));
   const hasVisBox = (el, win, minRad = 0) => {
     const cs = safeCs(el, win);
     if (!cs) return minRad <= 0;
+    if (isHidCs(cs)) return false;
     if (minRad > 0 && (parseFloat(cs.borderTopLeftRadius) || 0) < minRad) return false;
     return ((parseFloat(cs.borderTopWidth) || 0) >= 0.5 && okColor(cs.borderTopColor)) || okColor(cs.backgroundColor);
   };
@@ -63,9 +65,10 @@
     '.ag-roam-stage{position:fixed;inset:0;z-index:24;pointer-events:none!important;overflow:hidden;user-select:none;contain:layout style}',
     '.ag-roam-stage[data-over-modal="1"]{z-index:5020}',
     '.ag-roam-stage[data-ui-drag="1"]{z-index:10005}',
+    '.ag-roam-stage[data-occluded="1"]{z-index:24!important}',
     // Compositor-locked layer inside isolated scroll hosts: outranks virtualized z:10/20/30+ section headers without leaking above popovers/modals
     '.ag-roam-scroll-layer{position:absolute;left:0;top:0;width:0;height:0;z-index:999;pointer-events:none!important;overflow:visible;user-select:none}',
-    ':is(.ag-roam-stage,.ag-roam-scroll-layer):is([data-occluded="1"],[data-view-hidden="1"]){opacity:0!important;visibility:hidden!important;pointer-events:none!important}',
+    ':is(.ag-roam-stage,.ag-roam-scroll-layer)[data-view-hidden="1"]{opacity:0!important;visibility:hidden!important;pointer-events:none!important}',
     '.ag-roam-actor{position:fixed;left:0;top:0;width:96px;height:84px;pointer-events:none!important;transform-origin:48px 78px;will-change:transform;user-select:none;transition:opacity 140ms ease}',
     '.ag-roam-actor[data-in-vp="1"]{position:absolute}',
     '.ag-roam-actor[data-dim="1"]{opacity:.36}',
@@ -81,102 +84,65 @@
 
   function ensureRoamStyle(doc) {
     const d = doc || (typeof document !== 'undefined' ? document : null);
-    if (!d || typeof d.createElement !== 'function') return null;
+    if (!d?.createElement) return null;
     try {
-      const existing = d.getElementById?.(STYLE_ID) || d.querySelector?.(`#${STYLE_ID}`);
-      if (existing) {
-        if (existing.textContent !== ROAM_CSS) existing.textContent = ROAM_CSS;
-        return existing;
-      }
+      const ex = d.getElementById?.(STYLE_ID) || d.querySelector?.(`#${STYLE_ID}`);
+      if (ex) { if (ex.textContent !== ROAM_CSS) ex.textContent = ROAM_CSS; return ex; }
       const st = d.createElement('style');
-      st.id = STYLE_ID;
-      st.setAttribute('data-ag-prism-mascot-roam-owned', '1');
-      st.textContent = ROAM_CSS;
+      st.id = STYLE_ID; st.setAttribute('data-ag-prism-mascot-roam-owned', '1'); st.textContent = ROAM_CSS;
       (d.head || d.documentElement || d.body)?.appendChild?.(st);
       return st;
-    } catch {
-      return null;
-    }
+    } catch { return null; }
+  }
+  const removeRoamStyle = (doc) => { try { (doc || (typeof document !== 'undefined' ? document : null))?.getElementById?.(STYLE_ID)?.remove?.(); } catch {} };
+
+  function formatShortcutLabel(sc, nav) {
+    const raw = String(sc || 'Alt+Shift+M').trim() || 'Alt+Shift+M', n = nav || (typeof navigator !== 'undefined' ? navigator : null);
+    return /mac/i.test(String(n?.platform || n?.userAgent || '')) ? raw.replace(/\bAlt\b/gi, 'Option') : raw.replace(/\bOption\b/gi, 'Alt');
   }
 
-  function removeRoamStyle(doc) {
-    const d = doc || (typeof document !== 'undefined' ? document : null);
-    try {
-      d?.getElementById?.(STYLE_ID)?.remove?.();
-    } catch {}
-  }
-
-  function formatShortcutLabel(shortcut, nav) {
-    const raw = String(shortcut || 'Alt+Shift+M').trim() || 'Alt+Shift+M';
-    const n = nav || (typeof navigator !== 'undefined' ? navigator : null);
-    const isMac = /mac/i.test(String(n?.platform || n?.userAgent || ''));
-    return isMac ? raw.replace(/\bAlt\b/gi, 'Option') : raw.replace(/\bOption\b/gi, 'Alt');
-  }
-
-  function syncHabitatToggleUi(doc, recalled, zh, shortcut, nav) {
-    const d = doc || (typeof document !== 'undefined' ? document : null);
-    const el = d?.querySelector?.(SEL.HAB);
+  function syncHabitatToggleUi(doc, rec, zh, sc, nav) {
+    const el = (doc || (typeof document !== 'undefined' ? document : null))?.querySelector?.(SEL.HAB);
     if (!el) return;
-    if (recalled === null) {
-      el.removeAttribute?.('data-ag-roam-recalled');
-      el.removeAttribute?.('title');
-      return;
-    }
-    if (recalled) el.setAttribute?.('data-ag-roam-recalled', '1');
-    else el.removeAttribute?.('data-ag-roam-recalled');
-    const sc = formatShortcutLabel(shortcut, nav);
-    el.setAttribute?.('title', recalled
-      ? (zh ? `点击释放桌宠自由漫游（${sc}）` : `Click to release pets for roaming (${sc})`)
-      : (zh ? `点击召回桌宠到输入框（${sc}）` : `Click to recall pets to composer (${sc})`));
+    if (rec === null) { el.removeAttribute?.('data-ag-roam-recalled'); el.removeAttribute?.('title'); return; }
+    if (rec) el.setAttribute?.('data-ag-roam-recalled', '1'); else el.removeAttribute?.('data-ag-roam-recalled');
+    const s = formatShortcutLabel(sc, nav);
+    el.setAttribute?.('title', rec ? (zh ? `点击释放桌宠自由漫游（${s}）` : `Click to release pets for roaming (${s})`) : (zh ? `点击召回桌宠到输入框（${s}）` : `Click to recall pets to composer (${s})`));
   }
 
-  function bindHabitatToggle(doc, onToggle, isBlocked) {
-    if (!doc || typeof doc.addEventListener !== 'function') return () => {};
-    const hit = (ev) => Boolean(ev?.target?.closest?.(SEL.HAB));
-    const onDown = (ev) => { if (!isBlocked?.() && ev.button === 0 && hit(ev)) { ev.preventDefault?.(); ev.stopPropagation?.(); } };
-    const onClick = (ev) => { if (!isBlocked?.() && hit(ev)) { ev.preventDefault?.(); ev.stopPropagation?.(); onToggle?.(); } };
-    doc.addEventListener('pointerdown', onDown, true);
-    doc.addEventListener('click', onClick, true);
-    return () => {
-      try { doc.removeEventListener('pointerdown', onDown, true); doc.removeEventListener('click', onClick, true); } catch {}
-    };
+  function bindHabitatToggle(doc, onT, isB) {
+    if (!doc?.addEventListener) return () => {};
+    const hit = (e) => Boolean(e?.target?.closest?.(SEL.HAB));
+    const onD = (e) => { if (!isB?.() && e.button === 0 && hit(e)) { e.preventDefault?.(); e.stopPropagation?.(); } };
+    const onC = (e) => { if (!isB?.() && hit(e)) { e.preventDefault?.(); e.stopPropagation?.(); onT?.(); } };
+    doc.addEventListener('pointerdown', onD, true); doc.addEventListener('click', onC, true);
+    return () => { try { doc.removeEventListener('pointerdown', onD, true); doc.removeEventListener('click', onC, true); } catch {} };
   }
 
   function createWorkspaceDragTracker(doc, win) {
-    let active = false, pending = false, sx = 0, sy = 0;
-    const isPet = (t) => Boolean(t?.closest?.('.ag-roam-hit, .ag-roam-actor'));
-    const isSrc = (t) => Boolean(t?.closest?.('[data-testid="conversation-row-sidebar"], [data-testid="conversation-list-sidebar"], [draggable="true"], [data-testid*="sash"]'));
-    const onDown = (ev) => { if (ev.button === 0 && !isPet(ev.target) && isSrc(ev.target)) { pending = true; sx = ev.clientX || 0; sy = ev.clientY || 0; } };
-    const onMove = (ev) => { if (pending && !active && Math.hypot((ev.clientX || 0) - sx, (ev.clientY || 0) - sy) >= 4) active = true; };
-    const onDrag = (ev) => { if (!isPet(ev.target)) { active = true; pending = false; } };
-    const onEnd = () => { active = false; pending = false; };
-    const evs = [[doc, 'pointerdown', onDown, true], [win, 'pointermove', onMove, { passive: true, capture: true }], [win, 'pointerup', onEnd, true], [win, 'pointercancel', onEnd, true], [doc, 'dragstart', onDrag, true], [win, 'dragend', onEnd, true], [win, 'blur', onEnd, false]];
+    let act = false, pend = false, sx = 0, sy = 0;
+    const isP = (t) => Boolean(t?.closest?.('.ag-roam-hit, .ag-roam-actor'));
+    const isS = (t) => Boolean(t?.closest?.('[data-testid="conversation-row-sidebar"], [data-testid="conversation-list-sidebar"], [draggable="true"], [data-testid*="sash"]'));
+    const onD = (e) => { if (e.button === 0 && !isP(e.target) && isS(e.target)) { pend = true; sx = e.clientX || 0; sy = e.clientY || 0; } };
+    const onM = (e) => { if (pend && !act && Math.hypot((e.clientX || 0) - sx, (e.clientY || 0) - sy) >= 4) act = true; };
+    const onDr = (e) => { if (!isP(e.target)) { act = true; pend = false; } };
+    const onE = () => { act = pend = false; };
+    const evs = [[doc, 'pointerdown', onD, true], [win, 'pointermove', onM, { passive: true, capture: true }], [win, 'pointerup', onE, true], [win, 'pointercancel', onE, true], [doc, 'dragstart', onDr, true], [win, 'dragend', onE, true], [win, 'blur', onE, false]];
     evs.forEach(([t, k, fn, o]) => t?.addEventListener?.(k, fn, o));
-    return {
-      isActive: () => active || Boolean(doc?.querySelector?.('.ag-pp-drag-ghost')),
-      dispose() { evs.forEach(([t, k, fn, o]) => { try { t?.removeEventListener?.(k, fn, Boolean(typeof o === 'object' ? o.capture : o)); } catch {} }); },
-    };
+    return { isActive: () => act || Boolean(doc?.querySelector?.('.ag-pp-drag-ghost')), dispose() { evs.forEach(([t, k, fn, o]) => { try { t?.removeEventListener?.(k, fn, Boolean(typeof o === 'object' ? o.capture : o)); } catch {} }); } };
   }
 
   function computeStagePopoverCutout(doc) {
-    if (!doc || typeof doc.querySelectorAll !== 'function') return '';
-    const rects = [], selC = '.card, #context-card, #speed-card, #quota-card';
-    const collect = (rEl, sel) => {
-      try {
-        for (const el of (rEl?.querySelectorAll?.(sel) || [])) {
-          if (!el || el.hidden) continue;
-          const r = el.getBoundingClientRect?.();
-          if (r && r.width >= 72 && r.height >= 36) rects.push(r);
-        }
-      } catch {}
-    };
+    if (!doc?.querySelectorAll) return '';
+    const rs = [], selC = '.card, #context-card, #speed-card, #quota-card';
+    const col = (rEl, s) => { try { for (const el of (rEl?.querySelectorAll?.(s) || [])) { if (!el || el.hidden) continue; const r = el.getBoundingClientRect?.(); if (r && r.width >= 72 && r.height >= 36) rs.push(r); } } catch {} };
     try {
-      for (const b of doc.querySelectorAll('#ag-prism-pulse-bar, #ag-pulse-status-bar, [data-ag-pulse-bar="true"]')) collect(b?.shadowRoot || b, selC);
-      collect(doc, `:is(${COMP_ALL}) :is([role="dialog"],[role="menu"])`);
+      for (const b of doc.querySelectorAll('#ag-prism-pulse-bar, #ag-pulse-status-bar, [data-ag-pulse-bar="true"]')) col(b?.shadowRoot || b, selC);
+      col(doc, `:is(${COMP_ALL}) :is([role="dialog"],[role="menu"])`);
     } catch {}
-    if (!rects.length) return '';
+    if (!rs.length) return '';
     const p = ['0px 0px', '100% 0px', '100% 100%', '0px 100%', '0px 0px'];
-    for (const r of rects) {
+    for (const r of rs) {
       const L = Math.max(0, Math.floor(r.left) - 1), T = Math.max(0, Math.floor(r.top) - 1), R = Math.ceil(r.right) + 1, B = Math.ceil(r.bottom) + 1;
       const c = Math.min(8, Math.floor((R - L) * 0.15), Math.floor((B - T) * 0.15));
       p.push(`${L + c}px ${T}px`, `${R - c}px ${T}px`, `${R}px ${T + c}px`, `${R}px ${B - c}px`, `${R - c}px ${B}px`, `${L + c}px ${B}px`, `${L}px ${B - c}px`, `${L}px ${T + c}px`, `${L + c}px ${T}px`, '0px 0px');
@@ -184,46 +150,25 @@
     return `polygon(evenodd, ${p.join(', ')})`;
   }
 
-  function parseActiveMainKinds(mascotSpec, rigMod) {
-    if (mascotSpec === 'off' || mascotSpec === false) return [];
-    if (typeof rigMod?.parseMascotSpec === 'function') {
-      try {
-        const r = rigMod.parseMascotSpec(mascotSpec);
-        const out = [];
-        if (r.c > 0) out.push('clawd');
-        if (r.k > 0) out.push('cat');
-        if (r.d > 0) out.push('dragon');
-        if (r.w > 0) out.push('whale');
-        return out;
-      } catch {}
-    }
-    const s = String(mascotSpec || 'crab');
+  function parseActiveMainKinds(spec, rig) {
+    if (spec === 'off' || spec === false) return [];
+    const mp = [['c', 'clawd'], ['k', 'cat'], ['d', 'dragon'], ['w', 'whale']];
+    if (typeof rig?.parseMascotSpec === 'function') { try { const r = rig.parseMascotSpec(spec); return mp.filter(([k]) => r[k] > 0).map(([, v]) => v); } catch {} }
+    const s = String(spec || 'crab');
     if (s === 'quad' || s === 'quad-minis') return ['clawd', 'cat', 'dragon', 'whale'];
-    if (s.startsWith('r:')) {
-      const out = [];
-      if (/c[1-4]/.test(s)) out.push('clawd');
-      if (/k[1-4]/.test(s)) out.push('cat');
-      if (/d[1-4]/.test(s)) out.push('dragon');
-      if (/w[1-4]/.test(s)) out.push('whale');
-      return out;
-    }
+    if (s.startsWith('r:')) return mp.filter(([k]) => new RegExp(`${k}[1-4]`).test(s)).map(([, v]) => v);
     return ['clawd', 'cat'];
   }
 
   function matchShortcut(ev, spec) {
     if (!ev || !spec || ev.repeat) return false;
-    const parts = String(spec).toLowerCase().split('+').map((p) => p.trim()).filter(Boolean);
-    if (!parts.length) return false;
-    const key = parts[parts.length - 1];
-    const mods = new Set(parts.slice(0, -1));
-    const needMod = mods.has('mod') || mods.has('cmd') || mods.has('meta') || mods.has('ctrl');
-    const hasMod = Boolean(ev.metaKey || ev.ctrlKey);
-    if (needMod !== hasMod) return false;
-    if (mods.has('shift') !== Boolean(ev.shiftKey)) return false;
-    if ((mods.has('alt') || mods.has('option')) !== Boolean(ev.altKey)) return false;
-    const code = String(ev.code || '').toLowerCase();
-    const expectedCode = key.length === 1 && key >= 'a' && key <= 'z' ? `key${key}` : key;
-    return code === expectedCode || String(ev.key || '').toLowerCase() === key;
+    const ps = String(spec).toLowerCase().split('+').map((p) => p.trim()).filter(Boolean);
+    if (!ps.length) return false;
+    const key = ps.pop(), ms = new Set(ps);
+    if ((ms.has('mod') || ms.has('cmd') || ms.has('meta') || ms.has('ctrl')) !== Boolean(ev.metaKey || ev.ctrlKey)) return false;
+    if (ms.has('shift') !== Boolean(ev.shiftKey) || (ms.has('alt') || ms.has('option')) !== Boolean(ev.altKey)) return false;
+    const code = String(ev.code || '').toLowerCase(), ec = key.length === 1 && key >= 'a' && key <= 'z' ? `key${key}` : key;
+    return code === ec || String(ev.key || '').toLowerCase() === key;
   }
 
   const FALLBACK_COLORS = { clawd: '#d97757', cat: '#947fd6', dragon: '#d7dfef', whale: '#4e6fff' };
@@ -231,35 +176,25 @@
   function drawPetCanvas(pet, node, opts) {
     const cv = node?.canvas, ctx = node?.ctx;
     if (!cv || !ctx || !pet) return;
-    const { win, art, tickIdx, idleState, actsMod, mediaMod } = opts;
-    const dpr = Math.min(2, Number(win?.devicePixelRatio) || 1);
+    const { win, art, tickIdx, idleState, actsMod, mediaMod } = opts, dpr = Math.min(2, Number(win?.devicePixelRatio) || 1);
     const pw = Math.round(96 * dpr), ph = Math.round(84 * dpr);
     if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, 96, 84);
-    ctx.imageSmoothingEnabled = false;
-    if (art && typeof art.buildClipLayers === 'function' && typeof art.drawLayerSet === 'function') {
-      const pal = art.PALETTES?.[pet.kind] || art.PALETTES?.clawd;
-      const layers = art.buildClipLayers(pet.kind, pet.pose || 'idle', tickIdx, {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, 96, 84); ctx.imageSmoothingEnabled = false;
+    if (art?.buildClipLayers && art?.drawLayerSet) {
+      const ls = art.buildClipLayers(pet.kind, pet.pose || 'idle', tickIdx, {
         sym: pet.sym || null, clipTick: Math.max(0, tickIdx - (pet.poseStartTick || 0)),
-        breath: pet.state === idleState && pet.kind !== 'whale' && tickIdx % 20 >= 10,
-        blink: pet.state === idleState && tickIdx % 37 === 0,
+        breath: pet.state === idleState && pet.kind !== 'whale' && tickIdx % 20 >= 10, blink: pet.state === idleState && tickIdx % 37 === 0,
         eyeScan: pet.eyeScan || 0, earTwitch: pet.earTwitch || null, clawSnap: pet.clawSnap || null,
       });
       ctx.save();
       if (pet.mirror) { ctx.translate(48, 0); ctx.scale(-1, 1); ctx.translate(-48, 0); }
-      art.drawLayerSet(ctx, 8, 16, 3, pal, layers, null, dpr);
+      art.drawLayerSet(ctx, 8, 16, 3, art.PALETTES?.[pet.kind] || art.PALETTES?.clawd, ls, null, dpr);
       ctx.restore();
-      const now = Date.now();
-      actsMod?.drawCustomOverlays?.(ctx, pet, now);
-      mediaMod?.drawMediaOverlays?.(ctx, pet, now);
+      const now = Date.now(); actsMod?.drawCustomOverlays?.(ctx, pet, now); mediaMod?.drawMediaOverlays?.(ctx, pet, now);
       return;
     }
-    ctx.fillStyle = FALLBACK_COLORS[pet.kind] || '#d97757';
-    ctx.fillRect(30, 48, 36, 24);
-    ctx.fillStyle = '#141413';
-    ctx.fillRect(38, 54, 4, 6);
-    ctx.fillRect(54, 54, 4, 6);
+    ctx.fillStyle = FALLBACK_COLORS[pet.kind] || '#d97757'; ctx.fillRect(30, 48, 36, 24);
+    ctx.fillStyle = '#141413'; ctx.fillRect(38, 54, 4, 6); ctx.fillRect(54, 54, 4, 6);
   }
 
   const { abs, max, min, round: rnd } = Math;
@@ -382,5 +317,5 @@
     return true;
   }
 
-  return { STYLE_ID, SEL, safeRect, safeCs, isElVisible, findVisibleSettingsModal, okColor, hasVisBox, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepFloorComposerAscent, stepCrossPanePlan };
+  return { STYLE_ID, SEL, safeRect, safeCs, isElVisible, findVisibleSettingsModal, okColor, isHidCs, hasVisBox, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepFloorComposerAscent, stepCrossPanePlan };
 });

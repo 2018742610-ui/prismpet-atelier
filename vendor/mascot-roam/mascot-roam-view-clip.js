@@ -121,22 +121,21 @@
    * - 'composer-only': Overview/Quick Panel (图一) or Home with a visible composer but no active chat viewport
    * - 'hidden-view': Settings / Plugins / Automations / non-chat page with neither chat viewport nor composer
    */
-  function detectViewContext(doc, win, terrain, opts) {
-    const pathname = String(win?.location?.pathname || '');
-    const settingsEl = opts && 'settingsEl' in opts ? opts.settingsEl : findVisibleSettingsModal(doc, win);
-    if (settingsEl) return { mode: 'page', convKey: `settings:${tokenOf(settingsEl)}`, pathname, hasVisibleVp: false, hasVisibleComposer: false, inOverview: false, inSettingsModal: true, composerWidth: 0 };
-    const overviewEl = findVisibleOverviewPanel(doc, win);
-    let convEl = null;
-    if (!overviewEl) { try { const c = doc?.querySelector?.(CONV_VIEW_SEL); if (isElVisible(c, win, 200, 160)) convEl = c; } catch {} }
-    const liveVp = terrain?.viewportEl && isElVisible(terrain.viewportEl, win, 180, 120) ? terrain.viewportEl : doc?.querySelector?.('[data-testid="autoscroll-viewport"]');
-    const hasVisibleVp = Boolean(!overviewEl && liveVp && isElVisible(liveVp, win, 180, 120));
-    const liveComp = findActiveComposer(doc, win, overviewEl);
-    const compRect = liveComp?.rect || (terrain?.composerLedge?.anchorEl && isElVisible(terrain.composerLedge.anchorEl, win, 100, 24) ? safeRect(terrain.composerLedge.anchorEl) : null);
-    const hasVisibleComposer = Boolean(compRect && compRect.width >= 100 && compRect.height >= 24);
+  function detectViewContext(doc, win, t, opts) {
+    const pathname = String(win?.location?.pathname || ''), sEl = opts && 'settingsEl' in opts ? opts.settingsEl : findVisibleSettingsModal(doc, win);
+    if (sEl) return { mode: 'page', convKey: `settings:${tokenOf(sEl)}`, pathname, hasVisibleVp: false, hasVisibleComposer: false, inOverview: false, inSettingsModal: true, composerWidth: 0 };
+    const ov = findVisibleOverviewPanel(doc, win);
+    let cEl = null;
+    if (!ov) { try { const c = doc?.querySelector?.(CONV_VIEW_SEL); if (isElVisible(c, win, 200, 160)) cEl = c; } catch {} }
+    const lVp = t?.viewportEl && isElVisible(t.viewportEl, win, 180, 120) ? t.viewportEl : doc?.querySelector?.('[data-testid="autoscroll-viewport"]');
+    const hasVisibleVp = Boolean(!ov && lVp && isElVisible(lVp, win, 180, 120));
+    const lCp = opts?.composers ? (opts.composers[0] || null) : findActiveComposer(doc, win, ov);
+    const cR = lCp?.rect || (t?.composerLedge?.anchorEl && isElVisible(t.composerLedge.anchorEl, win, 100, 24) ? safeRect(t.composerLedge.anchorEl) : null);
+    const hasVisibleComposer = Boolean(cR && cR.width >= 100 && cR.height >= 24);
     const mode = hasVisibleVp ? 'chat' : hasVisibleComposer ? 'composer-only' : 'page';
-    const cid = convEl?.getAttribute?.('data-cascade-id') || '', mp = (terrain?.panes || []).find((p) => p?.id === 'chat')?.el || null;
-    const convKey = mode === 'chat' ? `chat:${pathname}:${cid}:${tokenOf(convEl || terrain?.viewportEl)}` : `${mode}:${pathname}:${tokenOf(overviewEl || liveComp?.el || terrain?.composerLedge?.anchorEl || mp?.firstElementChild || mp)}`;
-    return { mode, convKey, pathname, hasVisibleVp, hasVisibleComposer, inOverview: Boolean(overviewEl), inSettingsModal: false, composerWidth: compRect ? round1(compRect.width) : 0 };
+    const cid = cEl?.getAttribute?.('data-cascade-id') || '', mp = (t?.panes || []).find((p) => p?.id === 'chat')?.el || null;
+    const convKey = mode === 'chat' ? `chat:${pathname}:${cid}:${tokenOf(cEl || t?.viewportEl)}` : `${mode}:${pathname}:${tokenOf(ov || lCp?.el || t?.composerLedge?.anchorEl || mp?.firstElementChild || mp)}`;
+    return { mode, convKey, pathname, hasVisibleVp, hasVisibleComposer, inOverview: Boolean(ov), inSettingsModal: false, composerWidth: cR ? round1(cR.width) : 0 };
   }
 
   /**
@@ -195,28 +194,31 @@
   /**
    * Walks up from anchorEl to viewportEl collecting all nested clipping/scrolling/masking ancestors.
    */
-  function collectClipAncestors(el, vp, w) {
+  function collectClipAncestors(el, vp, w, cache) {
+    const p0 = el?.parentElement;
+    if (!el || !vp || !p0) return { ancestors: [], nestedScrollEl: null };
+    if (cache?.has(p0)) return cache.get(p0);
     const a = [];
-    let ns = null;
-    if (!el || !vp) return { ancestors: a, nestedScrollEl: ns };
-    let c = el.parentElement, d = 0;
+    let ns = null, c = p0, d = 0;
     const isC = (v) => v === 'auto' || v === 'scroll' || v === 'hidden' || v === 'clip';
     while (c && c !== vp && c.tagName !== 'BODY' && d++ < 36) {
       const cs = safeCs(c, w);
       if (cs) {
         const oy = cs.overflowY || '', ox = cs.overflowX || '', rsy = oy === 'auto' || oy === 'scroll', cls = String(c.className || '');
         const mi = cs.maskImage || cs.webkitMaskImage || '', hm = Boolean(mi && mi !== 'none' && !cls.includes('shimmer'));
-        const op = Number(cs.opacity), ho = Number.isFinite(op) && op < 0.99, ib = cls.includes('bleed-contain');
+        const op = Number(cs.opacity), ho = Number.isFinite(op) && op < 0.99, ib = cls.includes('bleed-contain'), hid = Boolean(stMod()?.isHidCs?.(cs));
         const cr = safeRect(c), sh = Number(c.scrollHeight) || 0, ch = Number(c.clientHeight) || (cr ? cr.height : 0);
-        const cy = Boolean(ib || (isC(oy) && cr && cr.height >= 48 && (rsy || sh > ch + 4))), cx = isC(ox), sy = Boolean(cy && (rsy || ib));
-        if (cy || cx || hm || ho || ib) {
+        const cy = Boolean(ib || isC(oy)), cx = isC(ox), sy = Boolean(cy && (rsy || ib));
+        if (cy || cx || hm || ho || ib || hid) {
           a.push({ el: c, clipsY: cy, clipsX: cx, scrollableY: sy, hasMask: hm, isBleedBox: ib });
-          if ((sy || ib) && sh > ch + 4 && !ns) ns = c;
+          if ((sy || ib) && cr && cr.height >= 48 && sh > ch + 4 && !ns) ns = c;
         }
       }
       c = c.parentElement;
     }
-    return { ancestors: a, nestedScrollEl: ns };
+    const res = { ancestors: a, nestedScrollEl: ns };
+    if (cache) cache.set(p0, res);
+    return res;
   }
 
   /**
@@ -240,41 +242,46 @@
     return out;
   }
 
-  function computeEffectiveClipInfo(ledge, terrain, win) {
-    const vp = ledge?.paneScrollRect || terrain?.vpRect;
-    if (!ledge || !ledge.inViewport || !vp) return null;
-    let left = vp.left, top = vp.top, right = vp.right, bottom = vp.bottom, fadeTopPx = 14, fadeBottomPx = 16, ancestorOpacity = 1;
-    for (const a of (ledge.clipAncestors || [])) {
+  function computeEffectiveClipInfo(l, t, w) {
+    const vp = l?.paneScrollRect || t?.vpRect;
+    if (!l || !l.inViewport || !vp) return null;
+    let L = vp.left, T = vp.top, R = vp.right, B = vp.bottom, fT = 14, fB = 16, aO = 1;
+    const dead = () => ({ left: L, top: T, right: R, bottom: T, fadeTopPx: 0, fadeBottomPx: 0, ancestorOpacity: 0, collapsed: true });
+    for (const a of (l.clipAncestors || [])) {
       if (!a?.el || a.el.isConnected === false) continue;
+      const cs = safeCs(a.el, w), op = cs ? Number(cs.opacity) : 1;
+      if (stMod()?.isHidCs?.(cs)) return dead();
       const r = safeRect(a.el);
-      if (!r || r.width < 10 || r.height < 8) continue;
-      const cs = safeCs(a.el, win), op = cs ? Number(cs.opacity) : 1;
-      if (Number.isFinite(op) && op < 1) ancestorOpacity *= clamp(op, 0, 1);
-      const mi = cs ? (cs.maskImage || cs.webkitMaskImage || '') : '', hasMask = Boolean(mi && mi !== 'none');
-      const sh = Number(a.el.scrollHeight) || 0, ch = Number(a.el.clientHeight) || r.height, st = Number(a.el.scrollTop) || 0, ovY = sh > ch + 4;
-      const parsed = hasMask ? parseVerticalMaskFade(mi, r.height) : null;
+      if (!r) continue;
+      if ((a.clipsY && r.height < 6) || (a.clipsX && r.width < 6)) return dead();
+      if (r.width < 10 || r.height < 8) continue;
+      if (Number.isFinite(op) && op < 1) aO *= clamp(op, 0, 1);
+      const mi = cs ? (cs.maskImage || cs.webkitMaskImage || '') : '', sh = Number(a.el.scrollHeight) || 0, ch = Number(a.el.clientHeight) || r.height, st = Number(a.el.scrollTop) || 0, ovY = sh > ch + 4;
+      const pm = mi && mi !== 'none' ? parseVerticalMaskFade(mi, r.height) : null;
       if (a.clipsY || a.scrollableY || a.isBleedBox) {
-        if ((Boolean(parsed?.fadeTopPx > 0) || (ovY && st > 1) || r.top > ledge.y + 2) && r.top > top) { top = r.top; fadeTopPx = 0; }
-        if ((Boolean(parsed?.fadeBottomPx > 0) || (ovY && sh - ch - st > 2) || r.bottom < ledge.y - 2) && r.bottom < bottom) { bottom = r.bottom; fadeBottomPx = 0; }
+        if ((pm?.fadeTopPx > 0 || (ovY && st > 1) || r.top > l.y + 2) && r.top > T) { T = r.top; fT = 0; }
+        if ((pm?.fadeBottomPx > 0 || (ovY && sh - ch - st > 2) || r.bottom < l.y - 2) && r.bottom < B) { B = r.bottom; fB = 0; }
       }
-      if (a.clipsX) { if (r.left > left) left = r.left; if (r.right < right) right = r.right; }
-      if (parsed) {
-        if (parsed.fadeTopPx > 0 && abs(r.top - top) <= 4) fadeTopPx = max(fadeTopPx, parsed.fadeTopPx);
-        if (parsed.fadeBottomPx > 0 && abs(r.bottom - bottom) <= 4) fadeBottomPx = max(fadeBottomPx, parsed.fadeBottomPx);
-      }
+      if (a.clipsX) { if (r.left > L) L = r.left; if (r.right < R) R = r.right; }
+      if (pm) { if (pm.fadeTopPx > 0 && abs(r.top - T) <= 4) fT = max(fT, pm.fadeTopPx); if (pm.fadeBottomPx > 0 && abs(r.bottom - B) <= 4) fB = max(fB, pm.fadeBottomPx); }
       if ((a.scrollableY || a.isBleedBox) && ovY) {
-        if (st > 2 && abs(r.top - top) <= 4) fadeTopPx = max(fadeTopPx, round1(34 * min(1, st / 20)));
+        if (st > 2 && abs(r.top - T) <= 4) fT = max(fT, round1(34 * min(1, st / 20)));
         const rem = sh - ch - st;
-        if (rem > 2 && abs(r.bottom - bottom) <= 4) fadeBottomPx = max(fadeBottomPx, round1(44 * min(1, rem / 20)));
+        if (rem > 2 && abs(r.bottom - B) <= 4) fB = max(fB, round1(44 * min(1, rem / 20)));
       }
     }
-    if (ledge.anchorEl) { const aop = Number(safeCs(ledge.anchorEl, win)?.opacity); if (Number.isFinite(aop) && aop < 1) ancestorOpacity *= clamp(aop, 0, 1); }
-    for (const occ of (terrain.stickyOccluders || [])) {
-      if (!occ || (occ.el && ledge.anchorEl && occ.el.contains?.(ledge.anchorEl)) || occ.right <= ledge.x1 || occ.left >= ledge.x2) continue;
-      if (occ.bottom > top && occ.bottom < bottom - 8) { top = occ.bottom; fadeTopPx = max(fadeTopPx, 10); }
+    if (l.anchorEl) {
+      const acs = safeCs(l.anchorEl, w);
+      if (stMod()?.isHidCs?.(acs)) return dead();
+      const ao = Number(acs?.opacity);
+      if (Number.isFinite(ao) && ao < 1) aO *= clamp(ao, 0, 1);
     }
-    if (bottom <= top) return { left, top, right, bottom: top, fadeTopPx: 0, fadeBottomPx: 0, ancestorOpacity: 0, collapsed: true };
-    return { left: round1(left), top: round1(top), right: round1(right), bottom: round1(bottom), fadeTopPx: round1(fadeTopPx), fadeBottomPx: round1(fadeBottomPx), ancestorOpacity: round1(ancestorOpacity * 100) / 100, collapsed: false };
+    for (const o of (t.stickyOccluders || [])) {
+      if (!o || (o.el && l.anchorEl && o.el.contains?.(l.anchorEl)) || o.right <= l.x1 || o.left >= l.x2) continue;
+      if (o.bottom > T && o.bottom < B - 8) { T = o.bottom; fT = max(fT, 10); }
+    }
+    if (B <= T || R <= L || (Number.isFinite(l.x1) && Number.isFinite(l.x2) && (l.x2 <= L + 4 || l.x1 >= R - 4))) return dead();
+    return { left: round1(L), top: round1(T), right: round1(R), bottom: round1(B), fadeTopPx: round1(fT), fadeBottomPx: round1(fB), ancestorOpacity: round1(aO * 100) / 100, collapsed: false };
   }
 
   /**
