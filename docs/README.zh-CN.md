@@ -4,15 +4,16 @@
 
 # PrismPet for Obsidian Prism
 
-**基于 Obsidian Prism (`v1.1.0-beta.6`) 打造的 Google Antigravity 全窗口四小只 AI 像素桌宠与光学界面社区衍生版**
+**专为 Google Antigravity 桌面端打造的四小只 AI 全窗口像素桌宠与光学界面社区衍生版（基于 Obsidian Prism `v1.1.0-beta.6`）**
 
-[English](../README.md) | **简体中文 (当前)** | [桌宠互动与彩蛋操作指南](./prismpet/INTERACTION_GUIDE.md) | [纯桌宠独立版（`PrismPet`）](https://github.com/2018742610-ui/prismpet)
+[English](../README.md) | **简体中文 (当前)** | [桌宠互动与彩蛋操作指南](./prismpet/INTERACTION_GUIDE.md) | [纯桌宠独立版（`PrismPet for Antigravity`）](https://github.com/2018742610-ui/prismpet)
 
 四小只 AI 像素伙伴（Claude · Gemini · GPT · DeepSeek）· 全窗口三栏文字平台跳跃与 60–480Hz+ 实时重力引擎 · 果冻边界挤压与图片框互动 · 定制 Prism Dock 控制台 · 本地语义情绪大脑 · 完整 Obsidian Prism 光学界面底座
 
 [**互动操作指南**](./prismpet/INTERACTION_GUIDE.md) · [**下载发布 (Releases)**](https://github.com/2018742610-ui/prismpet-for-obsidian-prism/releases) · [**问题反馈 (Issues)**](https://github.com/2018742610-ui/prismpet-for-obsidian-prism/issues) · [**纯桌宠独立版**](https://github.com/2018742610-ui/prismpet) · [**上游原版 Obsidian Prism**](https://github.com/RMvdesi/obsidian-prism) · [**更新日志 (CHANGELOG)**](../CHANGELOG.md)
 
 <p>
+  <img src="https://img.shields.io/badge/%E9%80%82%E9%85%8D%E5%AE%BF%E4%B8%BB-Google%20Antigravity%20%E4%B8%93%E7%94%A8-0f172a?style=flat-square" alt="仅适配 Google Antigravity 桌面端" />
   <img src="https://img.shields.io/badge/Version-1.1.0--beta.6-0f172a?style=flat-square" alt="Version 1.1.0-beta.6" />
   <img src="https://img.shields.io/badge/Channel-Ch30%20mascotRoam-f59e0b?style=flat-square" alt="Channel Ch30 mascotRoam" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-1e293b?style=flat-square" alt="Platform macOS | Windows | Linux" />
@@ -38,7 +39,9 @@
 > 所有上游版权、协议与第三方组件致谢均完整保留于 [`NOTICE`](../NOTICE) 与 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)。
 > **PrismPet for Obsidian Prism 为独立社区衍生发行版，并非 Obsidian Prism 官方发布，亦与 RMvdesi 或 Google LLC 无任何隶属或官方背书关系。** *(Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.)* 安装前请先阅读文末完整 [**五维免责声明与安全边界说明**](#免责声明与安全边界说明)。
 >
-> **只想单纯养桌宠、不需要 Obsidian Prism 整套主题与侧边栏？** 推荐轻量独立版：[**PrismPet**](https://github.com/2018742610-ui/prismpet)。
+> **适用环境说明**：本插件**专为 Google Antigravity 桌面客户端开发**（支持 macOS / Windows / Linux，需 Node.js `>= 22.0.0`），暂不适配 VS Code、Cursor、Windsurf 或网页端。
+>
+> **只想单纯养桌宠、不需要 Obsidian Prism 整套主题与侧边栏？** 推荐轻量独立版：[**PrismPet for Antigravity**](https://github.com/2018742610-ui/prismpet)。
 
 ---
 

@@ -4,15 +4,16 @@
 
 # PrismPet for Obsidian Prism
 
-**Full-Window 4-AI Text-Platforming Desktop Pets Built on Obsidian Prism (`v1.1.0-beta.6`) for Google Antigravity**
+**Full-Window 4-AI Text-Platforming Desktop Pets Built Exclusively for Google Antigravity Desktop on Obsidian Prism (`v1.1.0-beta.6`)**
 
-**English (Current)** | [简体中文](./docs/README.zh-CN.md) | [Interaction & Easter-Egg Guide](./docs/prismpet/INTERACTION_GUIDE.md) | [Standalone Pure-Pet Edition (`PrismPet`)](https://github.com/2018742610-ui/prismpet)
+**English (Current)** | [简体中文](./docs/README.zh-CN.md) | [Interaction & Easter-Egg Guide](./docs/prismpet/INTERACTION_GUIDE.md) | [Standalone Pure-Pet Edition (`PrismPet for Antigravity`)](https://github.com/2018742610-ui/prismpet)
 
 4-AI Pixel Squad (Claude · Gemini · GPT · DeepSeek) · 3-Column Text Platforming & 60–480Hz+ Real-Time Gravity · Jelly-Squish Borders & In-Chat Image Frames · Redesigned Prism Dock Console · Tier 1/2 Semantic Mood Brain · Full Obsidian Prism Optical UI Suite
 
 [**Interaction Guide**](./docs/prismpet/INTERACTION_GUIDE.md) · [**Releases**](https://github.com/2018742610-ui/prismpet-for-obsidian-prism/releases) · [**Issues**](https://github.com/2018742610-ui/prismpet-for-obsidian-prism/issues) · [**Standalone PrismPet**](https://github.com/2018742610-ui/prismpet) · [**Upstream Obsidian Prism**](https://github.com/RMvdesi/obsidian-prism) · [**Changelog**](./CHANGELOG.md)
 
 <p>
+  <img src="https://img.shields.io/badge/Host-Google%20Antigravity%20Desktop%20Only-0f172a?style=flat-square" alt="Host: Google Antigravity Desktop Only" />
   <img src="https://img.shields.io/badge/Version-1.1.0--beta.6-0f172a?style=flat-square" alt="Version 1.1.0-beta.6" />
   <img src="https://img.shields.io/badge/Channel-Ch30%20mascotRoam-f59e0b?style=flat-square" alt="Channel Ch30 mascotRoam" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-1e293b?style=flat-square" alt="Platform macOS | Windows | Linux" />
@@ -38,7 +39,9 @@
 > All upstream copyright, license, and third-party notices are preserved in full in [`NOTICE`](./NOTICE) and [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).
 > **PrismPet for Obsidian Prism is an independent community derivative and is NOT an official release of Obsidian Prism, nor affiliated with or endorsed by RMvdesi or Google LLC.** *(Upstream note: Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.)* See the full [**5-Dimension Disclaimer & Safety Boundaries**](#disclaimer--safety-boundaries) below before installing.
 >
-> **Want ONLY the desktop pets without Obsidian Prism themes or Prism Dock?** Try the ultra-light standalone edition: [**PrismPet**](https://github.com/2018742610-ui/prismpet).
+> **Compatibility**: Built **exclusively for Google Antigravity Desktop** (macOS / Windows / Linux, Node.js `>= 22.0.0`). Not compatible with VS Code, Cursor, Windsurf, or web browsers.
+>
+> **Want ONLY the desktop pets without Obsidian Prism themes or Prism Dock?** Try the ultra-light standalone edition: [**PrismPet for Antigravity**](https://github.com/2018742610-ui/prismpet).
 
 ---
 
