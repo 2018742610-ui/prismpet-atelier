@@ -4,28 +4,18 @@
 const path = require('path');
 const { serializeJsonForEval } = require('../utils/fs-safe.cjs');
 const { DEFAULT_CONFIG, reconcileConfigAliases } = require('../config/schema.cjs');
-const { readCompiledChannelAssets, unwrapConfigAndOpts, minifyFiles } = require('./channel-assets.cjs');
+const { readCompiledChannelAssets, unwrapConfigAndOpts } = require('./channel-assets.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 const { tagChannelExpressionHash } = require('./channel-spec.cjs');
+const { MASCOT_ROAM_SPEC } = require('./channel-spec-ch30.cjs');
 
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 const STANDALONE_MEM_CACHE = new Map();
 const MAX_STANDALONE_CACHE_ENTRIES = 16;
 
-const MASCOT_ROAM_FILES = Object.freeze([
-  'vendor/mascot-roam/mascot-roam-styles.js',
-  'vendor/mascot-roam/mascot-roam-view-clip.js',
-  'vendor/mascot-roam/mascot-roam-panes.js',
-  'vendor/mascot-roam/mascot-roam-media.js',
-  'vendor/mascot-roam/mascot-terrain-scanner.js',
-  'vendor/mascot-roam/mascot-roam-stack.js',
-  'vendor/mascot-roam/mascot-roam-physics.js',
-  'vendor/mascot-roam/mascot-brain-director.js',
-  'vendor/mascot-roam/mascot-roam-events.js',
-  'vendor/mascot-roam/mascot-roam-acts.js',
-  'vendor/mascot-roam/mascot-roam-client.js',
-]);
+// Single source of truth derived directly from channel-spec-ch30.cjs
+const MASCOT_ROAM_FILES = Object.freeze([...MASCOT_ROAM_SPEC.files]);
 
 const MASCOT_ROAM_CONFIG_KEYS = Object.freeze([
   'mascot',
@@ -213,7 +203,7 @@ function createCh30MascotRoamBuilders({ rootDir = DEFAULT_ROOT_DIR, readConfig =
       baseRootDir: rootDir,
       bundleCache,
       opts: resolvedOpts,
-      compile: (sources) => getMinifiedWrapper().replace('__RAW_BODY__', () => minifyFiles(sources)),
+      compile: (sources) => getMinifiedWrapper().replace('__RAW_BODY__', () => minifySingleSource(`(()=>{${sources.join(';\n')}})()`, { allowMemberProps: false })),
     });
     if (!minRuntime || !codeHash) return '';
     const bootCfgJson = serializeJsonForEval(pickMascotRoamCfg(cfg));

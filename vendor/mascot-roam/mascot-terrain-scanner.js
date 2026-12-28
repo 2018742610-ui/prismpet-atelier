@@ -82,8 +82,9 @@
     const msgs = safeQa(vpEl, MESSAGE_SEL), roots = msgs.length ? msgs : [vpEl], seen = new Set();
     const rng = typeof doc.createRange === 'function' ? doc.createRange() : null, tmp = { vpRect: vpR, stickyOccluders: stO }, ancCache = new Map();
     let sn = 0;
-    const pushIfVis = (id, kind, role, x1, x2, y, fs, lh, anc, ox, oy, snip, isBlk, clipEl) => {
-      const cd = vc?.collectClipAncestors?.(clipEl || anc, vpEl, win, ancCache) || { ancestors: [], nestedScrollEl: null };
+    const pushIfVis = (id, kind, role, x1, x2, y, fs, lh, anc, ox, oy, snip, isBlk, cdOv) => {
+      const cd = cdOv || vc?.collectClipAncestors?.(anc, vpEl, win, ancCache) || { ancestors: [], nestedScrollEl: null };
+      if (cd.collapsed) return;
       const c = {
         id, kind, role, paneId: 'chat', inViewport: true, paneScrollEl: vpEl, paneScrollRect: vpR,
         x1: r1(x1), x2: r1(x2), y: r1(y), fontSize: fs, lineHeight: r1(lh), anchorEl: anc,
@@ -126,6 +127,8 @@
         const pr = safeRect(pe), cs = pr && win?.getComputedStyle ? win.getComputedStyle(pe) : null;
         if (!pr || pr.width <= 2 || pr.height <= 2 || pr.bottom < vpR.top - 20 || pr.top > vpR.bottom + 20) continue;
         if (stMod()?.isHidCs?.(cs) || (cs?.color && !isVisColor(cs.color)) || (cs?.fontSize && parseFloat(cs.fontSize) < 6)) continue;
+        const peCd = vc?.collectClipAncestors?.(pe, vpEl, win, ancCache) || null;
+        if (peCd?.collapsed) continue;
         sn++;
         try {
           rng.selectNodeContents(tn);
@@ -145,7 +148,7 @@
               mg.x1 = min(mg.x1, rx1); mg.x2 = max(mg.x2, rx2); mg.y = min(mg.y, r.top);
               if (mg.snip.length < 110) mg.snip = `${mg.snip} ${raw.trim()}`.trim().slice(0, 120);
             } else {
-              gs.push({ kind: inPre ? 'code' : inH ? 'heading' : 'textLine', role: inCode ? 'code' : role, x1: rx1, x2: rx2, y: r.top, fs: tp.fontSize, lh: max(tp.lineHeight, r.height), anc, pe, at: ar.top, al: ar.left, snip: raw.replace(/\s+/g, ' ').trim().slice(0, 120) });
+              gs.push({ kind: inPre ? 'code' : inH ? 'heading' : 'textLine', role: inCode ? 'code' : role, x1: rx1, x2: rx2, y: r.top, fs: tp.fontSize, lh: max(tp.lineHeight, r.height), anc, cd: peCd, at: ar.top, al: ar.left, snip: raw.replace(/\s+/g, ' ').trim().slice(0, 120) });
             }
           }
         } catch {}
@@ -153,7 +156,7 @@
       for (let gi = 0; gi < gs.length && out.length < MAX_LEDGES; gi++) {
         const g = gs[gi];
         if (g.x2 - g.x1 < 34 || out.some((e) => e.inViewport && abs(e.y - g.y) < 7 && abs(e.x1 - g.x1) < 28 && abs(e.x2 - g.x2) < 48)) continue;
-        pushIfVis(`ln-${out.length}`, g.kind, g.role, g.x1, g.x2, g.y, g.fs, g.lh, g.anc, g.x1 - g.al, g.y - g.at, g.snip, false, g.pe);
+        pushIfVis(`ln-${out.length}`, g.kind, g.role, g.x1, g.x2, g.y, g.fs, g.lh, g.anc, g.x1 - g.al, g.y - g.at, g.snip, false, g.cd);
       }
     }
     return out;
@@ -218,7 +221,7 @@
       const rawX1 = r1(r.left + ins), rawX2 = r1(r.right - ins), cy = r1(r.top - 1), clipped = clipSpanByRect(rawX1, rawX2, cy, setR);
       const rawR = { left: r1(r.left), top: r1(r.top), right: r1(r.right), bottom: r1(r.bottom), radius: r1(rad) };
       const bRect = clipped.clipped ? null : rawR;
-      const ownsHab = Boolean(habitatRect && habitatRect.right > r.left - 24 && habitatRect.left < r.right + 24);
+      const ownsHab = stMod().ownsHab(habitatRect, r.left, r.right);
       const idBase = isPrim ? 'composer-roof' : `composer-${pId}-${ci}`;
       let boxLedge = null;
       for (const seg of clipped.segs) {
@@ -370,19 +373,8 @@
       if (!isBox && (y < r.top - 4 || y > r.bottom + 4 || x1 >= r.right - 8 || (typeof el.textContent === 'string' && el.textContent.trim().length < 2))) return dead;
     }
     if (checkStyle) {
-      const w = typeof window !== 'undefined' ? window : null, sm = stMod(), cs = sm?.safeCs?.(el, w);
-      if (sm?.isHidCs?.(cs) || (cs?.color && !isVisColor(cs.color))) return dead;
-      const isC = (v) => v === 'hidden' || v === 'clip' || v === 'auto' || v === 'scroll';
-      for (let p = el.parentElement, d = 0; p && p !== ledge.paneScrollEl && p.tagName !== 'BODY' && d++ < 28; p = p.parentElement) {
-        if (p.hidden) return dead;
-        const pcs = sm?.safeCs?.(p, w);
-        if (sm?.isHidCs?.(pcs)) return dead;
-        const cY = isC(pcs?.overflowY), cX = isC(pcs?.overflowX);
-        if (cY || cX) {
-          const pr = safeRect(p);
-          if (pr && ((cY && (pr.height < 6 || y < pr.top - 2 || y > pr.bottom + 2)) || (cX && (pr.width < 6 || x2 <= pr.left + 4 || x1 >= pr.right - 4)))) return dead;
-        }
-      }
+      const w = typeof window !== 'undefined' ? window : null, sm = stMod();
+      if (sm?.checkAncVis && !sm.checkAncVis(el, ledge.paneScrollEl, w, x1, x2, y)) return dead;
     }
     const oc = ledge.clipOccluderEl;
     if (oc && oc.isConnected !== false && !oc.hidden) {

@@ -166,7 +166,8 @@
     });
     const syncRecallBtn = () => {
       const rawSc = String(curCfg().mascotRoamShortcut || 'Alt+Shift+M');
-      const isMac = /mac/i.test(String(x.W?.navigator?.platform || x.W?.navigator?.userAgent || ''));
+      const nav = gW(x)?.navigator || x.W?.navigator;
+      const isMac = /mac/i.test(String(nav?.platform || nav?.userAgent || ''));
       const sc = isMac ? rawSc.replace(/\bAlt\b/gi, 'Option') : rawSc.replace(/\bOption\b/gi, 'Alt');
       recBtn.textContent = isRecalled()
         ? L(x, `释放全窗口漫游（${sc}）`, `Release Free Roaming (${sc})`)
@@ -251,19 +252,18 @@
         mkMiniAct(p, 'pet', L(x, '摸头', 'Pet')),
         mkMiniAct(p, 'feed', L(x, '投喂', 'Feed')),
       ]);
+      const toggleCard = (e) => {
+        e?.stopPropagation?.();
+        const sp = parse(curSpec());
+        sp[p.key] = sp[p.key] > 0 ? 0 : 1;
+        const en = enc(sp);
+        patchCfg(x, { mascot: en });
+        syncSquad(en);
+      };
       const card = M(x, 'div', {
         role: 'button', tabIndex: 0, 'data-mascot-role': p.key, 'data-testid': `prism-mascot-card-${p.kind}`,
         style: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '9px 10px', borderRadius: '10px', border: `1px solid ${BD}`, cursor: 'pointer', transition: 'border-color 140ms ease,background 140ms ease,opacity 140ms ease' },
-        on: {
-          click: (e) => {
-            e?.stopPropagation?.();
-            const sp = parse(curSpec());
-            sp[p.key] = sp[p.key] > 0 ? 0 : 1;
-            const en = enc(sp);
-            patchCfg(x, { mascot: en });
-            syncSquad(en);
-          },
-        },
+        on: { click: toggleCard, keydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault?.(); toggleCard(e); } } },
       }, [
         M(x, 'div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [dot, title]),
         sub,

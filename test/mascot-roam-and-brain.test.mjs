@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
   BEHAVIOR_JSON_SCHEMA,
+  VALID_POSES,
   createMascotBrainService,
   detectProtocol,
   extractJsonFromLlmText,
@@ -2683,4 +2684,99 @@ test('Bug fixes: Settings modal drops divider wall-climbers & collapsed/shrunken
   assert.ok(stylesMod.ROAM_CSS.includes('[data-occluded="1"],[data-view-hidden="1"]) .ag-roam-hit'), 'occluded background pets remain non-clickable');
   const clientSrc = fs.readFileSync(path.join(ROOT, 'vendor/mascot-roam/mascot-roam-client.js'), 'utf8');
   assert.equal(clientSrc.includes('if (occluded || viewHidden) return'), false, 'renderLoop must keep running while blurred lightbox is open');
+});
+
+test('Core algorithmic & zero-allocation upgrades: BFS pathfinding, O(V) clip-tree memoization, hot-path singletons & 34-pose daemon parity', () => {
+  const now = 1_200_000;
+
+  // 1) Bounded BFS shortest-hop navigateToLedge: avoids greedy dead-end and solves staggered zigzag layouts!
+  const startL = { id: 'z0', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 80, x2: 200, y: 460, scale: 0.85 };
+  const deadEndL = { id: 'z-dead', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 90, x2: 190, y: 405, scale: 0.85 };
+  const step1L = { id: 'z1', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 220, x2: 370, y: 405, scale: 0.85 };
+  const step2L = { id: 'z2', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 380, x2: 510, y: 350, scale: 0.85 };
+  const goalL = { id: 'z-goal', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 515, x2: 680, y: 295, scale: 0.85 };
+  const bfsTerrain = { winW: 1200, winH: 800, textLedges: [deadEndL, step1L, step2L, goalL], ledges: [startL, deadEndL, step1L, step2L, goalL], walls: [] };
+  const bfsPet = physicsMod.createPetEntity('bfs-cat', 'cat', 140, 460, { ledge: startL, now });
+  const routed = physicsMod.navigateToLedge(bfsPet, goalL, 600, now, { terrain: bfsTerrain, onLandPose: 'happy', onLandSym: 'spark' });
+  assert.equal(routed, true, 'BFS navigateToLedge must find valid 3-hop zigzag path around dead-end line');
+  assert.equal(bfsPet.jump?.targetLedge, step1L, 'first hop picks stepping stone z1 instead of dead-end directly above');
+  assert.equal(bfsPet.routeQueue.length, 2, 'remaining routeQueue holds [z2, z-goal]');
+  assert.equal(bfsPet.routeQueue[0].ledge, step2L);
+  assert.equal(bfsPet.routeQueue[1].ledge, goalL);
+  assert.equal(bfsPet.routeQueue[1].onLandPose, 'happy');
+
+  // 2) O(V) tree-memoized collectClipAncestors: evaluates shared ancestor chain ONCE across 20 sibling nodes
+  const vpEl = { tagName: 'DIV', id: 'vp' };
+  const chain = [vpEl];
+  for (let d = 1; d <= 8; d++) {
+    const isClip = d === 4;
+    chain.push({
+      tagName: 'DIV', id: `anc-${d}`, className: '', parentElement: chain[d - 1],
+      scrollHeight: isClip ? 500 : 100, clientHeight: 100,
+      getBoundingClientRect: () => ({ left: 100, top: 100, right: 900, bottom: 500, width: 800, height: 400 }),
+    });
+  }
+  let csCalls = 0;
+  const memoWin = {
+    getComputedStyle: (el) => {
+      csCalls++;
+      return el.id === 'anc-4'
+        ? { display: 'block', visibility: 'visible', opacity: '1', overflowY: 'auto', overflowX: 'visible' }
+        : { display: 'block', visibility: 'visible', opacity: '1', overflowY: 'visible', overflowX: 'visible' };
+    },
+  };
+  const ancCache = new Map();
+  const prevWin = globalThis.window;
+  globalThis.window = { ...memoWin, __agPrismMascotRoamStyles: stylesMod, __agPrismMascotRoamViewClip: viewClipMod };
+  try {
+    for (let i = 0; i < 20; i++) {
+      const leaf = { tagName: 'SPAN', parentElement: chain[8] };
+      const res = viewClipMod.collectClipAncestors(leaf, vpEl, memoWin, ancCache);
+      assert.equal(res.ancestors.length, 1);
+      assert.equal(res.nestedScrollEl, chain[4]);
+      assert.equal(res.collapsed, false);
+    }
+    assert.equal(csCalls, 8, `O(V) memoized scan must inspect each of the 8 shared ancestors only once (got ${csCalls} calls)`);
+  } finally {
+    globalThis.window = prevWin;
+  }
+
+  // 3) GC-free singletons, stationary fast-path & zero-alloc streaming idle sync
+  const idlePet = physicsMod.createPetEntity('gc-clawd', 'clawd', 300, 500, { now });
+  assert.equal(eventsMod.evalInPlaceHop(idlePet, now), eventsMod.ZERO_HOP, 'idle evalInPlaceHop returns frozen ZERO_HOP singleton');
+  assert.equal(panesMod.evalJellyPop(idlePet, now), panesMod.UNIT_POP, 'idle evalJellyPop returns frozen UNIT_POP singleton');
+  let boundaryReads = 0;
+  const spyBoundary = { id: 'spy', get axis() { boundaryReads++; return 'v'; }, x: 300, y1: 0, y2: 800, strength: 1 };
+  idlePet.jellySx = 0.8; idlePet.jellySy = 1.2; idlePet.jellySkew = 4;
+  assert.equal(panesMod.evalUniversalBoundaryJelly(idlePet, 300, 500, [spyBoundary], now), false);
+  assert.equal(boundaryReads, 0, 'stationary idle pet must short-circuit without touching boundary list');
+  assert.equal(idlePet.jellySx, 1); assert.equal(idlePet.jellySy, 1); assert.equal(idlePet.jellySkew, 0);
+  // Sub-pixel 480Hz walk (0.08px) across boundary STILL triggers jelly crossing!
+  idlePet.x = 300.04;
+  assert.equal(panesMod.evalUniversalBoundaryJelly(idlePet, 299.96, 500, [{ id: 'subpx', axis: 'v', x: 300, y1: 0, y2: 800, strength: 1 }], now + 2), true);
+
+  const streamPets = [
+    physicsMod.createPetEntity('s-clawd', 'clawd', 200, 500, { now }),
+    physicsMod.createPetEntity('s-cat', 'cat', 260, 500, { now }),
+  ];
+  const bridge = eventsMod.createHostEventBridge({ getPets: () => streamPets, getTick: () => 1 });
+  bridge.onHostState({ streaming: true, camp: 'claude' });
+  bridge.syncStreamingIdlePoses(now + 10);
+  assert.equal(streamPets[0].pose, 'write');
+  assert.equal(streamPets[1].pose, 'idle');
+  bridge.onHostState({ streaming: false, hasError: true, camp: 'claude' });
+  bridge.syncStreamingIdlePoses(now + 20);
+  assert.equal(streamPets[0].pose, 'angry');
+  bridge.dispose();
+
+  // 4) Daemon VALID_POSES parity with frontend director (all 34 poses supported end-to-end)
+  for (const pose of brainMod.VALID_POSES) {
+    assert.ok(VALID_POSES.includes(pose), `daemon VALID_POSES must include director pose "${pose}"`);
+  }
+  const norm = normalizeLlmPlan({
+    mood: 'excited', scene: 'celebrate', intensity: 0.9, targetLineIndex: 0,
+    actors: [{ pet: 'cat', move: 'hop_to_line', pose: 'chaseDot', sym: 'spark' }, { pet: 'clawd', move: 'nuzzle_line', pose: 'feedCoffee', sym: 'heart' }],
+  }, ['cat', 'clawd'], 2);
+  assert.equal(norm.actors[0].pose, 'chaseDot');
+  assert.equal(norm.actors[1].pose, 'feedCoffee');
 });

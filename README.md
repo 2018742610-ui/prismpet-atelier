@@ -1,22 +1,22 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="96" height="96" alt="PrismPet Atelier Logo" />
+<img src="assets/logo.svg" width="96" height="96" alt="PrismPet for Obsidian Prism Logo" />
 
-# PrismPet Atelier
+# PrismPet for Obsidian Prism
 
-**Full-Window 4-AI Text-Platforming Desktop Pets & Optical UI Edition for Google Antigravity**
+**Full-Window 4-AI Text-Platforming Desktop Pets Built on Obsidian Prism (`v1.1.0-beta.6`) for Google Antigravity**
 
-**English (Current)** | [简体中文](./docs/README.zh-CN.md) | [Interaction & Easter-Egg Guide](./docs/prismpet/INTERACTION_GUIDE.md)
+**English (Current)** | [简体中文](./docs/README.zh-CN.md) | [Interaction & Easter-Egg Guide](./docs/prismpet/INTERACTION_GUIDE.md) | [Standalone Pure-Pet Edition (`PrismPet`)](https://github.com/2018742610-ui/prismpet)
 
-4-AI Pixel Squad (Claude · Gemini · GPT · DeepSeek) · 3-Column Text Platforming & Real-Time Gravity · Jelly-Squish Borders & In-Chat Image Frames · Redesigned Prism Dock Console · Tier 1/2 Semantic Mood Brain · Full Obsidian Prism Optical UI Suite
+4-AI Pixel Squad (Claude · Gemini · GPT · DeepSeek) · 3-Column Text Platforming & 60–480Hz+ Real-Time Gravity · Jelly-Squish Borders & In-Chat Image Frames · Redesigned Prism Dock Console · Tier 1/2 Semantic Mood Brain · Full Obsidian Prism Optical UI Suite
 
-[**Interaction Guide**](./docs/prismpet/INTERACTION_GUIDE.md) · [**Releases**](https://github.com/2018742610-ui/prismpet-atelier/releases) · [**Issues**](https://github.com/2018742610-ui/prismpet-atelier/issues) · [**Upstream Obsidian Prism**](https://github.com/RMvdesi/obsidian-prism) · [**Changelog**](./CHANGELOG.md)
+[**Interaction Guide**](./docs/prismpet/INTERACTION_GUIDE.md) · [**Releases**](https://github.com/2018742610-ui/prismpet-for-obsidian-prism/releases) · [**Issues**](https://github.com/2018742610-ui/prismpet-for-obsidian-prism/issues) · [**Standalone PrismPet**](https://github.com/2018742610-ui/prismpet) · [**Upstream Obsidian Prism**](https://github.com/RMvdesi/obsidian-prism) · [**Changelog**](./CHANGELOG.md)
 
 <p>
   <img src="https://img.shields.io/badge/Version-1.1.0--beta.6-0f172a?style=flat-square" alt="Version 1.1.0-beta.6" />
   <img src="https://img.shields.io/badge/Channel-Ch30%20mascotRoam-f59e0b?style=flat-square" alt="Channel Ch30 mascotRoam" />
-  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-1e293b?style=flat-square" alt="Platform macOS | Windows" />
-  <a href="https://github.com/2018742610-ui/prismpet-atelier/actions"><img src="https://img.shields.io/github/actions/workflow/status/2018742610-ui/prismpet-atelier/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-1e293b?style=flat-square" alt="Platform macOS | Windows | Linux" />
+  <a href="https://github.com/2018742610-ui/prismpet-for-obsidian-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/2018742610-ui/prismpet-for-obsidian-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
   <a href="./NOTICE"><img src="https://img.shields.io/badge/Attribution-Required%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Required" /></a>
 </p>
@@ -36,13 +36,15 @@
 >
 > Built upon **[Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)** (`v1.1.0-beta.6`) by **[@RMvdesi](https://github.com/RMvdesi)**, licensed under **[GNU General Public License v3.0 (`GPL-3.0-only`)](./LICENSE)**.
 > All upstream copyright, license, and third-party notices are preserved in full in [`NOTICE`](./NOTICE) and [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).
-> **PrismPet Atelier is an independent community derivative and is NOT an official release of Obsidian Prism, nor affiliated with or endorsed by RMvdesi or Google LLC.** *(Upstream note: Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.)* See the full [**5-Dimension Disclaimer & Safety Boundaries**](#disclaimer--safety-boundaries) below before installing.
+> **PrismPet for Obsidian Prism is an independent community derivative and is NOT an official release of Obsidian Prism, nor affiliated with or endorsed by RMvdesi or Google LLC.** *(Upstream note: Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.)* See the full [**5-Dimension Disclaimer & Safety Boundaries**](#disclaimer--safety-boundaries) below before installing.
+>
+> **Want ONLY the desktop pets without Obsidian Prism themes or Prism Dock?** Try the ultra-light standalone edition: [**PrismPet**](https://github.com/2018742610-ui/prismpet).
 
 ---
 
-## What's New in PrismPet Atelier (`Ch30 mascotRoam`)
+## What's New in PrismPet for Obsidian Prism (`Ch30 mascotRoam`)
 
-PrismPet Atelier builds on Obsidian Prism's zero-`app.asar`-patch architecture to turn your entire Antigravity window into a live 2D playground for four pixel AI companions:
+PrismPet for Obsidian Prism builds on Obsidian Prism's zero-`app.asar`-patch architecture to turn your entire Antigravity window into a live 2D playground for four pixel AI companions:
 
 - **4-AI Pixel Squad with Authentic Personalities**: **Claude (Crab)** — gentle coffee craftsman & bug inspector; **Gemini (Cat)** — curious, sensitive kitty with zoomies & ear-flicks; **GPT (Dragon)** — enthusiastic golden-retriever hype & cheerleader; **DeepSeek (Whale)** — deep thinker with idea-bulb moments & chill naps. Zero text bubbles — 100% pure pixel body language & micro-expressions.
 - **Full-Window 3-Column Text Platforming & Real-Time Ground Support**: Pets walk, hop line-by-line, and nap across chat text lines, user bubbles, code blocks, the left sidebar, the right aux pane, and even around open Settings modals — with real-time ground-support reconciliation, synchronous scroll-terrain tracking, and 60/120fps batched rendering.
@@ -51,13 +53,13 @@ PrismPet Atelier builds on Obsidian Prism's zero-`app.asar`-patch architecture t
 - **Self-Propelled Compact Recall & Habitat Prop Toggle**: Click the right-corner pixel habitat candle (solid obstacle pets hurdle over!) or press `Option + Shift + M` (macOS) / `Alt + Shift + M` (Windows) to call all pets back into a compact right-side composer huddle — or release them to roam again.
 - **Redesigned Prism Dock Mascot Console & Optional Semantic Mood Brain**: Manage the 4-AI roster, trigger instant pet/feed interactions, switch roaming rhythm (*Calm / Balanced / Lively*), configure shortcuts, and optionally pair Tier 1 local heuristics with a local Ollama model (Tier 2). Full gesture guide: **[`docs/prismpet/INTERACTION_GUIDE.md`](./docs/prismpet/INTERACTION_GUIDE.md)**.
 
-## Quick Install (macOS & Windows)
+## Quick Install (macOS · Windows · Linux)
 
 Requires **Node.js `>= 22.0.0`** and **Google Antigravity** (zero `app.asar` modification; your existing `config.json` is automatically preserved).
 
 ```bash
-git clone https://github.com/2018742610-ui/prismpet-atelier.git
-cd prismpet-atelier
+git clone https://github.com/2018742610-ui/prismpet-for-obsidian-prism.git
+cd prismpet-for-obsidian-prism
 npm run install:plugin
 ```
 

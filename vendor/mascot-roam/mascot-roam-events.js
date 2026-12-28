@@ -9,6 +9,21 @@
 
   const { abs, floor, max, min, round, sin, PI } = Math;
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+  const stMod = () => (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
+  const hGap = (x, l) => stMod().hGap(x, l);
+  const walkTo = (pet, x, now, st = 'WALK_LEDGE') => stMod().setWalk(pet, x, now, st);
+  const ZERO_HOP = Object.freeze({ offsetY: 0, sqW: 0, sqH: 0 });
+  const SLASH_SPEC = Object.freeze({
+    plan: { w: 'slashPlan', p: 'tilt', pSym: 'q', dur: 2600 },
+    goal: { w: 'slashGoal', p: 'salute', pSym: 'spark', dur: 2600 },
+    boost: { w: 'slashBoost', p: 'wow', pSym: 'spark', dur: 2600, hop: 1 },
+    teamwork: { w: 'slashTeam', p: 'salute', pSym: 'spark', dur: 2800, hop: 1 },
+    browser: { w: 'slashBrowser', p: 'wow', pSym: 'spark', dur: 2600 },
+    compact: { w: 'slashCompact', p: 'slashCompact', pSym: 'spark', dur: 2600 },
+    schedule: { w: 'slashSchedule', p: 'lookNod', pSym: 'note', dur: 2600 },
+    'grill-me': { w: 'slashGrill', p: 'lookNod', pSym: 'q', dur: 2600 },
+    learn: { w: 'slashLearnBulb', p: 'slashLearnBook', pSym: 'spark', dur: 2600 },
+  });
 
   const CAMP_TO_KIND = Object.freeze({ claude: 'clawd', gemini: 'cat', gpt: 'dragon', openai: 'dragon', deepseek: 'whale', antigravity: 'cat' });
 
@@ -25,11 +40,11 @@
   }
 
   function evalInPlaceHop(pet, now) {
-    const h = pet?.hop, z = { offsetY: 0, sqW: 0, sqH: 0 };
-    if (!h) return z;
+    const h = pet?.hop;
+    if (!h) return ZERO_HOP;
     const el = now - h.startAt;
-    if (el < 0) return z;
-    if (el >= h.dur * h.bounces) { pet.hop = null; return z; }
+    if (el < 0) return ZERO_HOP;
+    if (el >= h.dur * h.bounces) { pet.hop = null; return ZERO_HOP; }
     const lt = (el % h.dur) / h.dur, sc = floor(el / h.dur) === 0 ? 1 : 0.72;
     if (lt < 0.14 || lt > 0.86) return { offsetY: 0, sqW: 2, sqH: -1 };
     const at = (lt - 0.14) / 0.72;
@@ -73,10 +88,9 @@
 
     function runSlash(raw, now) {
       const nm = String(raw || '').replace(/^\/+/, '').trim().toLowerCase().replace(/^swarm$/, 'teamwork'), pets = getPets();
-      if (!nm || !pets.length) return false;
+      const sp = SLASH_SPEC[nm];
+      if (!sp || !pets.length) return false;
       const tick = getTick(), rm = isRM(), wks = resolveWorkers(pets, hs.camp), ws = new Set(wks), pts = pets.filter((p) => !ws.has(p));
-      const sp = { plan: { w: 'slashPlan', p: 'tilt', pSym: 'q', dur: 2600 }, goal: { w: 'slashGoal', p: 'salute', pSym: 'spark', dur: 2600 }, boost: { w: 'slashBoost', p: 'wow', pSym: 'spark', dur: 2600, hop: 1 }, teamwork: { w: 'slashTeam', p: 'salute', pSym: 'spark', dur: 2800, hop: 1 }, browser: { w: 'slashBrowser', p: 'wow', pSym: 'spark', dur: 2600 }, compact: { w: 'slashCompact', p: 'slashCompact', pSym: 'spark', dur: 2600 }, schedule: { w: 'slashSchedule', p: 'lookNod', pSym: 'note', dur: 2600 }, 'grill-me': { w: 'slashGrill', p: 'lookNod', pSym: 'q', dur: 2600 }, learn: { w: 'slashLearnBulb', p: 'slashLearnBook', pSym: 'spark', dur: 2600 } }[nm];
-      if (!sp) return false;
       const lp = (el, b) => (nm === 'learn' && (el.kind === 'cat' || el.kind === 'dragon') ? 'slashLearnBook' : b);
       for (const w of wks) if (w.state !== 'DRAG') { applyPoseClip(w, lp(w, sp.w), sp.dur, now, tick, { sym: 'spark' }); if (sp.hop && !rm) startInPlaceHop(w, now, { dur: 420, amp: 15 }); }
       for (const p of pts) if (p.state !== 'DRAG') applyPoseClip(p, lp(p, sp.p), sp.dur - 200, now, tick, { sym: sp.pSym });
@@ -146,11 +160,20 @@
       const pets = getPets();
       if (!pets.length) return;
       if (!hs.streaming && !hs.hasError) {
-        for (const p of pets) if (p.state === 'IDLE' && (!p.poseUntil || now >= p.poseUntil) && (p.pose === 'write' || p.pose === 'angry')) p.pose = 'idle';
+        for (let i = 0; i < pets.length; i++) {
+          const p = pets[i];
+          if (p.state === 'IDLE' && (!p.poseUntil || now >= p.poseUntil) && (p.pose === 'write' || p.pose === 'angry')) p.pose = 'idle';
+        }
         return;
       }
-      const ws = new Set(resolveWorkers(pets, hs.camp));
-      for (const p of pets) if (p.state === 'IDLE' && (!p.poseUntil || now >= p.poseUntil) && ws.has(p)) p.pose = hs.hasError ? 'angry' : 'write';
+      const wantKind = CAMP_TO_KIND[String(hs.camp || 'gemini').toLowerCase()] || 'cat';
+      let hasMatch = false;
+      for (let i = 0; i < pets.length; i++) if (pets[i].kind === wantKind) { hasMatch = true; break; }
+      const targetPose = hs.hasError ? 'angry' : 'write';
+      for (let i = 0; i < pets.length; i++) {
+        const p = pets[i];
+        if ((hasMatch ? p.kind === wantKind : i === 0) && p.state === 'IDLE' && (!p.poseUntil || now >= p.poseUntil)) p.pose = targetPose;
+      }
     }
     const dispose = () => { clearTimeout(stTmr); clearTimeout(semTmr); stTmr = semTmr = 0; };
     return { onHostEvent, onHostState, onStreamAttrChange, onUserType, syncStreamingIdlePoses, getHostState: () => ({ ...hs, lastEvent: { ...lastEv }, lastCompleteAt: lastAt }), dispose };
@@ -222,17 +245,9 @@
         pet.mirror = false;
         return true;
       }
-      pet.state = S.WALK_LEDGE;
-      pet.walkTargetX = physics.clampOnLedge(pet.ledge, tx, pet.scale);
-      pet.mirror = tx < pet.x;
-      pet.pose = 'walk';
-      pet.stateChangedAt = now;
-      return true;
+      return walkTo(pet, physics.clampOnLedge(pet.ledge, tx, pet.scale), now, S.WALK_LEDGE);
     }
 
-    // 2) Strategy 2B: In left sidebar or right aux pane -> if chat text/composer is within <=135px across divider,
-    // jelly-cross at matching height; on wide screens (>135px blank margin), descend cleanly to bottom floor,
-    // squeeze across divider at floor level (0px air gap!), then trot across floor to composer!
     const inVp = (l, r) => !l.inViewport || !r || (l.y >= r.top + 8 && l.y <= r.bottom - 6);
     const curPane = pet.ledge?.kind === 'floor'
       ? (panesMod?.paneIdAtX?.(terrain.panes, pet.x) || pet.paneId || 'chat')
@@ -240,27 +255,23 @@
     if (curPane !== 'chat' && panesMod) {
       const div = panesMod.findDividerBetween?.(terrain.dividers, curPane, 'chat');
       if (div) {
-        const go = (x) => { pet.state = S.WALK_LEDGE; pet.walkTargetX = x; pet.mirror = x < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; };
         if (pet.ledge?.kind === 'floor') {
           const dir = div.rightPane === 'chat' ? 1 : -1, wx = div.x - dir * 16;
-          if (abs(pet.x - wx) > 12) return go(wx);
+          if (abs(pet.x - wx) > 12) return walkTo(pet, wx, now, S.WALK_LEDGE);
           panesMod.startDividerSqueeze(pet, div, terrain.floorLedge, div.x + dir * 24, now, { recall: true, dur: 340, otherPane: 'chat' });
           pet.recallReactUntil = now + 375;
           return true;
         }
         if (pet.ledge) {
           const { lo, hi } = physics.ledgeBoundsX(pet.ledge, pet.scale), nx = div.x > pet.x ? hi : lo;
-          if (abs(div.x - pet.x) > 42 && abs(nx - pet.x) > 14) return go(nx);
+          if (abs(div.x - pet.x) > 42 && abs(nx - pet.x) > 14) return walkTo(pet, nx, now, S.WALK_LEDGE);
         }
-        const nearDiv = abs(div.x - pet.x) <= 135;
-        const compGap = comp.x1 > div.x ? comp.x1 - div.x : comp.x2 < div.x ? div.x - comp.x2 : 0;
+        const nearDiv = abs(div.x - pet.x) <= 135, compGap = hGap(div.x, comp);
         const chatLines = nearDiv ? (terrain.textLedges || []).filter((l) => (l.paneId || 'chat') === 'chat' && inVp(l, terrain.vpRect)) : [];
         let entry = null, bestScore = Infinity;
         for (let i = 0; i < chatLines.length; i++) {
-          const l = chatLines[i], dy = l.y - pet.y;
-          if (dy < -42 || dy > 86) continue;
-          const gd = l.x1 > div.x ? l.x1 - div.x : l.x2 < div.x ? div.x - l.x2 : 0;
-          if (gd > 135) continue;
+          const l = chatLines[i], dy = l.y - pet.y, gd = hGap(div.x, l);
+          if (dy < -42 || dy > 86 || gd > 135) continue;
           const sc = abs(dy) + gd * 0.4;
           if (sc < bestScore) { bestScore = sc; entry = l; }
         }
@@ -288,11 +299,7 @@
       }
     }
 
-    // 3) On bottom floor beside composer -> Point 3 smart 3-tier composer ascent (regular hop / wall-kick / side-wall climb)
-    if (pet.ledge?.kind === 'floor') {
-      const stMod = (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
-      if (stMod?.stepFloorComposerAscent?.(pet, terrain, physics, stackMod, now, { recall: true })) return true;
-    }
+    if (pet.ledge?.kind === 'floor' && stMod()?.stepFloorComposerAscent?.(pet, terrain, physics, stackMod, now, { recall: true })) return true;
 
     const chatLines = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && (l.paneId || 'chat') === 'chat' && inVp(l, terrain.vpRect));
     if (comp.y - pet.y <= 95 && pet.x >= comp.x1 - 125 && pet.x <= comp.x2 + 125) {
@@ -305,7 +312,7 @@
       const l = chatLines[i], ds = l.y - pet.y;
       if (ds < 16 || ds > 104) continue;
       if (ds < anyBDy) { anyBDy = ds; anyB = l; }
-      const hg = pet.x < l.x1 ? l.x1 - pet.x : pet.x > l.x2 ? pet.x - l.x2 : 0;
+      const hg = hGap(pet.x, l);
       if (hg > 125) continue;
       const sc = abs(58 - ds) + hg * 0.45;
       if (sc < bestSc) { bestSc = sc; nextL = l; }
@@ -315,11 +322,9 @@
       physics.startJumpToLedge(pet, nextL, clamp(pet.x + clamp(tx - pet.x, -125, 125), lo, hi), now, { durationMs: 270, recall: true });
       pet.recallReactUntil = now + 335; return true;
     }
-    const walkTo = (x) => { pet.state = S.WALK_LEDGE; pet.walkTargetX = x; pet.mirror = x < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; };
     if (!pet.recallWallPlan && anyB && pet.ledge) {
       const { lo, hi } = physics.ledgeBoundsX(pet.ledge, pet.scale), te = clamp((anyB.x1 + anyB.x2) * 0.5, lo, hi);
-      const eg = te < anyB.x1 ? anyB.x1 - te : te > anyB.x2 ? te - anyB.x2 : 0;
-      if (eg <= 210 && abs(te - pet.x) >= 18) return walkTo(te);
+      if (hGap(te, anyB) <= 210 && abs(te - pet.x) >= 18) return walkTo(pet, te, now, S.WALK_LEDGE);
     }
     const cp = (terrain.panes || []).find((pn) => pn?.id === 'chat');
     const lw = cp?.rect ? cp.rect.left : 0, rw = cp?.rect ? cp.rect.right : (terrain.winW || 1200);
@@ -328,7 +333,7 @@
       const sw = { id: `recall-slide-${side}`, side, x: wx, y1: 40, y2: (terrain.winH || 900) - 4 }, jx = side === 'left' ? wx + 14 : wx - 14;
       if (nd > 125 && pet.ledge) {
         const { lo, hi } = physics.ledgeBoundsX(pet.ledge, pet.scale), ex = side === 'left' ? lo : hi;
-        if (abs(jx - ex) <= 135 && abs(ex - pet.x) >= 16) { pet.recallWallPlan = { stage: 'slide_wall', side, wallX: wx, dir: 1 }; return walkTo(ex); }
+        if (abs(jx - ex) <= 135 && abs(ex - pet.x) >= 16) { pet.recallWallPlan = { stage: 'slide_wall', side, wallX: wx, dir: 1 }; return walkTo(pet, ex, now, S.WALK_LEDGE); }
       }
       if (abs(jx - pet.x) <= 135) {
         pet.recallWallPlan = { stage: 'slide_wall', side, wallX: wx, dir: 1 };
@@ -393,5 +398,5 @@
     return sc[sc.length - 1];
   }
 
-  return { CAMP_TO_KIND, evalInPlaceHop, createHostEventBridge, planCozyRecallTargets, startActiveRecall, stepRecallHoming, handleRecoilBounce, measureLocalDensity, pickStrollTargetX, pickWeightedNearbyLedge };
+  return { ZERO_HOP, CAMP_TO_KIND, evalInPlaceHop, createHostEventBridge, planCozyRecallTargets, startActiveRecall, stepRecallHoming, handleRecoilBounce, measureLocalDensity, pickStrollTargetX, pickWeightedNearbyLedge };
 });

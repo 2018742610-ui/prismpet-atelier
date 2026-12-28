@@ -191,34 +191,47 @@
     return out;
   }
 
+  const EMPTY_CHAIN = Object.freeze({ ancestors: Object.freeze([]), nestedScrollEl: null, collapsed: false });
+  const NO_CLIP = Object.freeze({ clipPath: '', maskImage: '', footAlpha: 1, clippedOut: false, nearTopClip: false, nearBottomClip: false });
+  const DEAD_CLIP_FX = Object.freeze({ clipPath: 'inset(100% 0 0 0)', maskImage: '', footAlpha: 0, clippedOut: true, nearTopClip: true, nearBottomClip: false });
+
   /**
-   * Walks up from anchorEl to viewportEl collecting all nested clipping/scrolling/masking ancestors.
+   * O(V) tree-memoized ancestor clip-chain collector (calls getComputedStyle/getBoundingClientRect
+   * at most once per unique DOM node across an entire scan pass, propagating collapsed subtrees in O(1)).
    */
-  function collectClipAncestors(el, vp, w, cache) {
-    const p0 = el?.parentElement;
-    if (!el || !vp || !p0) return { ancestors: [], nestedScrollEl: null };
-    if (cache?.has(p0)) return cache.get(p0);
-    const a = [];
-    let ns = null, c = p0, d = 0;
-    const isC = (v) => v === 'auto' || v === 'scroll' || v === 'hidden' || v === 'clip';
-    while (c && c !== vp && c.tagName !== 'BODY' && d++ < 36) {
-      const cs = safeCs(c, w);
+  function collectClipAncestors(el, viewportEl, win, cache) {
+    const startParent = el?.parentElement;
+    if (!el || !viewportEl || !startParent) return EMPTY_CHAIN;
+    const sm = stMod(), isClip = sm.isClipOv;
+    const walk = (node, depth) => {
+      if (!node || node === viewportEl || node.tagName === 'BODY' || depth >= 36) return EMPTY_CHAIN;
+      if (cache?.has(node)) return cache.get(node);
+      const parentChain = walk(node.parentElement, depth + 1);
+      const cs = safeCs(node, win);
+      let result = parentChain;
       if (cs) {
-        const oy = cs.overflowY || '', ox = cs.overflowX || '', rsy = oy === 'auto' || oy === 'scroll', cls = String(c.className || '');
-        const mi = cs.maskImage || cs.webkitMaskImage || '', hm = Boolean(mi && mi !== 'none' && !cls.includes('shimmer'));
-        const op = Number(cs.opacity), ho = Number.isFinite(op) && op < 0.99, ib = cls.includes('bleed-contain'), hid = Boolean(stMod()?.isHidCs?.(cs));
-        const cr = safeRect(c), sh = Number(c.scrollHeight) || 0, ch = Number(c.clientHeight) || (cr ? cr.height : 0);
-        const cy = Boolean(ib || isC(oy)), cx = isC(ox), sy = Boolean(cy && (rsy || ib));
-        if (cy || cx || hm || ho || ib || hid) {
-          a.push({ el: c, clipsY: cy, clipsX: cx, scrollableY: sy, hasMask: hm, isBleedBox: ib });
-          if ((sy || ib) && cr && cr.height >= 48 && sh > ch + 4 && !ns) ns = c;
+        const overflowY = cs.overflowY || '', overflowX = cs.overflowX || '';
+        const isScrollY = overflowY === 'auto' || overflowY === 'scroll';
+        const className = String(node.className || '');
+        const maskImg = cs.maskImage || cs.webkitMaskImage || '';
+        const hasMask = Boolean(maskImg && maskImg !== 'none' && !className.includes('shimmer'));
+        const opacity = Number(cs.opacity), hasOpacity = Number.isFinite(opacity) && opacity < 0.99;
+        const isBleedBox = className.includes('bleed-contain');
+        const isHidden = Boolean(sm?.isHidCs?.(cs));
+        const clipsY = Boolean(isBleedBox || isClip(overflowY)), clipsX = isClip(overflowX);
+        const scrollableY = Boolean(clipsY && (isScrollY || isBleedBox));
+        if (clipsY || clipsX || hasMask || hasOpacity || isBleedBox || isHidden) {
+          const rect = safeRect(node);
+          const scrollH = Number(node.scrollHeight) || 0, clientH = Number(node.clientHeight) || (rect ? rect.height : 0);
+          const collapsed = Boolean(parentChain.collapsed || isHidden || (rect && ((clipsY && rect.height < 6) || (clipsX && rect.width < 6))));
+          const nestedScrollEl = (scrollableY || isBleedBox) && rect && rect.height >= 48 && scrollH > clientH + 4 ? node : parentChain.nestedScrollEl;
+          result = { ancestors: [{ el: node, clipsY, clipsX, scrollableY, hasMask, isBleedBox }, ...parentChain.ancestors], nestedScrollEl, collapsed };
         }
       }
-      c = c.parentElement;
-    }
-    const res = { ancestors: a, nestedScrollEl: ns };
-    if (cache) cache.set(p0, res);
-    return res;
+      if (cache) cache.set(node, result);
+      return result;
+    };
+    return walk(startParent, 0);
   }
 
   /**
@@ -242,46 +255,52 @@
     return out;
   }
 
-  function computeEffectiveClipInfo(l, t, w) {
-    const vp = l?.paneScrollRect || t?.vpRect;
-    if (!l || !l.inViewport || !vp) return null;
-    let L = vp.left, T = vp.top, R = vp.right, B = vp.bottom, fT = 14, fB = 16, aO = 1;
-    const dead = () => ({ left: L, top: T, right: R, bottom: T, fadeTopPx: 0, fadeBottomPx: 0, ancestorOpacity: 0, collapsed: true });
-    for (const a of (l.clipAncestors || [])) {
-      if (!a?.el || a.el.isConnected === false) continue;
-      const cs = safeCs(a.el, w), op = cs ? Number(cs.opacity) : 1;
-      if (stMod()?.isHidCs?.(cs)) return dead();
-      const r = safeRect(a.el);
-      if (!r) continue;
-      if ((a.clipsY && r.height < 6) || (a.clipsX && r.width < 6)) return dead();
-      if (r.width < 10 || r.height < 8) continue;
-      if (Number.isFinite(op) && op < 1) aO *= clamp(op, 0, 1);
-      const mi = cs ? (cs.maskImage || cs.webkitMaskImage || '') : '', sh = Number(a.el.scrollHeight) || 0, ch = Number(a.el.clientHeight) || r.height, st = Number(a.el.scrollTop) || 0, ovY = sh > ch + 4;
-      const pm = mi && mi !== 'none' ? parseVerticalMaskFade(mi, r.height) : null;
-      if (a.clipsY || a.scrollableY || a.isBleedBox) {
-        if ((pm?.fadeTopPx > 0 || (ovY && st > 1) || r.top > l.y + 2) && r.top > T) { T = r.top; fT = 0; }
-        if ((pm?.fadeBottomPx > 0 || (ovY && sh - ch - st > 2) || r.bottom < l.y - 2) && r.bottom < B) { B = r.bottom; fB = 0; }
+  function computeEffectiveClipInfo(ledge, terrain, win) {
+    const vp = ledge?.paneScrollRect || terrain?.vpRect;
+    if (!ledge || !ledge.inViewport || !vp) return null;
+    let clipL = vp.left, clipT = vp.top, clipR = vp.right, clipB = vp.bottom;
+    let fadeTopPx = 14, fadeBottomPx = 16, ancestorOpacity = 1;
+    const collapsedBox = () => ({ left: clipL, top: clipT, right: clipR, bottom: clipT, fadeTopPx: 0, fadeBottomPx: 0, ancestorOpacity: 0, collapsed: true });
+    for (const anc of (ledge.clipAncestors || [])) {
+      if (!anc?.el || anc.el.isConnected === false) continue;
+      const cs = safeCs(anc.el, win), op = cs ? Number(cs.opacity) : 1;
+      if (stMod()?.isHidCs?.(cs)) return collapsedBox();
+      const rect = safeRect(anc.el);
+      if (!rect) continue;
+      if ((anc.clipsY && rect.height < 6) || (anc.clipsX && rect.width < 6)) return collapsedBox();
+      if (rect.width < 10 || rect.height < 8) continue;
+      if (Number.isFinite(op) && op < 1) ancestorOpacity *= clamp(op, 0, 1);
+      const maskImg = cs ? (cs.maskImage || cs.webkitMaskImage || '') : '';
+      const scrollH = Number(anc.el.scrollHeight) || 0, clientH = Number(anc.el.clientHeight) || rect.height, scrollTop = Number(anc.el.scrollTop) || 0;
+      const overflowsY = scrollH > clientH + 4;
+      const parsedMask = maskImg && maskImg !== 'none' ? parseVerticalMaskFade(maskImg, rect.height) : null;
+      if (anc.clipsY || anc.scrollableY || anc.isBleedBox) {
+        if ((parsedMask?.fadeTopPx > 0 || (overflowsY && scrollTop > 1) || rect.top > ledge.y + 2) && rect.top > clipT) { clipT = rect.top; fadeTopPx = 0; }
+        if ((parsedMask?.fadeBottomPx > 0 || (overflowsY && scrollH - clientH - scrollTop > 2) || rect.bottom < ledge.y - 2) && rect.bottom < clipB) { clipB = rect.bottom; fadeBottomPx = 0; }
       }
-      if (a.clipsX) { if (r.left > L) L = r.left; if (r.right < R) R = r.right; }
-      if (pm) { if (pm.fadeTopPx > 0 && abs(r.top - T) <= 4) fT = max(fT, pm.fadeTopPx); if (pm.fadeBottomPx > 0 && abs(r.bottom - B) <= 4) fB = max(fB, pm.fadeBottomPx); }
-      if ((a.scrollableY || a.isBleedBox) && ovY) {
-        if (st > 2 && abs(r.top - T) <= 4) fT = max(fT, round1(34 * min(1, st / 20)));
-        const rem = sh - ch - st;
-        if (rem > 2 && abs(r.bottom - B) <= 4) fB = max(fB, round1(44 * min(1, rem / 20)));
+      if (anc.clipsX) { if (rect.left > clipL) clipL = rect.left; if (rect.right < clipR) clipR = rect.right; }
+      if (parsedMask) {
+        if (parsedMask.fadeTopPx > 0 && abs(rect.top - clipT) <= 4) fadeTopPx = max(fadeTopPx, parsedMask.fadeTopPx);
+        if (parsedMask.fadeBottomPx > 0 && abs(rect.bottom - clipB) <= 4) fadeBottomPx = max(fadeBottomPx, parsedMask.fadeBottomPx);
+      }
+      if ((anc.scrollableY || anc.isBleedBox) && overflowsY) {
+        if (scrollTop > 2 && abs(rect.top - clipT) <= 4) fadeTopPx = max(fadeTopPx, round1(34 * min(1, scrollTop / 20)));
+        const remaining = scrollH - clientH - scrollTop;
+        if (remaining > 2 && abs(rect.bottom - clipB) <= 4) fadeBottomPx = max(fadeBottomPx, round1(44 * min(1, remaining / 20)));
       }
     }
-    if (l.anchorEl) {
-      const acs = safeCs(l.anchorEl, w);
-      if (stMod()?.isHidCs?.(acs)) return dead();
-      const ao = Number(acs?.opacity);
-      if (Number.isFinite(ao) && ao < 1) aO *= clamp(ao, 0, 1);
+    if (ledge.anchorEl) {
+      const ancCs = safeCs(ledge.anchorEl, win);
+      if (stMod()?.isHidCs?.(ancCs)) return collapsedBox();
+      const ancOp = Number(ancCs?.opacity);
+      if (Number.isFinite(ancOp) && ancOp < 1) ancestorOpacity *= clamp(ancOp, 0, 1);
     }
-    for (const o of (t.stickyOccluders || [])) {
-      if (!o || (o.el && l.anchorEl && o.el.contains?.(l.anchorEl)) || o.right <= l.x1 || o.left >= l.x2) continue;
-      if (o.bottom > T && o.bottom < B - 8) { T = o.bottom; fT = max(fT, 10); }
+    for (const occ of (terrain.stickyOccluders || [])) {
+      if (!occ || (occ.el && ledge.anchorEl && occ.el.contains?.(ledge.anchorEl)) || occ.right <= ledge.x1 || occ.left >= ledge.x2) continue;
+      if (occ.bottom > clipT && occ.bottom < clipB - 8) { clipT = occ.bottom; fadeTopPx = max(fadeTopPx, 10); }
     }
-    if (B <= T || R <= L || (Number.isFinite(l.x1) && Number.isFinite(l.x2) && (l.x2 <= L + 4 || l.x1 >= R - 4))) return dead();
-    return { left: round1(L), top: round1(T), right: round1(R), bottom: round1(B), fadeTopPx: round1(fT), fadeBottomPx: round1(fB), ancestorOpacity: round1(aO * 100) / 100, collapsed: false };
+    if (clipB <= clipT || clipR <= clipL || (Number.isFinite(ledge.x1) && Number.isFinite(ledge.x2) && (ledge.x2 <= clipL + 4 || ledge.x1 >= clipR - 4))) return collapsedBox();
+    return { left: round1(clipL), top: round1(clipT), right: round1(clipR), bottom: round1(clipB), fadeTopPx: round1(fadeTopPx), fadeBottomPx: round1(fadeBottomPx), ancestorOpacity: round1(ancestorOpacity * 100) / 100, collapsed: false };
   }
 
   /**
@@ -300,17 +319,18 @@
    * AND pixel-level vertical mask-image (smooth fade-gradient harmony like 图二).
    */
   function computePetClipAndFade(pet, clip, hopOffsetY = 0) {
-    if (!pet || !clip) return { clipPath: '', maskImage: '', footAlpha: 1, clippedOut: false, nearTopClip: false, nearBottomClip: false };
-    if (clip.collapsed) return { clipPath: 'inset(100% 0 0 0)', maskImage: '', footAlpha: 0, clippedOut: true, nearTopClip: true, nearBottomClip: false };
+    if (!pet || !clip) return NO_CLIP;
+    if (clip.collapsed) return DEAD_CLIP_FX;
     const sc = max(0.45, Number(pet.scale) || 1), fy = pet.y + hopOffsetY;
-    const sat = (ly) => sampleAlphaAtY(fy - (BASE_FOOT_Y - ly) * sc, clip);
     const ti = clamp(round1(BASE_FOOT_Y - (fy - clip.top) / sc), 0, CANVAS_H);
     const bi = clamp(round1(CANVAS_H - (BASE_FOOT_Y + (clip.bottom - fy) / sc)), 0, CANVAS_H);
-    const a = [30, 48, 64, 78, 84].map(sat);
-    const f = (v) => v.toFixed(2);
-    const maskImage = (a[0] < 0.99 || a[1] < 0.99 || a[2] < 0.99 || a[3] < 0.99)
-      ? `linear-gradient(to bottom, rgba(0,0,0,${f(a[0])}) 36%, rgba(0,0,0,${f(a[1])}) 57%, rgba(0,0,0,${f(a[2])}) 76%, rgba(0,0,0,${f(a[3])}) 93%, rgba(0,0,0,${f(a[4])}) 100%)` : '';
-    return { clipPath: (ti > 0.5 || bi > 0.5) ? `inset(${ti}px 0px ${bi}px 0px)` : '', maskImage, footAlpha: a[3], clippedOut: ti >= 76 || bi >= 40 || (a[1] <= 0.04 && a[3] <= 0.04), nearTopClip: fy <= clip.top + 16 * sc, nearBottomClip: fy >= clip.bottom + 6 };
+    const a0 = sampleAlphaAtY(fy - (BASE_FOOT_Y - 30) * sc, clip), a1 = sampleAlphaAtY(fy - (BASE_FOOT_Y - 48) * sc, clip);
+    const a2 = sampleAlphaAtY(fy - (BASE_FOOT_Y - 64) * sc, clip), a3 = sampleAlphaAtY(fy, clip), a4 = sampleAlphaAtY(fy + (CANVAS_H - BASE_FOOT_Y) * sc, clip);
+    const nearT = fy <= clip.top + 16 * sc, nearB = fy >= clip.bottom + 6;
+    if (ti <= 0.5 && bi <= 0.5 && a0 >= 0.99 && a1 >= 0.99 && a2 >= 0.99 && a3 >= 0.99 && !nearT && !nearB) return NO_CLIP;
+    const maskImage = (a0 < 0.99 || a1 < 0.99 || a2 < 0.99 || a3 < 0.99)
+      ? `linear-gradient(to bottom, rgba(0,0,0,${a0.toFixed(2)}) 36%, rgba(0,0,0,${a1.toFixed(2)}) 57%, rgba(0,0,0,${a2.toFixed(2)}) 76%, rgba(0,0,0,${a3.toFixed(2)}) 93%, rgba(0,0,0,${a4.toFixed(2)}) 100%)` : '';
+    return { clipPath: (ti > 0.5 || bi > 0.5) ? `inset(${ti}px 0px ${bi}px 0px)` : '', maskImage, footAlpha: a3, clippedOut: ti >= 76 || bi >= 40 || (a1 <= 0.04 && a3 <= 0.04), nearTopClip: nearT, nearBottomClip: nearB };
   }
 
   function applyPetClipVisuals(node, fx) {
@@ -330,12 +350,10 @@
     if (needC) { if (!pet.clipEvacAt) { pet.clipEvacAt = now; return false; } if (now - pet.clipEvacAt < 140) return false; }
     else { if (!pet.deepFadeAt) { pet.deepFadeAt = now; return false; } if (now - pet.deepFadeAt < 420) return false; }
     pet.clipEvacAt = pet.deepFadeAt = 0; pet.routeQueue = [];
-    const vp = terrain.vpRect, curP = pet.ledge?.paneId || pet.paneId || 'chat', maxDx = Number(physics.MAX_SINGLE_HOP_DX) || 135;
-    const hGap = (l) => (pet.x < l.x1 ? l.x1 - pet.x : pet.x > l.x2 ? pet.x - l.x2 : 0);
-    const cands = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && !l.nestedScrollEl && (l.paneId || 'chat') === curP && (!vp || curP !== 'chat' || (l.y >= vp.top + 48 && l.y <= vp.bottom - 28)) && abs(l.y - pet.y) <= 150 && hGap(l) <= maxDx);
-    const pComp = (terrain.composerBoxes || []).find((b) => b?.paneId === curP && b.ledge)?.ledge || (curP === 'chat' ? terrain.composerLedge : null);
-    const compOk = Boolean(pComp && hGap(pComp) <= maxDx);
-    const tgt = cands.length ? cands.reduce((b, c) => (abs(c.y - pet.y) < abs(b.y - pet.y) ? c : b), cands[0]) : (compOk ? pComp : null);
+    const vp = terrain.vpRect, curP = pet.ledge?.paneId || pet.paneId || 'chat', maxDx = Number(physics.MAX_SINGLE_HOP_DX) || 135, sm = stMod();
+    const cands = (terrain.textLedges || []).filter((l) => l && l !== pet.ledge && !l.nestedScrollEl && (l.paneId || 'chat') === curP && (!vp || curP !== 'chat' || (l.y >= vp.top + 48 && l.y <= vp.bottom - 28)) && abs(l.y - pet.y) <= 150 && sm.hGap(pet.x, l) <= maxDx);
+    const pComp = sm.paneComp(terrain, curP);
+    const tgt = cands.length ? cands.reduce((b, c) => (abs(c.y - pet.y) < abs(b.y - pet.y) ? c : b), cands[0]) : (pComp && sm.hGap(pet.x, pComp) <= maxDx ? pComp : null);
     const tx = tgt ? physics.pickRestX(tgt, pet.x, tgt.scale || 1, maxDx) : 0;
     if (tgt && abs(tx - pet.x) <= maxDx + 10) physics.startJumpToLedge(pet, tgt, tx, now, { durationMs: 320, onLandPose: needC ? 'wow' : 'idle', onLandSym: needC ? 'sweat' : null, onLandDur: needC ? 750 : 0 });
     else physics.startGentleFall(pet, now, { vx: 0, vy: 28, pose: 'balance', sym: 'sweat' });
@@ -345,8 +363,18 @@
   function createNestedScrollWatcher(onScroll) {
     const active = new Map();
     const sync = (pets) => {
+      let hasAny = false;
+      const list = pets || [];
+      for (let i = 0; i < list.length; i++) {
+        const el = list[i]?.ledge?.nestedScrollEl;
+        if (el && el.isConnected !== false && typeof el.addEventListener === 'function') { hasAny = true; break; }
+      }
+      if (!hasAny) {
+        if (active.size) { for (const [, fn] of active) fn(); active.clear(); }
+        return;
+      }
       const want = new Set();
-      for (const p of (pets || [])) { const el = p?.ledge?.nestedScrollEl; if (el && el.isConnected !== false && typeof el.addEventListener === 'function') want.add(el); }
+      for (let i = 0; i < list.length; i++) { const el = list[i]?.ledge?.nestedScrollEl; if (el && el.isConnected !== false && typeof el.addEventListener === 'function') want.add(el); }
       for (const [el, fn] of active) if (!want.has(el)) { fn(); active.delete(el); }
       for (const el of want) {
         if (active.has(el)) continue;
@@ -386,7 +414,7 @@
         continue;
       }
       if (p.state === S.JUMP_ARC || p.state === S.RECALL_COMPOSER || p.state === S.FALL_GLIDE || p.state === S.TOSS_BALLISTIC) continue;
-      Object.assign(p, { routeQueue: [], stackedOn: null, stackUntil: 0, imagePhoto: null, imageSwim: null, imagePeek: null, inImageFrameId: null, wantImageSwim: null, swimBubblesUntil: 0, photoFlashUntil: 0 });
+      p.routeQueue = []; p.stackedOn = null; p.stackUntil = 0; stMod()?.clearMediaFields?.(p);
       const sup = physics.findLiveSupportLedge?.(p, terrain, paneId);
       if (sup && sup.kind !== 'floor') {
         p.ledge = sup; p.paneId = sup.paneId || paneId; p.y = sup.y; p.x = physics.clampOnLedge(sup, p.x, sup.scale || p.scale); p.inViewport = Boolean(sup.inViewport);

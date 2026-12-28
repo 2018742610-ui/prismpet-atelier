@@ -120,7 +120,7 @@
       cv.className = 'ag-roam-canvas'; cv.width = CANVAS_W; cv.height = CANVAS_H; wrap.appendChild(cv);
       const hit = doc.createElement('div');
       hit.className = 'ag-roam-hit'; hit.setAttribute('role', 'button'); hit.setAttribute('tabindex', '-1'); hit.setAttribute('aria-label', pet.kind); wrap.appendChild(hit);
-      const node = { wrap, canvas: cv, ctx: typeof cv.getContext === 'function' ? cv.getContext('2d') : null, hit, inVpParent: false, lastKey: '' };
+      const node = { wrap, canvas: cv, ctx: typeof cv.getContext === 'function' ? cv.getContext('2d') : null, hit, inVpParent: false, _f: { wantVp: false, targetParent: null, hopFx: null, pop: null, clipFx: null }, lPose: '', lSym: null, lMir: false, lEye: 0, lTick: -1 };
 
     // Pointer drag, poke, pet (hold), right-click feed
     let downX = 0, downY = 0, lastX = 0, lastY = 0, lastT = 0, petHoldTimer = 0, petHoldFired = false, activePid = null;
@@ -442,7 +442,11 @@
       const dtSec = lastFrameAt ? (ts - lastFrameAt) / 1000 : 0.016;
       lastFrameAt = ts;
 
-      const anyMoving = pets.some((p) => (p.recalled && !p.recallSaluted) || p.state === S.JUMP_ARC || p.state === S.RECALL_COMPOSER || p.state === S.FALL_GLIDE || p.state === S.TOSS_BALLISTIC || p.state === S.SQUEEZE_DIVIDER || p.state === S.CLIMB_WALL || p.state === S.WEDGE_GAP);
+      let anyMoving = false;
+      for (let i = 0; i < pets.length; i++) {
+        const p = pets[i], st = p.state;
+        if ((p.recalled && !p.recallSaluted) || st === S.JUMP_ARC || st === S.RECALL_COMPOSER || st === S.FALL_GLIDE || st === S.TOSS_BALLISTIC || st === S.SQUEEZE_DIVIDER || st === S.CLIMB_WALL || st === S.WEDGE_GAP) { anyMoving = true; break; }
+      }
       const isActivelyScrolling = now - lastScrollActiveAt < 180, idleSc = !isActivelyScrolling;
       const checkAnchor = domDirty || isActivelyScrolling || now - lastAncAt >= 15;
       if (checkAnchor) lastAncAt = now;
@@ -496,7 +500,8 @@
         lastUiDrag = uiDragging;
         if (uiDragging) stageEl.setAttribute('data-ui-drag', '1'); else stageEl.removeAttribute('data-ui-drag');
       }
-      const framePlan = [];
+      const zHop = evM?.ZERO_HOP || { offsetY: 0, sqW: 0, sqH: 0 }, uPop = pnM?.UNIT_POP || { sx: 1, sy: 1, skew: 0 };
+      // Read phase: compute parenting, clip & animations into pre-allocated node._f (0 per-frame allocations)
       for (let i = 0; i < pets.length; i++) {
         const pet = pets[i], node = petNodes.get(pet.id);
         if (!node) continue;
@@ -504,9 +509,7 @@
         const pLayer = panePool?.getLayer?.(pPaneId) || (pPaneId === 'chat' && hasLegacyScrollHost && vp ? scrollLayerEl : null);
         const isRec = Boolean(pet.recalled && !pet.recallSaluted);
         const wantVp = Boolean(!uiDragging && !isRec && pet.inViewport && pLayer && pet.state !== S.DRAG && pet.state !== S.JUMP_ARC && pet.state !== S.FALL_GLIDE && pet.state !== S.TOSS_BALLISTIC && pet.state !== S.SQUEEZE_DIVIDER && pet.state !== S.WEDGE_GAP);
-        const targetParent = wantVp ? pLayer : stageEl;
-        const hopFx = evM?.evalInPlaceHop?.(pet, now) || { offsetY: 0, sqW: 0, sqH: 0 };
-        const pop = pnM?.evalJellyPop?.(pet, now) || { sx: 1, sy: 1, skew: 0 };
+        const hopFx = evM?.evalInPlaceHop?.(pet, now) || zHop;
         let clipFx = null;
         if (vcM && wantVp) {
           const clipLedge = pet.ledge || mdM?.resolveMediaClipLedge?.(pet, terrain);
@@ -519,13 +522,16 @@
             if (pet.ledge) vcM.maybeEvacuateClippedPet(pet, clipFx, terrain, phM, now);
           }
         }
-        framePlan.push({ pet, node, wantVp, targetParent, hopFx, pop, clipFx });
+        const f = node._f;
+        f.wantVp = wantVp; f.targetParent = wantVp ? pLayer : stageEl; f.hopFx = hopFx; f.pop = pnM?.evalJellyPop?.(pet, now) || uPop; f.clipFx = clipFx;
       }
-      for (let i = 0; i < framePlan.length; i++) {
-        const { pet, node, wantVp, targetParent, hopFx, pop, clipFx } = framePlan[i];
+      // Write phase: batch DOM/GPU style mutations with zero interleaved reads
+      for (let i = 0; i < pets.length; i++) {
+        const pet = pets[i], node = petNodes.get(pet.id);
+        if (!node) continue;
+        const { wantVp, targetParent, hopFx, pop, clipFx } = node._f;
         if (node.parentEl !== targetParent) {
-          node.parentEl = targetParent;
-          node.inVpParent = wantVp;
+          node.parentEl = targetParent; node.inVpParent = wantVp;
           if (wantVp) { skM?.syncPetScrollCoords?.(pet, terrain); node.wrap.setAttribute('data-in-vp', '1'); }
           else { skM?.screenFromScrollCoords?.(pet, terrain); node.wrap.removeAttribute('data-in-vp'); }
           targetParent.appendChild(node.wrap);
@@ -540,10 +546,10 @@
         if (node.lastTf !== tf) { node.lastTf = tf; node.wrap.style.transform = tf; }
         if (vcM) vcM.applyPetClipVisuals(node, clipFx);
         mdM?.applyPetMediaVisuals?.(pet, node, terrain, doc, now);
-        const animOverlay = Boolean(acM?.hasActiveOverlay?.(pet, now) || mdM?.hasActiveMediaOverlay?.(pet, now));
-        const frameKey = `${pet.pose}|${pet.sym || ''}|${pet.mirror ? 1 : 0}|${pet.eyeScan || 0}|${tickIdx}`;
-        if (frameKey !== node.lastKey || (animOverlay && ((pet.dizzyUntil || 0) > now || (pet.bubblePopUntil || 0) > now || mdM?.hasActiveMediaOverlay?.(pet, now)))) {
-          node.lastKey = frameKey;
+        const eye = pet.eyeScan || 0, mir = Boolean(pet.mirror);
+        const subTick = (pet.dizzyUntil || 0) > now || (pet.bubblePopUntil || 0) > now || Boolean(mdM?.hasActiveMediaOverlay?.(pet, now));
+        if (subTick || node.lTick !== tickIdx || node.lPose !== pet.pose || node.lSym !== pet.sym || node.lMir !== mir || node.lEye !== eye) {
+          node.lTick = tickIdx; node.lPose = pet.pose; node.lSym = pet.sym; node.lMir = mir; node.lEye = eye;
           drawPetCanvas(pet, node);
         }
       }

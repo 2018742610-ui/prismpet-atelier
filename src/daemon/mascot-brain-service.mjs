@@ -1,5 +1,6 @@
 // Ch30 Mascot Semantic Brain Daemon Service (pluggable Ollama native + OpenAI-compat MLX/LM Studio/Cloud)
 import { performance } from 'node:perf_hooks';
+import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import { isExplicitLoopbackHost, verifyOutboundUrlSafety } from '../security/net-guard.mjs';
 import { createLlmProfilesService } from './llm-profiles-service.mjs';
 
@@ -17,8 +18,15 @@ export const VALID_POSES = Object.freeze([
   'readAlong', 'write', 'slashPlan', 'slashLearnBook', 'slashLearnBulb',
   'nightSip', 'dragonFlame', 'whaleSpout', 'sleep', 'yawn', 'chatGreet',
   'salute', 'spinHop', 'wave', 'pet', 'loaf', 'groom',
+  'chaseDot', 'catStretch', 'peek', 'polish', 'eatFish', 'letter', 'eat', 'feedCoffee', 'feedDonut',
 ]);
 export const VALID_SYMS = Object.freeze(['heart', 'spark', 'bang', 'q', 'sweat', 'vein', 'note', 'tilde', 'z1', 'fireSpark0']);
+
+const VALID_MOOD_SET = new Set(VALID_MOODS);
+const VALID_SCENE_SET = new Set(VALID_SCENES);
+const VALID_MOVE_SET = new Set(VALID_MOVES);
+const VALID_POSE_SET = new Set(VALID_POSES);
+const VALID_SYM_SET = new Set(VALID_SYMS);
 
 export const BEHAVIOR_JSON_SCHEMA = Object.freeze({
   type: 'object',
@@ -51,8 +59,6 @@ const SYSTEM_PROMPT = [
   'Personalities: cat=empathy/curiosity/comfort, clawd=code/debug/errors, dragon=hype/celebration/drama, whale=chill/calm/late-night.',
   'Pick 1-2 pets (up to 3 only for big excitement or severe bugs), pick targetLineIndex matching the most relevant line, and output valid enum values.',
 ].join(' ');
-
-import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 
 const KV_SECRET_RE = /\b(api[_-]?key|secret|token|password)\s*[:=]\s*["']?([^\s"']{6,})["']?/gi;
 
@@ -97,8 +103,8 @@ export function extractJsonFromLlmText(rawText) {
 
 export function normalizeLlmPlan(raw, petKinds = ['clawd', 'cat'], lineCount = 0) {
   if (!raw || typeof raw !== 'object') return null;
-  const mood = VALID_MOODS.includes(raw.mood) ? raw.mood : 'neutral';
-  const scene = VALID_SCENES.includes(raw.scene) ? raw.scene : 'read_together';
+  const mood = VALID_MOOD_SET.has(raw.mood) ? raw.mood : 'neutral';
+  const scene = VALID_SCENE_SET.has(raw.scene) ? raw.scene : 'read_together';
   const rawInt = Number(raw.intensity);
   const intensity = Number.isFinite(rawInt) ? Math.max(0.1, Math.min(1, rawInt)) : 0.6;
   const maxIdx = Math.max(-1, lineCount - 1);
@@ -115,9 +121,9 @@ export function normalizeLlmPlan(raw, petKinds = ['clawd', 'cat'], lineCount = 0
     seen.add(pet);
     actors.push({
       pet,
-      move: VALID_MOVES.includes(item.move) ? item.move : 'hop_to_line',
-      pose: VALID_POSES.includes(item.pose) ? item.pose : 'readAlong',
-      sym: VALID_SYMS.includes(item.sym) ? item.sym : 'note',
+      move: VALID_MOVE_SET.has(item.move) ? item.move : 'hop_to_line',
+      pose: VALID_POSE_SET.has(item.pose) ? item.pose : 'readAlong',
+      sym: VALID_SYM_SET.has(item.sym) ? item.sym : 'note',
     });
   }
   if (!actors.length && allowedPets.size) {
@@ -144,16 +150,17 @@ function buildUserPrompt({ trigger, turns = [], lines = [], petKinds = [] }) {
   ].join('\n');
 }
 
-async function resolveTargetConfig(rawEndpoint, rawModel, configDir) {
+async function resolveTargetConfig(rawEndpoint, rawModel, configDir, getProfilesSvc = null) {
   const ep = String(rawEndpoint || DEFAULT_OLLAMA_ENDPOINT).trim();
-  const modelOverride = String(rawModel || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
+  const rawMod = String(rawModel || '').trim();
+  const modelOverride = rawMod || DEFAULT_MODEL;
 
   // Support referencing a saved Prism LLM profile via "profile:<id>" (keeps API keys strictly in llm-profiles.json)
   if (ep.toLowerCase().startsWith('profile:') && configDir) {
     const profileId = ep.slice('profile:'.length).trim();
     try {
-      const svc = createLlmProfilesService({ configDir });
-      const rawProfiles = svc.listProfilesRaw?.() || [];
+      const svc = typeof getProfilesSvc === 'function' ? getProfilesSvc() : createLlmProfilesService({ configDir });
+      const rawProfiles = svc?.listProfilesRaw?.() || [];
       const found = rawProfiles.find((p) => p && p.id === profileId && p.enabled !== false) || rawProfiles.find((p) => p && p.enabled !== false);
       if (found && found.baseUrl) {
         const det = detectProtocol(found.baseUrl);
@@ -161,7 +168,7 @@ async function resolveTargetConfig(rawEndpoint, rawModel, configDir) {
           ok: true,
           protocol: det.protocol,
           baseUrl: det.baseUrl,
-          model: modelOverride || found.defaultModel || found.model || DEFAULT_MODEL,
+          model: rawMod || found.defaultModel || found.model || DEFAULT_MODEL,
           apiKey: String(found.apiKey || ''),
           providerName: found.name || 'profile',
         };
@@ -197,13 +204,18 @@ async function resolveTargetConfig(rawEndpoint, rawModel, configDir) {
 export function createMascotBrainService({ configDir = '', fetchImpl = null } = {}) {
   const doFetch = typeof fetchImpl === 'function' ? fetchImpl : globalThis.fetch;
   let activeController = null;
+  let probeController = null;
+  let profilesSvc = null;
+  const getProfilesSvc = () => (profilesSvc || (configDir ? (profilesSvc = createLlmProfilesService({ configDir })) : null));
 
   async function probeModels({ endpoint = DEFAULT_OLLAMA_ENDPOINT } = {}) {
-    const target = await resolveTargetConfig(endpoint, DEFAULT_MODEL, configDir);
+    const target = await resolveTargetConfig(endpoint, '', configDir, getProfilesSvc);
     if (!target.ok) return { ok: false, error: target.error, models: [] };
     if (typeof doFetch !== 'function') return { ok: false, error: 'fetch_unavailable', models: [] };
 
+    if (probeController) { try { probeController.abort(); } catch {} }
     const ctrl = new AbortController();
+    probeController = ctrl;
     const timer = setTimeout(() => ctrl.abort(), 4500);
     try {
       const url = target.protocol === 'ollama'
@@ -222,6 +234,7 @@ export function createMascotBrainService({ configDir = '', fetchImpl = null } = 
       return { ok: false, error: err?.name === 'AbortError' ? 'timeout' : String(err?.message || err || 'probe_failed'), models: [], provider: target.providerName };
     } finally {
       clearTimeout(timer);
+      if (probeController === ctrl) probeController = null;
     }
   }
 
@@ -234,7 +247,7 @@ export function createMascotBrainService({ configDir = '', fetchImpl = null } = 
     model = DEFAULT_MODEL,
     timeoutMs = DEFAULT_TIMEOUT_MS,
   } = {}) {
-    const target = await resolveTargetConfig(endpoint, model, configDir);
+    const target = await resolveTargetConfig(endpoint, model, configDir, getProfilesSvc);
     if (!target.ok) return { ok: false, error: target.error };
     if (typeof doFetch !== 'function') return { ok: false, error: 'fetch_unavailable' };
 
@@ -334,10 +347,10 @@ export function createMascotBrainService({ configDir = '', fetchImpl = null } = 
   }
 
   function dispose() {
-    if (activeController) {
-      try { activeController.abort(); } catch {}
-      activeController = null;
+    for (const c of [activeController, probeController]) {
+      if (c) { try { c.abort(); } catch {} }
     }
+    activeController = probeController = null;
   }
 
   return { probeModels, analyze, testConnection, dispose };

@@ -28,7 +28,7 @@
     if (r.width < 72 && r.height < 72 && /avatar|icon|logo|emoji/.test(`${el.alt || ''} ${el.className || ''}`.toLowerCase())) return false;
     try {
       const cs = win?.getComputedStyle?.(el);
-      if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.08)) return false;
+      if (cs && (stMod()?.isHidCs?.(cs) || (cs.opacity !== '' && cs.opacity !== undefined && Number(cs.opacity) <= 0.08))) return false;
     } catch {}
     return true;
   }
@@ -66,7 +66,7 @@
       const sc = scopes[si], sr = sc.scrollRect;
       let els = [];
       try { els = Array.from(sc.rootEl.querySelectorAll?.('img, canvas') || []); } catch {}
-      const tmpT = { vpRect: sr, stickyOccluders: sc.paneId === 'chat' ? (stickyOccluders || []) : [] };
+      const tmpT = { vpRect: sr, stickyOccluders: sc.paneId === 'chat' ? (stickyOccluders || []) : [] }, ancCache = new Map();
       for (let i = 0; i < els.length && frames.length < MAX_FRAMES; i++) {
         const el = els[i];
         if (!el || seen.has(el)) continue;
@@ -79,7 +79,8 @@
         const x1 = r1(clamp(r.left + padX, sr ? sr.left + 4 : 4, (sr ? sr.right : 4000) - 20));
         const x2 = r1(clamp(r.right - padX, x1 + 24, (sr ? sr.right : 4000) - 4));
         const fid = `img-${sc.paneId}-${frames.length}`;
-        const clip = sc.scrollEl && viewClipMod?.collectClipAncestors ? viewClipMod.collectClipAncestors(el, sc.scrollEl, win) : { ancestors: [], nestedScrollEl: null };
+        const clip = sc.scrollEl && viewClipMod?.collectClipAncestors ? viewClipMod.collectClipAncestors(el, sc.scrollEl, win, ancCache) : { ancestors: [], nestedScrollEl: null };
+        if (clip.collapsed) continue;
         const topLedge = mkLedge(`${fid}-top`, 'imageTop', sc, el, r, x1, x2, r1(r.top), 0, r.width >= 160 ? 28 : 23, fid, clip);
         if (sc.scrollEl && viewClipMod?.computeEffectiveClipInfo) {
           const ci = viewClipMod.computeEffectiveClipInfo(topLedge, tmpT, win);
@@ -121,12 +122,14 @@
     return null;
   };
 
-  // Feature 3①: Cached tiny 16x16 offscreen canvas color/luma sampling (CORS-safe)
+  const DEFAULT_AMBIENT = Object.freeze({ r: 168, g: 196, b: 255, luma: 140, filter: 'drop-shadow(0 0 3px rgba(168,196,255,0.58))' });
+
+  // Feature 3①: Cached tiny 16x16 offscreen canvas color/luma sampling (CORS-safe, cell-cached for 0 hot-path alloc)
   function sampleImageAmbient(frame, rect, x, y, doc) {
     const el = frame.el;
     let grid = sampleCache?.get(el);
     if (!grid) {
-      grid = { ok: false, data: null };
+      grid = { ok: false, data: null, cells: null };
       try {
         const d = doc || el?.ownerDocument || (typeof document !== 'undefined' ? document : null);
         if (d?.createElement) {
@@ -135,28 +138,28 @@
           if (ctx) {
             ctx.clearRect(0, 0, 16, 16); ctx.drawImage(el, 0, 0, 16, 16);
             const id = ctx.getImageData(0, 0, 16, 16);
-            if (id?.data?.length >= 1024) grid = { ok: true, data: new Uint8ClampedArray(id.data) };
+            if (id?.data?.length >= 1024) grid = { ok: true, data: new Uint8ClampedArray(id.data), cells: new Array(256) };
           }
         }
       } catch {}
       if (sampleCache && el) sampleCache.set(el, grid);
     }
-    if (!grid.ok || !grid.data) return { r: 168, g: 196, b: 255, luma: 140, filter: 'drop-shadow(0 0 3px rgba(168,196,255,0.58))' };
+    if (!grid.ok || !grid.data) return DEFAULT_AMBIENT;
     const gx = floor(clamp((x - rect.left) / max(1, rect.width), 0, 0.999) * 16);
     const gy = floor(clamp((y - 14 - rect.top) / max(1, rect.height), 0, 0.999) * 16);
-    const k = (gy * 16 + gx) * 4, r = grid.data[k], g = grid.data[k + 1], b = grid.data[k + 2];
+    const cellIdx = gy * 16 + gx;
+    if (grid.cells[cellIdx]) return grid.cells[cellIdx];
+    const k = cellIdx * 4, r = grid.data[k], g = grid.data[k + 1], b = grid.data[k + 2];
     const luma = round(0.299 * r + 0.587 * g + 0.114 * b);
     const filter = luma < 85
       ? `drop-shadow(0 0 4px rgba(${min(255, r + 95)},${min(255, g + 95)},${min(255, b + 105)},0.75)) brightness(1.08)`
       : luma > 185
         ? `drop-shadow(0 1px 3px rgba(${max(0, r - 90)},${max(0, g - 90)},${max(0, b - 80)},0.52)) saturate(1.08)`
         : `drop-shadow(0 0 3px rgba(${r},${g},${b},0.68)) saturate(1.05)`;
-    return { r, g, b, luma, filter };
+    return (grid.cells[cellIdx] = { r, g, b, luma, filter });
   }
 
-  function clearPetImageState(p) {
-    if (p) Object.assign(p, { imagePhoto: null, imageSwim: null, imagePeek: null, inImageFrameId: null, wantImageSwim: null, imageEnteredAt: 0, swimBubblesUntil: 0, photoFlashUntil: 0 });
-  }
+  const clearPetImageState = (p) => stMod().clearMediaFields(p);
 
   function resolveMediaClipLedge(pet, t) {
     if (!pet || (!pet.imagePhoto && !pet.imageSwim)) return null;

@@ -1,22 +1,22 @@
 <div align="center">
 
-<img src="../assets/logo.svg" width="96" height="96" alt="PrismPet Atelier Logo" />
+<img src="../assets/logo.svg" width="96" height="96" alt="PrismPet for Obsidian Prism Logo" />
 
-# PrismPet Atelier · 棱镜像素桌宠工坊
+# PrismPet for Obsidian Prism
 
-**为 Google Antigravity 打造的全窗口四小只 AI 像素桌宠与光学界面社区衍生版**
+**基于 Obsidian Prism (`v1.1.0-beta.6`) 打造的 Google Antigravity 全窗口四小只 AI 像素桌宠与光学界面社区衍生版**
 
-[English](../README.md) | **简体中文 (当前)** | [桌宠互动与彩蛋操作指南](./prismpet/INTERACTION_GUIDE.md)
+[English](../README.md) | **简体中文 (当前)** | [桌宠互动与彩蛋操作指南](./prismpet/INTERACTION_GUIDE.md) | [纯桌宠独立版（`PrismPet`）](https://github.com/2018742610-ui/prismpet)
 
-四小只 AI 像素伙伴（Claude · Gemini · GPT · DeepSeek）· 全窗口三栏文字平台跳跃与实时重力引擎 · 果冻边界挤压与图片框互动 · 定制 Prism Dock 控制台 · 本地语义情绪大脑 · 完整 Obsidian Prism 光学界面底座
+四小只 AI 像素伙伴（Claude · Gemini · GPT · DeepSeek）· 全窗口三栏文字平台跳跃与 60–480Hz+ 实时重力引擎 · 果冻边界挤压与图片框互动 · 定制 Prism Dock 控制台 · 本地语义情绪大脑 · 完整 Obsidian Prism 光学界面底座
 
-[**互动操作指南**](./prismpet/INTERACTION_GUIDE.md) · [**下载发布 (Releases)**](https://github.com/2018742610-ui/prismpet-atelier/releases) · [**问题反馈 (Issues)**](https://github.com/2018742610-ui/prismpet-atelier/issues) · [**上游原版 Obsidian Prism**](https://github.com/RMvdesi/obsidian-prism) · [**更新日志 (CHANGELOG)**](../CHANGELOG.md)
+[**互动操作指南**](./prismpet/INTERACTION_GUIDE.md) · [**下载发布 (Releases)**](https://github.com/2018742610-ui/prismpet-for-obsidian-prism/releases) · [**问题反馈 (Issues)**](https://github.com/2018742610-ui/prismpet-for-obsidian-prism/issues) · [**纯桌宠独立版**](https://github.com/2018742610-ui/prismpet) · [**上游原版 Obsidian Prism**](https://github.com/RMvdesi/obsidian-prism) · [**更新日志 (CHANGELOG)**](../CHANGELOG.md)
 
 <p>
   <img src="https://img.shields.io/badge/Version-1.1.0--beta.6-0f172a?style=flat-square" alt="Version 1.1.0-beta.6" />
   <img src="https://img.shields.io/badge/Channel-Ch30%20mascotRoam-f59e0b?style=flat-square" alt="Channel Ch30 mascotRoam" />
-  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-1e293b?style=flat-square" alt="Platform macOS | Windows" />
-  <a href="https://github.com/2018742610-ui/prismpet-atelier/actions"><img src="https://img.shields.io/github/actions/workflow/status/2018742610-ui/prismpet-atelier/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-1e293b?style=flat-square" alt="Platform macOS | Windows | Linux" />
+  <a href="https://github.com/2018742610-ui/prismpet-for-obsidian-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/2018742610-ui/prismpet-for-obsidian-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
   <a href="../NOTICE"><img src="https://img.shields.io/badge/Attribution-Required%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Required" /></a>
 </p>
@@ -36,11 +36,13 @@
 >
 > 本项目基于 **[@RMvdesi](https://github.com/RMvdesi)** 开源的 **[Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)**（`v1.1.0-beta.6`）二次开发，继续遵循 **[GNU General Public License v3.0 (`GPL-3.0-only`)](../LICENSE)** 开源发布。
 > 所有上游版权、协议与第三方组件致谢均完整保留于 [`NOTICE`](../NOTICE) 与 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)。
-> **PrismPet Atelier 为独立社区衍生发行版，并非 Obsidian Prism 官方发布，亦与 RMvdesi 或 Google LLC 无任何隶属或官方背书关系。** *(Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.)* 安装前请先阅读文末完整 [**五维免责声明与安全边界说明**](#免责声明与安全边界说明)。
+> **PrismPet for Obsidian Prism 为独立社区衍生发行版，并非 Obsidian Prism 官方发布，亦与 RMvdesi 或 Google LLC 无任何隶属或官方背书关系。** *(Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.)* 安装前请先阅读文末完整 [**五维免责声明与安全边界说明**](#免责声明与安全边界说明)。
+>
+> **只想单纯养桌宠、不需要 Obsidian Prism 整套主题与侧边栏？** 推荐轻量独立版：[**PrismPet**](https://github.com/2018742610-ui/prismpet)。
 
 ---
 
-## PrismPet Atelier 专属亮点（`Ch30 mascotRoam`）
+## PrismPet for Obsidian Prism 专属亮点（`Ch30 mascotRoam`）
 
 在保留 Obsidian Prism 零修改 `app.asar` 无损架构与全部光学界面的基础上，将整个 Antigravity 窗口打造成四只像素 AI 伙伴的 2D 物理游乐场：
 
@@ -51,13 +53,13 @@
 - **主动排排坐召回与小蜡烛实心摆件**：输入框右侧小蜡烛拥有实心碰撞体积（桌宠会起跳跨过），点击小蜡烛或按 `Option + Shift + M`（macOS）/ `Alt + Shift + M`（Windows）即可让四小只自主跑跳归位或恢复全窗口漫游。
 - **重制的 Prism Dock 桌宠控制台与本地语义情绪大脑**：支持成员点选、一键摸头/投喂、活跃度切换（安静 / 均衡 / 活泼）、自定义快捷键、互动速查折叠栏，以及 Tier 1 本地零延迟情绪规则 + Tier 2 可选本地 Ollama 模型语义联动。完整玩法见 **[`docs/prismpet/INTERACTION_GUIDE.md`](./prismpet/INTERACTION_GUIDE.md)**。
 
-## 快速安装（macOS & Windows）
+## 快速安装（macOS · Windows · Linux）
 
 需要 **Node.js `>= 22.0.0`** 与 **Google Antigravity**（零 `app.asar` 修改，自动保留你现有的 `config.json` 配置）。
 
 ```bash
-git clone https://github.com/2018742610-ui/prismpet-atelier.git
-cd prismpet-atelier
+git clone https://github.com/2018742610-ui/prismpet-for-obsidian-prism.git
+cd prismpet-for-obsidian-prism
 npm run install:plugin
 ```
 

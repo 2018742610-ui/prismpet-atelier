@@ -10,6 +10,8 @@
   const { abs, atan2, cos, exp, hypot, max, min, PI, round, random, sin, sqrt } = Math;
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
   const BODY_HALF_PX = 14;
+  const stMod = () => (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
+  const ownsHab = (hr, l, r) => stMod().ownsHab(hr, l, r);
 
   function resolvePetScrollHost(pet, terrain) {
     const ledge = pet?.ledge;
@@ -43,9 +45,23 @@
     return { left: pn?.rect ? pn.rect.left : 0, right: pn?.rect ? pn.rect.right : (Number(terrain?.winW) || 1200) };
   }
 
+  const EMPTY_BOXES = Object.freeze([]);
   function getComposerBoxes(terrain) {
-    if (Array.isArray(terrain?.composerBoxes) && terrain.composerBoxes.length) return terrain.composerBoxes.filter((b) => b && b.rect);
-    return terrain?.composerRect ? [{ id: 'composer-roof', paneId: 'chat', isPrimary: true, rect: terrain.composerRect, ledge: terrain.composerLedge || null }] : [];
+    if (!terrain) return EMPTY_BOXES;
+    const raw = terrain.composerBoxes;
+    if (Array.isArray(raw) && raw.length) {
+      let allValid = true;
+      for (let i = 0; i < raw.length; i++) if (!raw[i]?.rect) { allValid = false; break; }
+      if (allValid) return raw;
+      if (terrain._vcbSrc === raw && terrain._vcbLen === raw.length) return terrain._vcb;
+      const out = [];
+      for (let i = 0; i < raw.length; i++) if (raw[i]?.rect) out.push(raw[i]);
+      terrain._vcbSrc = raw; terrain._vcbLen = raw.length; terrain._vcb = out;
+      return out;
+    }
+    if (!terrain.composerRect) return EMPTY_BOXES;
+    if (terrain._fbBox && terrain._fbBox[0].rect === terrain.composerRect && terrain._fbBox[0].ledge === (terrain.composerLedge || null)) return terrain._fbBox;
+    return (terrain._fbBox = [{ id: 'composer-roof', paneId: 'chat', isPrimary: true, rect: terrain.composerRect, ledge: terrain.composerLedge || null }]);
   }
 
   function segmentHitComposerFace(x0, y0, x1, y1, L, R, T, B, allowBottom) {
@@ -91,7 +107,7 @@
     const clearLock = () => Object.assign(pet, { dragLockSide: null, dragLockBoxId: null, dragPress: null, jellySx: 1, jellySy: 1, jellySkew: 0, jellyAngle: null, jellyN: 1, jellyT: 1, jellyLean: 0 });
     const clampHab = (res, box) => {
       const hr = terrain?.habitatRect, cr = box?.rect;
-      if (!hr || !res || (cr && (hr.right <= cr.left - 24 || hr.left >= cr.right + 24))) return res;
+      if (!hr || !res || (cr && !ownsHab(hr, cr.left, cr.right))) return res;
       const rPet = BODY_HALF_PX * sc, hRad = min(8, (hr.right - hr.left) * 0.45, (hr.bottom - hr.top) * 0.45);
       const hL = hr.left + hRad, hR = hr.right - hRad, hT = hr.top + hRad, hB = max(hT, cr ? cr.top : hr.bottom), hEff = hRad + rPet;
       const bx = res.x, by = res.y - rPet, qx = clamp(bx, hL, hR), qy = clamp(by, hT, hB), dx = bx - qx, dy = by - qy, hd = hypot(dx, dy);
@@ -254,7 +270,7 @@
     const comp = w.targetLedge || terrain?.composerLedge;
     if (comp && physics) {
       const { lo, hi } = physics.ledgeBoundsX(comp, pet.scale), tx = avoidHabitatX(w.side === 'left' ? min(hi, lo + 18) : max(lo, hi - 18), comp, terrain, pet.scale);
-      const hr = terrain?.habitatRect, ownsH = hr && hr.right > comp.x1 - 24 && hr.left < comp.x2 + 24;
+      const hr = terrain?.habitatRect, ownsH = ownsHab(hr, comp.x1, comp.x2);
       const ap = ownsH && w.side === 'right' ? max(38, round((comp.y - hr.top) + 22)) : 0;
       physics.startJumpToLedge(pet, comp, tx, now, { durationMs: 360, minApex: ap, onLandPose: 'happy', onLandSym: 'spark', onLandDur: 950 });
     } else if (physics) pet.state = physics.STATES.IDLE;
@@ -262,7 +278,7 @@
 
   function avoidHabitatX(x, ledge, terrain, scale) {
     const hr = terrain?.habitatRect;
-    if (!hr || !ledge || ledge.kind !== 'composer' || hr.right <= ledge.x1 - 24 || hr.left >= ledge.x2 + 24) return x;
+    if (!hr || !ledge || ledge.kind !== 'composer' || !ownsHab(hr, ledge.x1, ledge.x2)) return x;
     const pad = round(BODY_HALF_PX * clamp(Number(scale) || 1, 0.55, 1.15));
     const obsL = hr.left - pad, obsR = hr.right + pad;
     if (x <= obsL || x >= obsR) return x;
@@ -280,48 +296,61 @@
    * - Pets CANNOT stand on, overlap, or walk through it; walking into it triggers a clean hurdle jump OVER it!
    * - Jumping over it automatically raises arc apex above its top; falling/tossing onto it bounces off cleanly.
    */
-  function enforceHabitatObstacle(pet, t, phy, now, pX0, pY0) {
-    const hr = t?.habitatRect;
-    if (!pet || !hr || !phy) return false;
-    const S = phy.STATES;
+  function enforceHabitatObstacle(pet, terrain, physics, now, prevX0, prevY0) {
+    const habitatRect = terrain?.habitatRect;
+    if (!pet || !habitatRect || !physics) return false;
+    const S = physics.STATES;
     if (pet.state === S.DRAG || pet.state === 'WEDGE_GAP' || pet.state === 'SQUEEZE_DIVIDER') return false;
-    const sc = clamp(Number(pet.scale) || 1, 0.55, 1.15), pad = round(BODY_HALF_PX * sc), oL = hr.left - pad, oR = hr.right + pad, tn = now || Date.now();
+    const scale = clamp(Number(pet.scale) || 1, 0.55, 1.15);
+    const padPx = round(BODY_HALF_PX * scale), obsL = habitatRect.left - padPx, obsR = habitatRect.right + padPx;
+    const tNow = now || Date.now();
     if (pet.state === S.JUMP_ARC || pet.state === S.RECALL_COMPOSER) {
-      const j = pet.jump;
-      if (!j) return false;
-      if (j.targetLedge?.kind === 'composer') j.x1 = avoidHabitatX(j.x1, j.targetLedge, t, sc);
-      if (min(j.x0, j.x1) < hr.right + 6 && max(j.x0, j.x1) > hr.left - 6 && max(j.y0, j.y1) >= hr.top - 12) j.apex = max(j.apex || 18, round((min(j.y0, j.y1) - hr.top) + 22));
+      const jump = pet.jump;
+      if (!jump) return false;
+      if (jump.targetLedge?.kind === 'composer') jump.x1 = avoidHabitatX(jump.x1, jump.targetLedge, terrain, scale);
+      if (min(jump.x0, jump.x1) < habitatRect.right + 6 && max(jump.x0, jump.x1) > habitatRect.left - 6 && max(jump.y0, jump.y1) >= habitatRect.top - 12) {
+        jump.apex = max(jump.apex || 18, round((min(jump.y0, jump.y1) - habitatRect.top) + 22));
+      }
       return false;
     }
     if (pet.state === S.WALK_LEDGE && pet.ledge?.kind === 'composer') {
-      const pX = Number.isFinite(pX0) ? pX0 : pet.x;
-      if (!((pet.x > oL && pet.x < oR) || (min(pX, pet.x) <= oL && max(pX, pet.x) >= oR))) return false;
-      const d = (Number.isFinite(pet.walkTargetX) ? pet.walkTargetX : pet.x) >= pX ? 1 : -1, { lo, hi } = phy.ledgeBoundsX(pet.ledge, sc);
-      pet.x = d > 0 ? min(oL - 1, pX) : max(oR + 1, pX);
-      if (d > 0 ? (pet.walkTargetX > hr.right && oR + 5 <= hi) : (pet.walkTargetX < hr.left && oL - 5 >= lo)) {
-        const dest = d > 0 ? max(oR + 6, avoidHabitatX(pet.walkTargetX, pet.ledge, t, sc)) : min(oL - 6, avoidHabitatX(pet.walkTargetX, pet.ledge, t, sc));
-        phy.startJumpToLedge(pet, pet.ledge, dest, tn, { minApex: max(36, round((pet.ledge.y - hr.top) + 24)), durationMs: 360 });
-      } else Object.assign(pet, { state: S.IDLE, pose: 'idle', mirror: d > 0, stateChangedAt: tn });
+      const prevX = Number.isFinite(prevX0) ? prevX0 : pet.x;
+      if (!((pet.x > obsL && pet.x < obsR) || (min(prevX, pet.x) <= obsL && max(prevX, pet.x) >= obsR))) return false;
+      const dir = (Number.isFinite(pet.walkTargetX) ? pet.walkTargetX : pet.x) >= prevX ? 1 : -1;
+      const { lo, hi } = physics.ledgeBoundsX(pet.ledge, scale);
+      pet.x = dir > 0 ? min(obsL - 1, prevX) : max(obsR + 1, prevX);
+      if (dir > 0 ? (pet.walkTargetX > habitatRect.right && obsR + 5 <= hi) : (pet.walkTargetX < habitatRect.left && obsL - 5 >= lo)) {
+        const dest = dir > 0 ? max(obsR + 6, avoidHabitatX(pet.walkTargetX, pet.ledge, terrain, scale)) : min(obsL - 6, avoidHabitatX(pet.walkTargetX, pet.ledge, terrain, scale));
+        physics.startJumpToLedge(pet, pet.ledge, dest, tNow, { minApex: max(36, round((pet.ledge.y - habitatRect.top) + 24)), durationMs: 360 });
+      } else {
+        Object.assign(pet, { state: S.IDLE, pose: 'idle', mirror: dir > 0, stateChangedAt: tNow });
+      }
       return true;
     }
     if (pet.state === S.FALL_GLIDE || pet.state === S.TOSS_BALLISTIC) {
-      if (pet.x <= oL || pet.x >= oR || pet.y <= hr.top || (pet.y - pad * 2) >= hr.bottom) return false;
-      const c = getComposerBoxes(t).find((b) => hr.right > b.rect.left - 24 && hr.left < b.rect.right + 24)?.ledge || t.composerLedge;
-      const cL = c ? c.x1 + pad : 0, cH = c ? c.x2 - pad : (Number(t.winW) || 1200), pX = Number.isFinite(pX0) ? pX0 : pet.x;
-      const goL = oL - 6 >= cL && (oR + 6 > cH || pX <= (hr.left + hr.right) * 0.5), od = goL ? -1 : 1;
-      pet.x = goL ? oL - 2 : oR + 2;
-      if (Number.isFinite(pY0) && pY0 <= hr.top + 8) {
-        pet.y = min(pet.y, hr.top - 1); pet.state = S.TOSS_BALLISTIC; pet.vx = od * 95; pet.vy = -125;
-        pet.jellyPop = { startAt: tn, dur: 320, axis: 'h', dir: -1, strength: 0.9 };
-      } else {
-        pet.vx = od * clamp(abs(pet.vx) * 0.55, 80, 180); pet.vy = min(pet.vy, -85);
-        pet.jellyPop = { startAt: tn, dur: 320, axis: 'v', dir: od, strength: 0.95 };
+      if (pet.x <= obsL || pet.x >= obsR || pet.y <= habitatRect.top || (pet.y - padPx * 2) >= habitatRect.bottom) return false;
+      const boxes = getComposerBoxes(terrain);
+      let compLedge = terrain.composerLedge;
+      for (let i = 0; i < boxes.length; i++) {
+        if (ownsHab(habitatRect, boxes[i].rect.left, boxes[i].rect.right)) { compLedge = boxes[i].ledge || compLedge; break; }
       }
-      Object.assign(pet, { pose: 'wow', poseUntil: tn + 680, sym: 'bang', symUntil: tn + 700, stateChangedAt: tn });
+      const compLo = compLedge ? compLedge.x1 + padPx : 0, compHi = compLedge ? compLedge.x2 - padPx : (Number(terrain.winW) || 1200);
+      const prevX = Number.isFinite(prevX0) ? prevX0 : pet.x;
+      const goLeft = obsL - 6 >= compLo && (obsR + 6 > compHi || prevX <= (habitatRect.left + habitatRect.right) * 0.5);
+      const outDir = goLeft ? -1 : 1;
+      pet.x = goLeft ? obsL - 2 : obsR + 2;
+      if (Number.isFinite(prevY0) && prevY0 <= habitatRect.top + 8) {
+        pet.y = min(pet.y, habitatRect.top - 1); pet.state = S.TOSS_BALLISTIC; pet.vx = outDir * 95; pet.vy = -125;
+        pet.jellyPop = { startAt: tNow, dur: 320, axis: 'h', dir: -1, strength: 0.9 };
+      } else {
+        pet.vx = outDir * clamp(abs(pet.vx) * 0.55, 80, 180); pet.vy = min(pet.vy, -85);
+        pet.jellyPop = { startAt: tNow, dur: 320, axis: 'v', dir: outDir, strength: 0.95 };
+      }
+      Object.assign(pet, { pose: 'wow', poseUntil: tNow + 680, sym: 'bang', symUntil: tNow + 700, stateChangedAt: tNow });
       return true;
     }
-    if ((pet.state === S.IDLE || pet.state === S.SLEEP_ON_LINE) && pet.ledge?.kind === 'composer' && pet.x > oL && pet.x < oR) {
-      phy.startJumpToLedge(pet, pet.ledge, avoidHabitatX(pet.x, pet.ledge, t, sc), tn, { minApex: max(32, round((pet.ledge.y - hr.top) + 20)), durationMs: 300 });
+    if ((pet.state === S.IDLE || pet.state === S.SLEEP_ON_LINE) && pet.ledge?.kind === 'composer' && pet.x > obsL && pet.x < obsR) {
+      physics.startJumpToLedge(pet, pet.ledge, avoidHabitatX(pet.x, pet.ledge, terrain, scale), tNow, { minApex: max(32, round((pet.ledge.y - habitatRect.top) + 20)), durationMs: 300 });
       return true;
     }
     return false;
@@ -395,20 +424,31 @@
     }
   }
 
+  function seatRiderOnHolder(rider, holder) {
+    const headH = round(25 * clamp(holder.scale, 0.55, 1.15));
+    rider.ledge = holder.ledge;
+    rider.paneId = holder.paneId || holder.ledge?.paneId || 'chat';
+    rider.inViewport = holder.inViewport;
+    rider.targetScale = holder.targetScale;
+    rider.scale = holder.scale;
+    rider.x = holder.x;
+    rider.y = holder.y - headH;
+    if (holder.inViewport) { rider.scrollX = holder.scrollX; rider.scrollY = holder.scrollY - headH; }
+  }
+
   function resolvePetOverlapAndStacking(allPets, terrain, physics, now) {
     if (!Array.isArray(allPets) || allPets.length < 2 || !physics) return;
-    const S = physics.STATES, isStat = (p) => p && (p.state === S.IDLE || p.state === S.SLEEP_ON_LINE);
-    const seatOn = (r, h) => {
-      const headH = round(25 * clamp(h.scale, 0.55, 1.15));
-      Object.assign(r, { ledge: h.ledge, paneId: h.paneId || h.ledge?.paneId || 'chat', inViewport: h.inViewport, targetScale: h.targetScale, scale: h.scale, x: h.x, y: h.y - headH });
-      if (h.inViewport) { r.scrollX = h.scrollX; r.scrollY = h.scrollY - headH; }
-    };
-    for (const rider of allPets) {
+    const S = physics.STATES, len = allPets.length;
+    for (let i = 0; i < len; i++) {
+      const rider = allPets[i];
       if (!rider?.stackedOn) continue;
-      const holder = allPets.find((p) => p && p.id === rider.stackedOn);
-      if (!holder || !isStat(holder) || !isStat(rider) || holder.stackedOn) {
+      let holder = null;
+      for (let k = 0; k < len; k++) if (allPets[k]?.id === rider.stackedOn) { holder = allPets[k]; break; }
+      const holderStat = Boolean(holder && (holder.state === S.IDLE || holder.state === S.SLEEP_ON_LINE));
+      const riderStat = rider.state === S.IDLE || rider.state === S.SLEEP_ON_LINE;
+      if (!holderStat || !riderStat || holder.stackedOn) {
         rider.stackedOn = null; rider.stackUntil = 0;
-        if (holder?.ledge && isStat(holder) && rider.state !== S.DRAG && rider.state !== S.JUMP_ARC) {
+        if (holder?.ledge && holderStat && rider.state !== S.DRAG && rider.state !== S.JUMP_ARC) {
           rider.ledge = holder.ledge; rider.inViewport = Boolean(holder.ledge.inViewport); rider.y = holder.ledge.y; syncPetScrollCoords(rider, terrain);
         } else if (rider.state !== S.DRAG && rider.state !== S.JUMP_ARC && rider.state !== S.FALL_GLIDE && rider.state !== S.TOSS_BALLISTIC) {
           physics.startGentleFall(rider, now, { vx: (random() - 0.5) * 50, vy: 22, pose: 'balance' });
@@ -421,31 +461,37 @@
         if (freeX !== null) { rider.stackedOn = null; rider.stackUntil = 0; physics.startJumpToLedge(rider, rider.ledge, freeX, now, { durationMs: 260 }); continue; }
         rider.stackUntil = now + 9000;
       }
-      seatOn(rider, holder);
+      seatRiderOnHolder(rider, holder);
     }
-    const hasRider = (id) => allPets.some((p) => p && p.stackedOn === id);
-    for (let i = 0; i < allPets.length; i++) {
+    for (let i = 0; i < len; i++) {
       const a = allPets[i];
-      if (!isStat(a) || a.stackedOn) continue;
-      for (let j = i + 1; j < allPets.length; j++) {
+      if (!a || (a.state !== S.IDLE && a.state !== S.SLEEP_ON_LINE) || a.stackedOn) continue;
+      for (let j = i + 1; j < len; j++) {
         const b = allPets[j];
-        if (!isStat(b) || b.stackedOn || abs(a.y - b.y) >= 18) continue;
+        if (!b || (b.state !== S.IDLE && b.state !== S.SLEEP_ON_LINE) || b.stackedOn || abs(a.y - b.y) >= 18) continue;
         const minSep = round(22 * (a.scale + b.scale));
         if (abs(a.x - b.x) >= minSep) continue;
         const ledge = b.ledge || a.ledge;
         let nudged = false;
         if (ledge) {
           const { lo, hi } = physics.ledgeBoundsX(ledge, b.scale), dir = b.x >= a.x ? 1 : -1;
-          const hr = terrain?.habitatRect, ownsH = ledge.kind === 'composer' && hr && hr.right > ledge.x1 - 24 && hr.left < ledge.x2 + 24;
-          for (const cx of [a.x + dir * (minSep + 4), a.x - dir * (minSep + 4)]) {
-            if (cx < lo || cx > hi || (ownsH && cx > hr.left - round(BODY_HALF_PX * b.scale) && cx < hr.right + round(BODY_HALF_PX * b.scale))) continue;
-            if (!allPets.some((o) => o !== b && isStat(o) && !o.stackedOn && abs(o.y - b.y) < 18 && abs(o.x - cx) < minSep)) {
-              b.x = cx; syncPetScrollCoords(b, terrain); nudged = true; break;
+          const hr = terrain?.habitatRect, ownsH = ledge.kind === 'composer' && ownsHab(hr, ledge.x1, ledge.x2);
+          const habPad = ownsH ? round(BODY_HALF_PX * b.scale) : 0;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const cx = a.x + (attempt === 0 ? dir : -dir) * (minSep + 4);
+            if (cx < lo || cx > hi || (ownsH && cx > hr.left - habPad && cx < hr.right + habPad)) continue;
+            let blocked = false;
+            for (let k = 0; k < len; k++) {
+              const o = allPets[k];
+              if (o && o !== b && (o.state === S.IDLE || o.state === S.SLEEP_ON_LINE) && !o.stackedOn && abs(o.y - b.y) < 18 && abs(o.x - cx) < minSep) { blocked = true; break; }
             }
+            if (!blocked) { b.x = cx; syncPetScrollCoords(b, terrain); nudged = true; break; }
           }
         }
         if (nudged) continue;
-        if (!hasRider(a.id) && !a.stackedOn) { b.stackedOn = a.id; b.stackUntil = now + round(9000 + random() * 8000); seatOn(b, a); b.sqW = 1; b.sqH = -1; b.sqUntil = now + 110; }
+        let aHasRider = false;
+        for (let k = 0; k < len; k++) if (allPets[k]?.stackedOn === a.id) { aHasRider = true; break; }
+        if (!aHasRider && !a.stackedOn) { b.stackedOn = a.id; b.stackUntil = now + round(9000 + random() * 8000); seatRiderOnHolder(b, a); b.sqW = 1; b.sqH = -1; b.sqUntil = now + 110; }
         else if (b.ledge?.kind !== 'composer') physics.startGentleFall(b, now, { vx: (random() - 0.5) * 60, vy: 18, pose: 'balance' });
       }
     }

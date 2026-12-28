@@ -7,6 +7,19 @@
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this, function () {
   'use strict';
 
+  const { abs, max, min, round: rnd } = Math;
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const r1 = (v) => rnd(v * 10) / 10;
+  const mod = (k) => (typeof window !== 'undefined' && window[k]) || globalThis[k];
+  const hGap = (x, l) => (x < l.x1 ? l.x1 - x : x > l.x2 ? x - l.x2 : 0);
+  const isClipOv = (v) => v === 'auto' || v === 'scroll' || v === 'hidden' || v === 'clip';
+  const inRect = (x, y, r, px = 0, py = px) => Boolean(r && x >= r.left - px && x <= r.right + px && y >= r.top - py && y <= r.bottom + py);
+  const ownsHab = (hr, x1, x2) => Boolean(hr && hr.right > x1 - 24 && hr.left < x2 + 24);
+  const paneCompBox = (t, pId) => (t?.composerBoxes || []).find((b) => b?.paneId === pId && b.ledge) || (pId === 'chat' && t?.composerLedge ? { paneId: 'chat', rect: t.composerRect, ledge: t.composerLedge } : null);
+  const paneComp = (t, pId) => paneCompBox(t, pId)?.ledge || null;
+  const setWalk = (pet, x, now, st = 'WALK_LEDGE') => { pet.state = st; pet.walkTargetX = x; pet.mirror = x < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; };
+  const clearMediaFields = (p) => { if (p) Object.assign(p, { imagePhoto: null, imageSwim: null, imagePeek: null, inImageFrameId: null, wantImageSwim: null, imageEnteredAt: 0, swimBubblesUntil: 0, photoFlashUntil: 0 }); };
+
   const STYLE_ID = 'ag-prism-mascot-roam-css';
   const COMP_CARD = '.surface-composer-card';
   const COMP_ALT = '.agy-composer,.surface-composer,[data-testid="agent-input-box"],[data-testid="side-question-tab-composer"],[data-testid="subagent-tab-composer"],[data-testid="aux-pane-floating-composer"],[data-testid="composer"]';
@@ -44,12 +57,25 @@
   function isElVisible(el, win, minW = 20, minH = 12) {
     if (!el || el.hidden || el.isConnected === false) return false;
     const r = safeRect(el);
-    if (!r || r.width < minW || r.height < minH) return false;
-    const cs = safeCs(el, win);
-    return !cs || (cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05);
+    return Boolean(r && r.width >= minW && r.height >= minH && !isHidCs(safeCs(el, win)));
   }
   function findVisibleSettingsModal(doc, win) {
     try { const el = doc?.querySelector?.(SEL.SETTINGS); return isElVisible(el, win, 260, 200) ? el : null; } catch { return null; }
+  }
+  function checkAncVis(el, stopEl, win, x1, x2, y) {
+    const cs = safeCs(el, win);
+    if (isHidCs(cs) || (cs?.color && !okColor(cs.color))) return false;
+    for (let p = el.parentElement, d = 0; p && p !== stopEl && p.tagName !== 'BODY' && d++ < 28; p = p.parentElement) {
+      if (p.hidden) return false;
+      const pcs = safeCs(p, win);
+      if (isHidCs(pcs)) return false;
+      const cY = isClipOv(pcs?.overflowY), cX = isClipOv(pcs?.overflowX);
+      if (cY || cX) {
+        const pr = safeRect(p);
+        if (pr && ((cY && (pr.height < 6 || y < pr.top - 2 || y > pr.bottom + 2)) || (cX && (pr.width < 6 || x2 <= pr.left + 4 || x1 >= pr.right - 4)))) return false;
+      }
+    }
+    return true;
   }
 
   const ROAM_CSS = [
@@ -197,18 +223,12 @@
     ctx.fillStyle = '#141413'; ctx.fillRect(38, 54, 4, 6); ctx.fillRect(54, 54, 4, 6);
   }
 
-  const { abs, max, min, round: rnd } = Math;
-  const cl = (v, a, b) => (v < a ? a : v > b ? b : v);
-  const walkTo = (pet, S, x, now) => { pet.state = S.WALK_LEDGE; pet.walkTargetX = x; pet.mirror = x < pet.x; pet.pose = 'walk'; pet.stateChangedAt = now; return true; };
-
-  const boxForPane = (t, pId) => (t?.composerBoxes || []).find((b) => b?.paneId === pId && b.ledge) || (pId === 'chat' && t?.composerLedge ? { paneId: 'chat', rect: t.composerRect, ledge: t.composerLedge } : null);
-
   function stepFloorComposerAscent(pet, t, phy, sm, now, opts = {}) {
-    const rec = Boolean(opts.recall), box = opts.box || boxForPane(t, rec ? 'chat' : (pet?.paneId || 'chat')) || (t?.composerLedge ? { paneId: 'chat', rect: t.composerRect, ledge: t.composerLedge } : null);
+    const rec = Boolean(opts.recall), box = opts.box || paneCompBox(t, rec ? 'chat' : (pet?.paneId || 'chat')) || (t?.composerLedge ? { paneId: 'chat', rect: t.composerRect, ledge: t.composerLedge } : null);
     const c = box?.ledge;
     if (!pet || !c || !phy) return false;
     const S = phy.STATES, cr = box.rect, L = cr ? cr.left : c.x1, R = cr ? cr.right : c.x2, inL = pet.x < L, inR = pet.x > R;
-    const walk = (x) => walkTo(pet, S, x, now);
+    const walk = (x) => setWalk(pet, x, now, S.WALK_LEDGE);
     const safeX = (x) => (sm?.avoidHabitatX ? sm.avoidHabitatX(x, c, t, 1) : x);
     if (inL || inR) {
       const side = inL ? 'left' : 'right', H = max(0, pet.y - c.y);
@@ -218,10 +238,9 @@
       if (H > 175 || (useDivWall ? tries >= 2 : tries >= 1)) {
         const wX = useDivWall ? divX : (inL ? L - 2 : R + 2), wSide = useDivWall ? side : (inL ? 'right' : 'left'), attX = wSide === 'left' ? wX + 14 : wX - 14;
         if (rec && !pet.recallWallPlan) {
-          const am = (typeof window !== 'undefined' && window.__agPrismMascotRoamActs) || globalThis.__agPrismMascotRoamActs;
           pet.recallWallPlan = { stage: 'walk_wall', side, wallX: wX };
           pet.mirror = inL; pet.pose = 'gaze'; pet.poseUntil = now + 420; pet.sym = 'q'; pet.symUntil = now + 400;
-          am?.triggerIdeaBulb?.(pet, now, 1100); pet.sqW = -1; pet.sqH = 1; pet.sqUntil = now + 120; pet.recallReactUntil = now + 420;
+          mod('__agPrismMascotRoamActs')?.triggerIdeaBulb?.(pet, now, 1100); pet.sqW = -1; pet.sqH = 1; pet.sqUntil = now + 120; pet.recallReactUntil = now + 420;
           return true;
         }
         if (abs(pet.x - attX) > 16) { pet.sym = 'spark'; pet.symUntil = now + 700; return walk(attX); }
@@ -235,7 +254,7 @@
         if (inL && pet.x < L - 28) return walk(L - 18);
         if (inR && pet.x > R + 28) return walk(R + 18);
         pet.recallGapTries = tries + 1;
-        phy.startJumpToLedge(pet, c, safeX(cl(pet.x, c.x1 + 22, c.x2 - 22)), now, { durationMs: 300, minApex: 34, recall: rec });
+        phy.startJumpToLedge(pet, c, safeX(clamp(pet.x, c.x1 + 22, c.x2 - 22)), now, { durationMs: 300, minApex: 34, recall: rec });
         pet.recallReactUntil = now + 380;
         return true;
       }
@@ -256,7 +275,7 @@
       return true;
     }
     pet.crossPlan = null;
-    phy.startJumpToLedge(pet, c, safeX(cl(pet.x, c.x1 + 22, c.x2 - 22)), now, { durationMs: 300, minApex: 34, recall: rec });
+    phy.startJumpToLedge(pet, c, safeX(clamp(pet.x, c.x1 + 22, c.x2 - 22)), now, { durationMs: 300, minApex: 34, recall: rec });
     if (rec) pet.recallReactUntil = now + 380;
     return true;
   }
@@ -267,18 +286,18 @@
     const S = phy.STATES;
     if (now > pl.until || pet.state === S.DRAG) { pet.crossPlan = null; return false; }
     if (pet.state !== S.IDLE) return false;
-    const walk = (x) => walkTo(pet, S, x, now);
+    const walk = (x) => setWalk(pet, x, now, S.WALK_LEDGE);
     const cp = pet.ledge?.kind === 'floor' ? pm.paneIdAtX(t.panes, pet.x) : (pet.ledge?.paneId || pet.paneId || pm.paneIdAtX(t.panes, pet.x));
     const div = (t.dividers || []).find((d) => d.id === pl.divId) || pm.findDividerBetween?.(t.dividers, cp, pl.targetPane);
     if (!div && cp !== pl.targetPane) { pet.crossPlan = null; return false; }
     if (cp === pl.targetPane) {
       if (pet.ledge?.kind !== 'floor') { pet.crossPlan = null; return false; }
-      const tBox = boxForPane(t, pl.targetPane);
+      const tBox = paneCompBox(t, pl.targetPane);
       if (tBox) return stepFloorComposerAscent(pet, t, phy, sm, now, { recall: false, box: tBox });
       const low = (t.textLedges || []).filter((l) => (l.paneId || 'chat') === pl.targetPane && pet.y - l.y >= 14 && pet.y - l.y <= 180).sort((a, b) => b.y - a.y);
       if (low.length) {
         const d = low[0], tx = phy.pickRestX(d, pet.x, d.scale || 1, 130);
-        if (abs(tx - pet.x) > 130) return walk(cl(tx, 20, (t.winW || 1200) - 20));
+        if (abs(tx - pet.x) > 130) return walk(clamp(tx, 20, (t.winW || 1200) - 20));
         pet.crossPlan = null;
         phy.startJumpToLedge(pet, d, tx, now, { durationMs: 360, chargeMs: 180, minApex: max(48, rnd((pet.y - d.y) * 0.65)) });
         return true;
@@ -301,7 +320,7 @@
       const { lo, hi } = phy.ledgeBoundsX(pet.ledge, pet.scale), ex = dir > 0 ? hi : lo;
       if (abs(ex - pet.x) > 16) return walk(ex);
       if (pet.ledge.kind === 'composer') {
-        const cr = boxForPane(t, pet.ledge.paneId || cp)?.rect || t.composerRect;
+        const cr = paneCompBox(t, pet.ledge.paneId || cp)?.rect || t.composerRect;
         if (cr) {
           const gap = dir < 0 ? (cr.left - div.x) : (div.x - cr.right);
           if (gap < 48) {
@@ -317,5 +336,5 @@
     return true;
   }
 
-  return { STYLE_ID, SEL, safeRect, safeCs, isElVisible, findVisibleSettingsModal, okColor, isHidCs, hasVisBox, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepFloorComposerAscent, stepCrossPanePlan };
+  return { STYLE_ID, SEL, clamp, r1, mod, hGap, isClipOv, inRect, ownsHab, paneCompBox, paneComp, setWalk, clearMediaFields, checkAncVis, safeRect, safeCs, isElVisible, findVisibleSettingsModal, okColor, isHidCs, hasVisBox, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepFloorComposerAscent, stepCrossPanePlan };
 });

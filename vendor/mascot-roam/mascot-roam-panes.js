@@ -150,7 +150,7 @@
       } catch {}
     }
 
-    const wk = doc.createTreeWalker(pane.el, 4), gs = [], igSel = paneIgnoreSel();
+    const wk = doc.createTreeWalker(pane.el, 4), gs = [], igSel = paneIgnoreSel(), ancCache = new Map();
     let sc = 0;
     for (let tn = wk.nextNode(); tn && sc < 220 && gs.length < maxC; tn = wk.nextNode()) {
       const raw = String(tn.nodeValue || '');
@@ -159,12 +159,15 @@
       if (!pe || (ig && ig !== pane.el)) continue;
       const pR = safeRect(pe), cs = pR ? safeCs(pe, win) : null;
       if (!pR || pR.width < 18 || pR.height < 8 || pR.bottom < pr.top + 8 || pR.top > pr.bottom - 14 || stMod()?.isHidCs?.(cs) || (cs?.color && stMod()?.okColor && !stMod().okColor(cs.color))) continue;
+      const inS = Boolean(scEl && scEl.contains?.(pe));
+      const peCd = vc ? vc.collectClipAncestors(pe, inS ? scEl : pane.el, win, ancCache) : null;
+      if (peCd?.collapsed) continue;
       sc++;
       try {
         rng.selectNodeContents(tn);
         const rs = typeof rng.getClientRects === 'function' ? Array.from(rng.getClientRects()) : [];
         const fs = cs ? parseFloat(cs.fontSize) : 13, lh = cs ? parseFloat(cs.lineHeight) : 0;
-        const fz = Number.isFinite(fs) && fs >= 8 && fs <= 72 ? round1(fs) : 13, inS = Boolean(scEl && scEl.contains?.(pe));
+        const fz = Number.isFinite(fs) && fs >= 8 && fs <= 72 ? round1(fs) : 13;
         const cTop = inS ? max(pr.top, sr.top) : pr.top, cBot = inS ? min(pr.bottom, sr.bottom) : pr.bottom;
         for (const r of rs) {
           if (!r || r.width < 22 || r.height < 8 || r.top < cTop + 8 || r.top > cBot - 14) continue;
@@ -175,16 +178,15 @@
             if (abs(g.y - r.top) <= 5 && rx1 <= g.x2 + 24 && rx2 >= g.x1 - 24) { mg = g; break; }
           }
           if (mg) { mg.x1 = min(mg.x1, rx1); mg.x2 = max(mg.x2, rx2); mg.y = min(mg.y, r.top); }
-          else gs.push({ x1: rx1, x2: rx2, y: r.top, fz, lh: round1(max(Number.isFinite(lh) && lh >= 10 ? lh : fz * 1.38, r.height)), pe, al: pR.left, at: pR.top, inS, snip: raw.replace(/\s+/g, ' ').trim().slice(0, 80) });
+          else gs.push({ x1: rx1, x2: rx2, y: r.top, fz, lh: round1(max(Number.isFinite(lh) && lh >= 10 ? lh : fz * 1.38, r.height)), pe, cd: peCd, al: pR.left, at: pR.top, inS, snip: raw.replace(/\s+/g, ' ').trim().slice(0, 80) });
         }
       } catch {}
     }
 
-    const ancCache = new Map();
     for (let i = 0; i < gs.length && out.length < maxC; i++) {
       const g = gs[i];
       if (g.x2 - g.x1 < 28 || out.some((e) => abs(e.y - g.y) < 10 && abs(e.x1 - g.x1) < 30)) continue;
-      const cd = vc ? vc.collectClipAncestors(g.pe, g.inS ? scEl : pane.el, win, ancCache) : { ancestors: [], nestedScrollEl: null };
+      const cd = g.cd || { ancestors: [], nestedScrollEl: null };
       const l = {
         id: `${pane.id}-ln-${out.length}`, kind: pane.id === 'sidebar' ? 'sidebar' : 'textLine', role: 'ui', paneId: pane.id,
         inViewport: g.inS, paneScrollEl: g.inS ? scEl : null, paneScrollRect: g.inS ? sr : null,
@@ -292,6 +294,7 @@
       for (let i = 0; i < els.length && out.length < 140; i++) {
         const el = els[i];
         if (!el || el.hidden || el.closest?.('.ag-roam-stage, .ag-roam-scroll-layer')) continue;
+        if (stMod()?.isHidCs?.(safeCs(el, win))) continue;
         const r = safeRect(el);
         if (!r || r.width < 80 || r.height < 26 || r.bottom < 0 || r.top > winH) continue;
         const l = round1(r.left), t = round1(r.top), rr = round1(r.right), b = round1(r.bottom);
@@ -308,8 +311,17 @@
    */
   function evalUniversalBoundaryJelly(pet, prevX, prevY, boundaries, now) {
     if (!pet || pet.state === 'SQUEEZE_DIVIDER' || pet.state === 'WEDGE_GAP' || (pet.jump && !pet.jump.launched)) return false;
-    if (!Array.isArray(boundaries) || !boundaries.length) { pet.jellySx = pet.jellySy = 1; pet.jellySkew = 0; return false; }
-    const mdx = pet.x - prevX, mdy = pet.y - prevY, isDrag = pet.state === 'DRAG', movingH = abs(mdx) > 0.25 || isDrag, movingV = abs(mdy) > 0.35 || isDrag;
+    if (!Array.isArray(boundaries) || !boundaries.length) {
+      if (pet.jellySx !== 1 || pet.jellySy !== 1 || pet.jellySkew !== 0) { pet.jellySx = pet.jellySy = 1; pet.jellySkew = 0; }
+      return false;
+    }
+    const mdx = pet.x - prevX, mdy = pet.y - prevY, isDrag = pet.state === 'DRAG';
+    // Stationary fast-path: skip scanning up to 140 boundaries on idle frames at 280Hz-480Hz
+    if (!isDrag && mdx === 0 && mdy === 0) {
+      if (pet.jellySx !== 1 || pet.jellySy !== 1 || pet.jellySkew !== 0) { pet.jellySx = pet.jellySy = 1; pet.jellySkew = 0; }
+      return false;
+    }
+    const movingH = abs(mdx) > 0.25 || isDrag, movingV = abs(mdy) > 0.35 || isDrag;
     let crossed = false, nearVD = Infinity, nearVDir = 1, nearVStr = 1, nearHD = Infinity, nearHStr = 0.8;
     const hit = (b, axis, dir, str, cd) => {
       crossed = true; pet._bCd = { id: b.id, at: now };
@@ -349,11 +361,12 @@
     return evalUniversalBoundaryJelly(pet, prevX, pet ? pet.y : 0, bounds, now);
   }
 
+  const UNIT_POP = Object.freeze({ sx: 1, sy: 1, skew: 0 });
   function evalJellyPop(pet, now) {
     const p = pet?.jellyPop;
-    if (!p) return { sx: 1, sy: 1, skew: 0 };
+    if (!p) return UNIT_POP;
     const t = (now - p.startAt) / p.dur;
-    if (t >= 1 || t < 0) { pet.jellyPop = null; return { sx: 1, sy: 1, skew: 0 }; }
+    if (t >= 1 || t < 0) { pet.jellyPop = null; return UNIT_POP; }
     const str = Number.isFinite(p.strength) ? p.strength : 1, isH = p.axis === 'h', d = p.dir || 1;
     if (p.mode === 'recoil') {
       const r = (1 - t) * exp(-2 * t) * cos(t * PI * (Number.isFinite(p.cycles) ? p.cycles : 3.4)), s = r < 0 ? r * 1.22 : r;
@@ -451,8 +464,8 @@
     return { syncPanes, getLayer, isPaneScrolling, setFlag, dispose };
   }
 
-  const gapOf = (l, x) => (l.x1 > x ? l.x1 - x : l.x2 < x ? x - l.x2 : 0);
-  const paneComp = (t, pid) => (t?.composerBoxes || []).find((b) => b?.paneId === pid && b.ledge)?.ledge || (pid === 'chat' ? t?.composerLedge : null);
+  const gapOf = (l, x) => stMod().hGap(x, l);
+  const paneComp = (t, pid) => stMod().paneComp(t, pid);
   function measurePaneEdgeGap(t, div, pid) {
     let best = Infinity;
     for (const l of (t?.textLedges || [])) { if (l && (l.paneId || 'chat') === pid) best = min(best, gapOf(l, div.x)); }
@@ -467,8 +480,7 @@
     const adj = t.dividers.filter((d) => d.leftPane === curP || d.rightPane === curP);
     if (!adj.length || Math.random() >= (curP === 'chat' ? 0.34 : 0.50)) return false;
     for (const div of adj.slice().sort((a, b) => abs(a.x - pet.x) - abs(b.x - pet.x))) {
-      const sr = t.settingsRect;
-      if (sr && div.x >= sr.left - 18 && div.x <= sr.right + 18 && pet.y >= sr.top - 10 && pet.y <= sr.bottom + 10) continue;
+      if (stMod().inRect(div.x, pet.y, t.settingsRect, 18, 10)) continue;
       const cg = measurePaneEdgeGap(t, div, curP);
       if (abs(div.x - pet.x) > max(168, (Number.isFinite(cg) ? cg : 0) + 125)) continue;
       const oth = div.leftPane === curP ? div.rightPane : div.leftPane, og = measurePaneEdgeGap(t, div, oth);
@@ -487,5 +499,5 @@
     return false;
   }
 
-  return { detectPanesAndDividers, collectPaneTextLedges, collectBoundaries, findDividerBetween, paneIdAtX, startDividerSqueeze, stepDividerSqueeze, evalUniversalBoundaryJelly, evalDragDividerJelly, evalJellyPop, handlePaneLayoutChange, createPaneScrollLayerPool, tryCrossPaneSqueeze };
+  return { UNIT_POP, detectPanesAndDividers, collectPaneTextLedges, collectBoundaries, findDividerBetween, paneIdAtX, startDividerSqueeze, stepDividerSqueeze, evalUniversalBoundaryJelly, evalDragDividerJelly, evalJellyPop, handlePaneLayoutChange, createPaneScrollLayerPool, tryCrossPaneSqueeze };
 });
