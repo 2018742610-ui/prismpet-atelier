@@ -386,17 +386,29 @@
     return { sync, dispose() { for (const [, fn] of active) fn(); active.clear(); } };
   }
 
-  function handleConversationSwitch(pets, terrain, physics, now) {
+  function handleConversationSwitch(pets, terrain, physics, now, opts) {
     if (!Array.isArray(pets) || !pets.length || !physics || !terrain) return false;
-    const S = physics.STATES, cr = terrain.composerRect, comp = terrain.composerLedge;
-    const sm = (typeof window !== 'undefined' && window.__agPrismMascotRoamStack) || globalThis.__agPrismMascotRoamStack;
+    const S = physics.STATES, cr = terrain.composerRect, comp = terrain.composerLedge, st = stMod();
+    const sm = st?.mod?.('__agPrismMascotRoamStack'), resAnc = st?.mod?.('__agPrismMascotTerrain')?.resolveAnchorPosition;
+    const isSet = Boolean(terrain.inSettingsModal || opts?.prevSettings), cov = (x, y) => Boolean(st?.setCov?.(x, y, terrain));
+    const drop = (p) => { p.ledge = null; p.inViewport = false; if (physics.dropWithRiders) physics.dropWithRiders(p, pets, now); else physics.startGentleFall(p, now, { vx: 0, vy: 24, pose: 'balance' }); };
+    const syncSc = (p, l) => { const sh = l.paneScrollEl || terrain.viewportEl, sr = l.paneScrollRect || terrain.vpRect; if (p.inViewport && sh && sr) { p.scrollX = p.x - sr.left + (Number(sh.scrollLeft) || 0); p.scrollY = p.y - sr.top + (Number(sh.scrollTop) || 0); } };
     let popIdx = 0;
-    for (let i = 0; i < pets.length; i++) {
-      const p = pets[i];
-      if (!p || p.state === S.DRAG || p.state === 'WEDGE_GAP' || p.state === 'SQUEEZE_DIVIDER') continue;
+    for (const p of pets) {
+      if (!p || p.stackedOn || p.state === S.DRAG || p.state === 'WEDGE_GAP' || p.state === 'SQUEEZE_DIVIDER') continue;
       p.viewDocked = false;
       const paneId = p.ledge?.paneId || p.paneId || 'chat';
+      if (p.state === S.CLIMB_WALL) {
+        const lw = physics.liveWall?.(p.wall, p.y, terrain);
+        if (!lw) physics.startGentleFall(p, now, { vx: 0, vy: 28, pose: 'balance' }); else p.wall = lw;
+        continue;
+      }
+      if ((p.state === S.JUMP_ARC || p.state === S.RECALL_COMPOSER) && p.jump?.targetLedge?.inViewport && p.jump.targetLedge.anchorEl?.isConnected === false) { p.jump = null; p.routeQueue = []; drop(p); continue; }
+      if (p.state === S.JUMP_ARC || p.state === S.RECALL_COMPOSER || p.state === S.FALL_GLIDE || p.state === S.TOSS_BALLISTIC) continue;
+      if (isSet && (p.imagePhoto || p.imageSwim)) { if (cov(p.x, p.y)) { st?.clearMediaFields?.(p); drop(p); } continue; }
       if ((paneId === 'sidebar' || paneId === 'aux') && !terrain.inSettingsModal && (!terrain.panes?.length || terrain.panes.some((pn) => pn?.id === paneId))) continue;
+      const onSet = p.ledge?.paneId === 'settings' || p.ledge?.id === 'settings-roof';
+      if (cov(p.x, p.y) && !onSet && p.ledge?.kind !== 'floor') { p.routeQueue = []; st?.clearMediaFields?.(p); drop(p); continue; }
       if (p.ledge?.kind === 'composer') {
         const cMatch = (terrain.ledges || []).find((l) => l && l.kind === 'composer' && p.x >= l.x1 - 6 && p.x <= l.x2 + 6) || (comp && p.x >= comp.x1 - 6 && p.x <= comp.x2 + 6 ? comp : null);
         if (cMatch) { p.ledge = cMatch; p.x = physics.clampOnLedge(cMatch, p.x, p.scale); p.y = cMatch.y; continue; }
@@ -405,26 +417,29 @@
         const boxes = Array.isArray(terrain.composerBoxes) && terrain.composerBoxes.length ? terrain.composerBoxes : (comp && cr ? [{ rect: cr, ledge: comp }] : []);
         const hitB = boxes.find((b) => b?.rect && b.ledge && p.x >= b.rect.left - 14 && p.x <= b.rect.right + 14 && p.y > b.rect.top + 6);
         if (hitB && sm?.popPetOntoComposer?.(p, terrain, physics, now, 40 + popIdx++ * 55, hitB.ledge)) continue;
-        p.ledge = terrain.floorLedge;
-        continue;
+        p.ledge = terrain.floorLedge; continue;
       }
-      if ((p.state === S.JUMP_ARC || p.state === S.RECALL_COMPOSER) && p.jump?.targetLedge?.inViewport && p.jump.targetLedge.anchorEl?.isConnected === false) {
-        p.jump = null; p.routeQueue = []; p.ledge = null; p.inViewport = false;
-        physics.startGentleFall(p, now, { vx: 0, vy: 24, pose: 'balance' });
-        continue;
+      if (isSet && p.ledge?.kind === 'imageFloor') {
+        const fr = (terrain.imageFrames || []).find((f) => f && (f.id === p.ledge.imageFrameId || (p.ledge.anchorEl && f.el === p.ledge.anchorEl)));
+        if (fr?.floorLedge) { p.ledge = fr.floorLedge; p.y = fr.floorLedge.y; p.x = physics.clampOnLedge(fr.floorLedge, p.x, p.scale); syncSc(p, fr.floorLedge); continue; }
+        if (p.ledge.anchorEl && resAnc?.(p.ledge, true)?.connected) continue;
       }
-      if (p.state === S.JUMP_ARC || p.state === S.RECALL_COMPOSER || p.state === S.FALL_GLIDE || p.state === S.TOSS_BALLISTIC) continue;
-      p.routeQueue = []; p.stackedOn = null; p.stackUntil = 0; stMod()?.clearMediaFields?.(p);
+      p.routeQueue = []; if (!isSet) st?.clearMediaFields?.(p);
       const sup = physics.findLiveSupportLedge?.(p, terrain, paneId);
       if (sup && sup.kind !== 'floor') {
-        p.ledge = sup; p.paneId = sup.paneId || paneId; p.y = sup.y; p.x = physics.clampOnLedge(sup, p.x, sup.scale || p.scale); p.inViewport = Boolean(sup.inViewport);
-        const sh = sup.paneScrollEl || terrain.viewportEl, sr = sup.paneScrollRect || terrain.vpRect;
-        if (p.inViewport && sh && sr) { p.scrollX = p.x - sr.left + (Number(sh.scrollLeft) || 0); p.scrollY = p.y - sr.top + (Number(sh.scrollTop) || 0); }
-      } else {
-        p.ledge = null; p.inViewport = false;
-        if (physics.dropWithRiders) physics.dropWithRiders(p, pets, now);
-        else physics.startGentleFall(p, now, { vx: 0, vy: 24, pose: 'balance' });
+        p.ledge = sup; p.paneId = sup.paneId || paneId; p.y = sup.y; p.x = physics.clampOnLedge(sup, p.x, sup.scale || p.scale); p.inViewport = Boolean(sup.inViewport); syncSc(p, sup); continue;
       }
+      const res = isSet && p.ledge && !onSet && p.ledge.anchorEl && resAnc ? resAnc(p.ledge, true) : null;
+      if (res?.connected && res.x2 - res.x1 >= 18 && p.x >= res.x1 - 4 && p.x <= res.x2 + 4) { p.y = p.ledge.y = res.y; p.ledge.x1 = res.x1; p.ledge.x2 = res.x2; syncSc(p, p.ledge); continue; }
+      st?.clearMediaFields?.(p); drop(p);
+    }
+    for (const p of pets) {
+      if (!p || !p.stackedOn || p.state === S.DRAG) continue;
+      const h = pets.find((x) => x && x.id === p.stackedOn);
+      if (h && h.ledge && !h.stackedOn && (h.state === S.IDLE || h.state === S.SLEEP_ON_LINE) && ((isSet && !cov(p.x, p.y)) || (!isSet && (h.paneId === 'sidebar' || h.paneId === 'aux' || h.ledge.kind === 'composer')))) {
+        p.ledge = h.ledge; p.paneId = h.paneId; p.inViewport = h.inViewport; continue;
+      }
+      p.stackedOn = null; p.stackUntil = 0; p.routeQueue = []; st?.clearMediaFields?.(p); drop(p);
     }
     return true;
   }
@@ -450,7 +465,7 @@
       return { hidden: false, changed: true };
     }
     if (convChanged || (prevCtx && modeChanged)) {
-      handleConversationSwitch(pets, terrain, physics, now);
+      handleConversationSwitch(pets, terrain, physics, now, { prevSettings: Boolean(prevCtx?.inSettingsModal) });
       return { hidden: false, changed: true };
     }
     return { hidden: false, changed: false };

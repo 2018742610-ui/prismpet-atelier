@@ -19,12 +19,15 @@
   const stMod = () => (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
   const safeRect = (el) => stMod()?.safeRect?.(el) ?? null;
 
-  function isMediaEl(el, r, win) {
+  function isMediaEl(el, r, win, scopeEl) {
     if (!el || !r || r.width < MIN_IMG_W || r.height < MIN_IMG_H || el.hidden) return false;
     const tag = String(el.tagName || '').toLowerCase();
     if (tag === 'img' && (el.complete === false || (Number.isFinite(el.naturalWidth) && el.naturalWidth === 0))) return false;
     if (tag === 'canvas' && (r.width < 110 || r.height < 80)) return false;
-    try { if (el.closest?.(`${IGNORE_BASE},${stMod()?.SEL?.COMP || '.surface-composer-card,[data-testid="agent-input-box"]'}`)) return false; } catch {}
+    try {
+      const sel = `${IGNORE_BASE},${stMod()?.SEL?.COMP || '.surface-composer-card,[data-testid="agent-input-box"]'}`;
+      if (stMod()?.isIg ? stMod().isIg(el, scopeEl, sel) : el.closest?.(sel)) return false;
+    } catch {}
     if (r.width < 72 && r.height < 72 && /avatar|icon|logo|emoji/.test(`${el.alt || ''} ${el.className || ''}`.toLowerCase())) return false;
     try {
       const cs = win?.getComputedStyle?.(el);
@@ -71,7 +74,7 @@
         const el = els[i];
         if (!el || seen.has(el)) continue;
         const r = safeRect(el);
-        if (!isMediaEl(el, r, win)) continue;
+        if (!isMediaEl(el, r, win, sc.rootEl)) continue;
         if (sr && (r.bottom < sr.top + 10 || r.top > sr.bottom - 10)) continue;
         seen.add(el);
 
@@ -257,6 +260,7 @@
   function stepPetMedia(pet, dtSec, t, phy, cursor, now) {
     if (!pet || !t) return;
     if (pet.recalled || pet.state === 'DRAG') { if (pet.imagePhoto || pet.imageSwim || pet.imagePeek) clearPetImageState(pet); return; }
+    if ((pet.imagePhoto || pet.imageSwim) && stMod()?.setCov?.(pet.x, pet.y, t)) { clearPetImageState(pet); phy?.startGentleFall?.(pet, now, { vx: 0, vy: 24, pose: 'balance' }); return; }
     if (pet.wantImageSwim && pet.ledge?.kind === 'imageFloor' && pet.ledge.imageFrameId === pet.wantImageSwim && pet.state === 'IDLE') {
       const f = byId(t, pet.wantImageSwim); pet.wantImageSwim = null;
       if (f) { startSwim(pet, f, getLiveFrameRect(f), now); return; }

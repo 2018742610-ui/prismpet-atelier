@@ -14,6 +14,17 @@
   const hGap = (x, l) => (x < l.x1 ? l.x1 - x : x > l.x2 ? x - l.x2 : 0);
   const isClipOv = (v) => v === 'auto' || v === 'scroll' || v === 'hidden' || v === 'clip';
   const inRect = (x, y, r, px = 0, py = px) => Boolean(r && x >= r.left - px && x <= r.right + px && y >= r.top - py && y <= r.bottom + py);
+  const setRect = (t) => t?.settingsRect || (t?.panes || []).find((p) => p?.id === 'settings')?.rect || null;
+  const setCov = (x, y, t, px = 4, py = 6) => Boolean(t?.inSettingsModal && inRect(x, y, setRect(t), px, py));
+  const isIg = (el, sc, sel) => {
+    const ig = el?.closest?.(sel);
+    if (!ig || ig === sc) return false;
+    if (sc?.contains && !sc.contains(ig) && ig.getAttribute?.('aria-hidden') === 'true' && !ig.hidden) {
+      const ig2 = el.closest(sel.replace(/\[aria-hidden="true"\]/g, '[hidden]'));
+      return Boolean(ig2 && ig2 !== sc && (sc.contains(ig2) || ig2.hidden));
+    }
+    return true;
+  };
   const ownsHab = (hr, x1, x2) => Boolean(hr && hr.right > x1 - 24 && hr.left < x2 + 24);
   const paneCompBox = (t, pId) => (t?.composerBoxes || []).find((b) => b?.paneId === pId && b.ledge) || (pId === 'chat' && t?.composerLedge ? { paneId: 'chat', rect: t.composerRect, ledge: t.composerLedge } : null);
   const paneComp = (t, pId) => paneCompBox(t, pId)?.ledge || null;
@@ -336,5 +347,5 @@
     return true;
   }
 
-  return { STYLE_ID, SEL, clamp, r1, mod, hGap, isClipOv, inRect, ownsHab, paneCompBox, paneComp, setWalk, clearMediaFields, checkAncVis, safeRect, safeCs, isElVisible, findVisibleSettingsModal, okColor, isHidCs, hasVisBox, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepFloorComposerAscent, stepCrossPanePlan };
+  return { STYLE_ID, SEL, clamp, r1, mod, hGap, isClipOv, inRect, setRect, setCov, isIg, ownsHab, paneCompBox, paneComp, setWalk, clearMediaFields, checkAncVis, safeRect, safeCs, isElVisible, findVisibleSettingsModal, okColor, isHidCs, hasVisBox, ROAM_CSS, ensureRoamStyle, removeRoamStyle, formatShortcutLabel, syncHabitatToggleUi, bindHabitatToggle, createWorkspaceDragTracker, computeStagePopoverCutout, parseActiveMainKinds, matchShortcut, drawPetCanvas, stepFloorComposerAscent, stepCrossPanePlan };
 });

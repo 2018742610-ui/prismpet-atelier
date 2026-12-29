@@ -155,8 +155,8 @@
     for (let tn = wk.nextNode(); tn && sc < 220 && gs.length < maxC; tn = wk.nextNode()) {
       const raw = String(tn.nodeValue || '');
       if (raw.trim().length < 2) continue;
-      const pe = tn.parentElement || tn.parentNode, ig = pe?.closest?.(igSel);
-      if (!pe || (ig && ig !== pane.el)) continue;
+      const pe = tn.parentElement || tn.parentNode;
+      if (!pe || (stMod()?.isIg ? stMod().isIg(pe, pane.el, igSel) : Boolean(pe.closest?.(igSel) && pe.closest(igSel) !== pane.el))) continue;
       const pR = safeRect(pe), cs = pR ? safeCs(pe, win) : null;
       if (!pR || pR.width < 18 || pR.height < 8 || pR.bottom < pr.top + 8 || pR.top > pr.bottom - 14 || stMod()?.isHidCs?.(cs) || (cs?.color && stMod()?.okColor && !stMod().okColor(cs.color))) continue;
       const inS = Boolean(scEl && scEl.contains?.(pe));
@@ -400,21 +400,29 @@
     addSw(pBy.aux ? pBy.aux.rect.left : winW, nBy.aux ? nBy.aux.rect.left : winW);
     addSw(pBy.sidebar ? pBy.sidebar.rect.right : 0, nBy.sidebar ? nBy.sidebar.rect.right : 0);
     let adj = false;
-    const S = phy.STATES;
+    const S = phy.STATES, sm = stMod(), resAnc = sm?.mod?.('__agPrismMascotTerrain')?.resolveAnchorPosition;
     for (const p of pets) {
-      if (!p || p.state === S.DRAG || p.state === 'SQUEEZE_DIVIDER') continue;
+      if (!p || p.stackedOn || p.state === S.DRAG || p.state === 'SQUEEZE_DIVIDER' || p.state === 'WEDGE_GAP') continue;
       for (const sw of sws) {
         if (p.x >= min(sw.o, sw.n) - 10 && p.x <= max(sw.o, sw.n) + 10) {
           p.jellyPop = { startAt: now, dur: 400, axis: 'v', dir: sw.n < sw.o ? 1 : -1, strength: 1.05 };
           p.sym = 'spark'; p.symUntil = now + 720; p.pose = 'wow'; p.poseUntil = now + 680; adj = true; break;
         }
       }
-      const np = paneIdAtX(nextP, p.x);
+      if (p.imagePhoto || p.imageSwim) {
+        if (sm?.setCov?.(p.x, p.y, t)) { sm.clearMediaFields(p); phy.startGentleFall(p, now, { vx: 0, vy: 28, pose: 'balance' }); adj = true; }
+        continue;
+      }
+      if (p.state === S.CLIMB_WALL || p.state === S.FALL_GLIDE || p.state === S.TOSS_BALLISTIC || p.state === S.JUMP_ARC || p.state === S.RECALL_COMPOSER) continue;
+      const keepSet = Boolean(t.inSettingsModal && p.ledge?.paneId === 'settings'), np = keepSet ? 'settings' : paneIdAtX(nextP, p.x);
       p.paneId = np;
-      if (p.state === S.FALL_GLIDE || p.state === S.TOSS_BALLISTIC || p.state === S.JUMP_ARC) continue;
-      const live = phy.findLiveSupportLedge?.(p, t, np);
-      if (live) { if (p.ledge !== live) phy.landPetOnLedge(p, live, p.x, now, { terrain: t }); }
-      else { (phy.dropWithRiders ? phy.dropWithRiders(p, pets, now) : phy.startGentleFall(p, now, { vx: 0, vy: 28, pose: 'balance' })); adj = true; }
+      if (keepSet || p.ledge?.id === 'settings-roof' || p.ledge?.kind === 'floor' || !sm?.setCov?.(p.x, p.y, t)) {
+        const live = phy.findLiveSupportLedge?.(p, t, np);
+        if (live) { if (p.ledge !== live) phy.landPetOnLedge(p, live, p.x, now, { terrain: t }); continue; }
+        const res = p.ledge?.anchorEl && resAnc ? resAnc(p.ledge, true) : null;
+        if (res?.connected && res.x2 - res.x1 >= 18 && p.x >= res.x1 - 4 && p.x <= res.x2 + 4) { p.y = p.ledge.y = res.y; p.ledge.x1 = res.x1; p.ledge.x2 = res.x2; continue; }
+      }
+      (phy.dropWithRiders ? phy.dropWithRiders(p, pets, now) : phy.startGentleFall(p, now, { vx: 0, vy: 28, pose: 'balance' })); adj = true;
     }
     return adj;
   }

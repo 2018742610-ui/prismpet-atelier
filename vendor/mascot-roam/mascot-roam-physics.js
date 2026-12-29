@@ -279,7 +279,7 @@
   }
 
   const nearWall = (t, x, y, d = 26) => (t?.walls || []).find((w) => abs(x - w.x) <= d && y >= w.y1 && y <= w.y2) || null;
-  const wallOcc = (w, y, t) => Boolean(w && stMod().inRect(w.x, y, t?.settingsRect, 18, 10));
+  const wallOcc = (w, y, t) => Boolean(w && stMod().inRect(w.x, y, stMod().setRect(t), 18, 10));
   const liveWall = (w, y, t) => {
     if (!w || wallOcc(w, y, t)) return null;
     if (w.compClimb || !Array.isArray(t?.walls) || !t.walls.length) return w;
@@ -373,9 +373,10 @@
         if (live.anchorEl && typeof resAnc === 'function' && !resAnc(live, true)?.connected) { dropWithRiders(pet, pets, now); continue; }
         pet.ledge = live; pet.y = live.y; pet.inViewport = Boolean(live.inViewport); pet.x = cOnL(live, pet.x, pet.scale); syncScroll(pet, live, t); continue;
       }
-      if (pet.ledge?.inViewport && pet.ledge.anchorEl && typeof resAnc === 'function') {
-        const res = resAnc(pet.ledge, true), lVp = pet.ledge.paneScrollRect || t.vpRect;
-        if (res?.connected && res.x2 - res.x1 >= 18 && pet.x >= res.x1 - 4 && pet.x <= res.x2 + 4 && (!lVp || (res.y >= lVp.top - 10 && res.y <= lVp.bottom + 10))) {
+      if (pet.ledge?.anchorEl && typeof resAnc === 'function') {
+        const res = resAnc(pet.ledge, true), lVp = pet.ledge.inViewport ? (pet.ledge.paneScrollRect || t.vpRect) : null;
+        const occ = pet.ledge.paneId !== 'settings' && pet.ledge.id !== 'settings-roof' && stMod().setCov(pet.x, res?.y ?? pet.y, t);
+        if (!occ && res?.connected && res.x2 - res.x1 >= 18 && pet.x >= res.x1 - 4 && pet.x <= res.x2 + 4 && (!lVp || (res.y >= lVp.top - 10 && res.y <= lVp.bottom + 10))) {
           pet.y = pet.ledge.y = res.y; pet.ledge.x1 = res.x1; pet.ledge.x2 = res.x2; syncScroll(pet, pet.ledge, t); continue;
         }
       }
@@ -576,7 +577,7 @@
   }
 
   return {
-    STATES: S, ACTIVITY_PRESETS, MAX_SINGLE_HOP_DY: MAX_DY, MAX_SINGLE_HOP_DX: MAX_DX, ledgeBoundsX, clampOnLedge: cOnL,
+    STATES: S, ACTIVITY_PRESETS, MAX_SINGLE_HOP_DY: MAX_DY, MAX_SINGLE_HOP_DX: MAX_DX, ledgeBoundsX, clampOnLedge: cOnL, liveWall,
     createPetEntity, pickRestX, startJumpToLedge: jumpTo, finishComposerWallClimb, navigateToLedge, startWallClimb, startGentleFall: fall,
     landPetOnLedge: land, handleViewportScroll, dropWithRiders, findLiveSupportLedge, reconcilePetsWithTerrain, stepPet, releaseDrag,
   };

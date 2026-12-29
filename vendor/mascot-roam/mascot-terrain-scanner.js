@@ -123,7 +123,8 @@
         if (raw.trim().length < 2) continue;
         const pe = tn.parentElement || tn.parentNode;
         const btn = pe?.closest?.('button');
-        if (!pe || (btn && !btn.matches?.(ALLOWED_BTN_TEXT_SEL)) || pe.closest?.(IGNORE_ANCESTOR_SEL)) continue;
+        const igHit = stMod()?.isIg ? stMod().isIg(pe, vpEl, IGNORE_ANCESTOR_SEL) : Boolean(pe?.closest?.(IGNORE_ANCESTOR_SEL));
+        if (!pe || (btn && !btn.matches?.(ALLOWED_BTN_TEXT_SEL)) || igHit) continue;
         const pr = safeRect(pe), cs = pr && win?.getComputedStyle ? win.getComputedStyle(pe) : null;
         if (!pr || pr.width <= 2 || pr.height <= 2 || pr.bottom < vpR.top - 20 || pr.top > vpR.bottom + 20) continue;
         if (stMod()?.isHidCs?.(cs) || (cs?.color && !isVisColor(cs.color)) || (cs?.fontSize && parseFloat(cs.fontSize) < 6)) continue;
@@ -163,7 +164,7 @@
   }
 
   function clipSpanByRect(x1, x2, y, occR, side) {
-    if (!occR || occR.width < 40 || occR.height < 40 || occR.top > y + 6 || occR.bottom < y - 6) return { clipped: false, segs: x2 - x1 >= 20 ? [{ x1, x2, side: null }] : [] };
+    if (!occR || occR.width < 40 || occR.height < 40 || occR.top > y + 6 || occR.bottom < y - 6 || occR.right < x1 - 4 || occR.left > x2 + 4) return { clipped: false, segs: x2 - x1 >= 20 ? [{ x1, x2, side: null }] : [] };
     const lx2 = r1(min(x2, occR.left - 4)), rx1 = r1(max(x1, occR.right + 4)), segs = [];
     if ((!side || side === 'left') && lx2 - x1 >= 20) segs.push({ x1, x2: lx2, side: 'left' });
     if ((!side || side === 'right') && x2 - rx1 >= 20) segs.push({ x1: rx1, x2, side: 'right' });
@@ -290,11 +291,11 @@
     const finalText = [];
     for (const l of textLedges) {
       const mx = (l.x1 + l.x2) * 0.5;
-      if (composerBoxes.some((b) => { const br = b.rawRect || b.rect; return br && l.y >= br.top - 2 && l.y <= br.bottom + 2 && mx >= br.left - 2 && mx <= br.right + 2; })) continue;
+      if (l.paneId !== 'settings' && composerBoxes.some((b) => { const br = b.rawRect || b.rect; return br && l.y >= br.top - 2 && l.y <= br.bottom + 2 && mx >= br.left - 2 && mx <= br.right + 2; })) continue;
       if (setR && l.paneId !== 'settings') {
         const cl = clipSpanByRect(l.x1, l.x2, l.y, setR);
         if (cl.clipped) {
-          for (const seg of cl.segs) finalText.push({ ...l, id: `${l.id}-${seg.side}`, x1: seg.x1, x2: seg.x2, spanWidth: r1(seg.x2 - seg.x1), clipOccluderEl: settingsEl, clipSide: seg.side });
+          for (const seg of cl.segs) finalText.push({ ...l, id: `${l.id}-${seg.side}`, x1: seg.x1, x2: seg.x2, restZones: buildRestZones(seg.x1, seg.x2, l.kind), clipOccluderEl: settingsEl, clipSide: seg.side });
           continue;
         }
       }

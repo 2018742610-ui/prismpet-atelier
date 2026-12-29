@@ -2780,3 +2780,110 @@ test('Core algorithmic & zero-allocation upgrades: BFS pathfinding, O(V) clip-tr
   assert.equal(norm.actors[0].pose, 'chaseDot');
   assert.equal(norm.actors[1].pose, 'feedCoffee');
 });
+
+test('Settings modal only affects covered region: uncovered sidebar/right-clipped/stacked/climbing/media pets stay untouched', () => {
+  const now = 980000;
+  const setBox = { left: 260, top: 92, right: 1200, bottom: 827, width: 940, height: 735 };
+  const setEl = { isConnected: true, hidden: false, getBoundingClientRect: () => setBox };
+  const floorLedge = { id: 'window-floor', kind: 'floor', paneId: 'chat', inViewport: false, x1: 16, x2: 1454, y: 916, scale: 1 };
+
+  // 1) Right-side clipped textLine keeps unclipped spanWidth so resolveAnchorPosition stays connected on live frames!
+  const wideLineEl = { isConnected: true, hidden: false, textContent: 'Long wide response spanning across settings modal to right margin', getBoundingClientRect: () => ({ left: 180, top: 400, right: 1400, bottom: 422, width: 1220, height: 22 }) };
+  const rightSeg = {
+    id: 'ln-wide-right', kind: 'textLine', paneId: 'chat', inViewport: true,
+    x1: 1204, x2: 1400, y: 400, scale: 0.85, anchorEl: wideLineEl,
+    offsetXInAnchor: 0, offsetYInAnchor: 0, spanWidth: 1220,
+    clipOccluderEl: setEl, clipSide: 'right',
+    paneScrollRect: { left: 240, top: 40, right: 1440, bottom: 880, width: 1200, height: 840 },
+  };
+  const rPos = terrainMod.resolveAnchorPosition(rightSeg);
+  assert.equal(rPos.connected, true, 'right clipped text segment must remain connected in resolveAnchorPosition');
+  assert.equal(rPos.x1, 1204);
+  assert.equal(rPos.x2, 1400);
+
+  // 2) Full Settings modal open transition: ONLY covered pets fall; all uncovered pets keep exact state!
+  const sbAnchorEl = { isConnected: true, hidden: false, textContent: 'Uncovered sidebar item', getBoundingClientRect: () => ({ left: 24, top: 300, right: 200, bottom: 320, width: 176, height: 20 }) };
+  const sbLedgeMissingFromScan = { id: 'sb-extra-99', kind: 'sidebar', paneId: 'sidebar', inViewport: true, x1: 24, x2: 200, y: 300, scale: 0.78, anchorEl: sbAnchorEl, offsetXInAnchor: 0, offsetYInAnchor: 0, spanWidth: 176 };
+  const coveredChatLedge = { id: 'ln-cov', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 420, x2: 880, y: 420, scale: 0.85 };
+  const wallLeft = { id: 'wall-left', side: 'left', x: 0, y1: 44, y2: 898 };
+  const divWall = { id: 'wall-div-sb-chat', side: 'left', x: 278.5, y1: 0, y2: 920 };
+  const imgUncovEl = { isConnected: true, hidden: false, getBoundingClientRect: () => ({ left: 1230, top: 200, right: 1430, bottom: 360, width: 200, height: 160 }) };
+  const imgUncovFrame = { id: 'img-aux-0', el: imgUncovEl, paneId: 'aux', left: 1230, top: 200, right: 1430, bottom: 360, width: 200, height: 160, floorLedge: { id: 'img-aux-0-floor', kind: 'imageFloor', paneId: 'aux', inViewport: false, x1: 1242, x2: 1418, y: 358, scale: 0.86, anchorEl: imgUncovEl, imageFrameId: 'img-aux-0' } };
+
+  const setTerrain = {
+    winW: 1470, winH: 920, inSettingsModal: true, settingsRect: setBox,
+    vpRect: { left: 240, top: 40, right: 1440, bottom: 880, width: 1200, height: 840 },
+    panes: [
+      { id: 'sidebar', rect: { left: 0, top: 0, right: 240, bottom: 920 } },
+      { id: 'chat', rect: { left: 240, top: 0, right: 1470, bottom: 920 } },
+      { id: 'settings', rect: setBox },
+    ],
+    walls: [wallLeft, { id: 'wall-right', side: 'right', x: 1470, y1: 44, y2: 898 }, { id: 'wall-div-sb-chat-top', side: 'left', x: 278.5, y1: 0, y2: 82 }],
+    imageFrames: [imgUncovFrame],
+    ledges: [rightSeg, floorLedge],
+    textLedges: [rightSeg],
+    floorLedge,
+  };
+
+  const pSbHolder = physicsMod.createPetEntity('p-sb', 'clawd', 110, 300, { ledge: sbLedgeMissingFromScan, now });
+  pSbHolder.paneId = 'sidebar'; pSbHolder.inViewport = true;
+  const pSbRider = physicsMod.createPetEntity('p-rider', 'cat', 110, 275, { ledge: sbLedgeMissingFromScan, now });
+  pSbRider.paneId = 'sidebar'; pSbRider.inViewport = true; pSbRider.stackedOn = pSbHolder.id;
+  const pRightLine = physicsMod.createPetEntity('p-right', 'dragon', 1290, 400, { ledge: { id: 'ln-wide', kind: 'textLine', paneId: 'chat', inViewport: true, x1: 180, x2: 1400, y: 400, scale: 0.85, anchorEl: wideLineEl }, now });
+  pRightLine.inViewport = true;
+  const pWallUncov = physicsMod.createPetEntity('p-wall-l', 'whale', 14, 420, { now });
+  physicsMod.startWallClimb(pWallUncov, wallLeft, 420, now);
+  const pWallCov = physicsMod.createPetEntity('p-wall-cov', 'clawd', 292.5, 420, { now });
+  physicsMod.startWallClimb(pWallCov, divWall, 420, now);
+  const pSwimUncov = physicsMod.createPetEntity('p-swim-ok', 'whale', 1320, 290, { now });
+  pSwimUncov.imageSwim = { frameId: 'img-aux-0', anchorEl: imgUncovEl, offX: 90, baseOffY: 90, dir: 1, startAt: now, until: now + 9000 };
+  const pSwimCov = physicsMod.createPetEntity('p-swim-cov', 'whale', 600, 320, { now });
+  pSwimCov.imageSwim = { frameId: 'img-chat-0', offX: 90, baseOffY: 90, dir: 1, startAt: now, until: now + 9000 };
+  const pCovChat = physicsMod.createPetEntity('p-cov', 'cat', 600, 420, { ledge: coveredChatLedge, now });
+  const pCovRider = physicsMod.createPetEntity('p-cov-r', 'dragon', 600, 395, { ledge: coveredChatLedge, now });
+  pCovRider.stackedOn = pCovChat.id;
+
+  // Put riders BEFORE holders to ensure ordering never causes false drops
+  const allPets = [pSbRider, pCovRider, pSbHolder, pRightLine, pWallUncov, pWallCov, pSwimUncov, pSwimCov, pCovChat];
+  viewClipMod.handleConversationSwitch(allPets, setTerrain, physicsMod, now + 50, { prevSettings: false });
+
+  assert.equal(pSbHolder.state, physicsMod.STATES.IDLE, 'uncovered sidebar pet beyond scan cap stays grounded via anchorEl');
+  assert.equal(pSbRider.stackedOn, pSbHolder.id, 'uncovered stacked rider stays stacked when Settings opens');
+  assert.equal(pSbRider.state, physicsMod.STATES.IDLE);
+  assert.equal(pRightLine.state, physicsMod.STATES.IDLE, 'uncovered right-side text pet rebinds to rightSeg');
+  assert.equal(pRightLine.ledge, rightSeg);
+  assert.equal(pWallUncov.state, physicsMod.STATES.CLIMB_WALL, 'uncovered wall-left climber keeps climbing');
+  assert.equal(pWallCov.state, physicsMod.STATES.FALL_GLIDE, 'covered divider climber detaches and falls');
+  assert.ok(pSwimUncov.imageSwim, 'uncovered image swimmer keeps swimming undisturbed');
+  assert.equal(pSwimCov.imageSwim, null, 'covered image swimmer clears media state and falls');
+  assert.equal(pSwimCov.state, physicsMod.STATES.FALL_GLIDE);
+  assert.equal(pCovChat.state, physicsMod.STATES.FALL_GLIDE, 'covered chat pet falls cleanly');
+  assert.equal(pCovRider.state, physicsMod.STATES.FALL_GLIDE, 'rider on covered holder cascades into fall');
+
+  // Next live frame keeps rightSeg pet grounded!
+  physicsMod.stepPet(pRightLine, 0.016, setTerrain, terrainMod.resolveAnchorPosition, allPets, { now: now + 66, paused: true });
+  assert.equal(pRightLine.state, physicsMod.STATES.IDLE, 'right-clipped text pet stays grounded on subsequent live frames');
+
+  // 3) Layout shift while Settings is open (e.g., modal resize/tab switch) preserves uncovered & settings pets
+  const setTextLedge = { id: 'settings-ln-0', kind: 'textLine', paneId: 'settings', inViewport: false, x1: 320, x2: 680, y: 260, scale: 0.85 };
+  const pOnSet = physicsMod.createPetEntity('p-onset', 'clawd', 450, 260, { ledge: setTextLedge, now });
+  pOnSet.paneId = 'settings';
+  const setTerrain2 = { ...setTerrain, ledges: [rightSeg, setTextLedge, floorLedge], textLedges: [rightSeg, setTextLedge] };
+  panesMod.handlePaneLayoutChange(setTerrain.panes, setTerrain2.panes, [], [pSbRider, pSbHolder, pRightLine, pWallUncov, pSwimUncov, pOnSet], setTerrain2, physicsMod, now + 90);
+  assert.equal(pSbHolder.state, physicsMod.STATES.IDLE, 'handlePaneLayoutChange keeps uncovered sidebar pet');
+  assert.equal(pSbRider.stackedOn, pSbHolder.id, 'handlePaneLayoutChange preserves uncovered stacked rider');
+  assert.equal(pWallUncov.state, physicsMod.STATES.CLIMB_WALL, 'handlePaneLayoutChange preserves uncovered wall climber');
+  assert.ok(pSwimUncov.imageSwim, 'handlePaneLayoutChange preserves uncovered image swimmer');
+  assert.equal(pOnSet.paneId, 'settings', 'handlePaneLayoutChange does not clobber settings paneId');
+  assert.equal(pOnSet.state, physicsMod.STATES.IDLE, 'pet standing on Settings text stays grounded during Settings resize');
+
+  // 4) Outer modal aria-hidden="true" on #root does NOT ignore visible text inside workspace pane,
+  //    while inner decorative [aria-hidden="true"] IS still ignored!
+  const rootAriaHidden = { hidden: false, getAttribute: (a) => (a === 'aria-hidden' ? 'true' : null) };
+  const innerAriaHidden = { hidden: false, getAttribute: (a) => (a === 'aria-hidden' ? 'true' : null) };
+  const paneScope = { contains: (node) => node === innerAriaHidden };
+  const visibleLeaf = { closest: (sel) => (sel.includes('aria-hidden') ? rootAriaHidden : null) };
+  const decorLeaf = { closest: (sel) => (sel.includes('aria-hidden') ? innerAriaHidden : null) };
+  assert.equal(stylesMod.isIg(visibleLeaf, paneScope, '[aria-hidden="true"],[hidden],input'), false, 'outer #root[aria-hidden="true"] must not blank visible pane text');
+  assert.equal(stylesMod.isIg(decorLeaf, paneScope, '[aria-hidden="true"],[hidden],input'), true, 'inner [aria-hidden="true"] decorative node must still be ignored');
+});
