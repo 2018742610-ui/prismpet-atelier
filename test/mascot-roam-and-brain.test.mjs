@@ -2887,3 +2887,179 @@ test('Settings modal only affects covered region: uncovered sidebar/right-clippe
   assert.equal(stylesMod.isIg(visibleLeaf, paneScope, '[aria-hidden="true"],[hidden],input'), false, 'outer #root[aria-hidden="true"] must not blank visible pane text');
   assert.equal(stylesMod.isIg(decorLeaf, paneScope, '[aria-hidden="true"],[hidden],input'), true, 'inner [aria-hidden="true"] decorative node must still be ignored');
 });
+
+test('Recall from distant wall-left / wall-right / clipped wall never deadlocks at comp.y-12 or winH-46 and physically runs home', () => {
+  const now = 995000;
+  const winW = 1470, winH = 920;
+  const compRect = { left: 400, right: 1350, top: 804, bottom: 902, width: 950, height: 98, radius: 14 };
+  const compLedge = { id: 'composer-roof', kind: 'composer', paneId: 'chat', inViewport: false, x1: 412, x2: 1338, y: 803, scale: 1 };
+  const floorLedge = { id: 'window-floor', kind: 'floor', paneId: 'chat', inViewport: false, x1: 16, x2: winW - 16, y: winH - 4, scale: 1 };
+  const wallLeft = { id: 'wall-left', side: 'left', x: 0, y1: 44, y2: winH - 22 };
+  const div = { id: 'div-sb-chat', x: 260, y1: 0, y2: winH, leftPane: 'sidebar', rightPane: 'chat' };
+  const terrain = {
+    winW, winH,
+    panes: [
+      { id: 'sidebar', rect: { left: 0, top: 0, right: 260, bottom: winH } },
+      { id: 'chat', rect: { left: 260, top: 0, right: winW, bottom: winH } },
+    ],
+    dividers: [div],
+    composerRect: compRect,
+    composerLedge: compLedge,
+    composerBoxes: [{ id: 'composer-roof', paneId: 'chat', isPrimary: true, rect: compRect, ledge: compLedge }],
+    habitatRect: { left: 1296, top: 774, right: 1322, bottom: 804, width: 26, height: 30 },
+    floorLedge,
+    textLedges: [],
+    ledges: [compLedge, floorLedge],
+    walls: [wallLeft, { id: 'wall-right', side: 'right', x: winW, y1: 44, y2: winH - 22 }],
+  };
+
+  for (const startY of [480, 791, 850]) {
+    const whale = physicsMod.createPetEntity('roam-whale', 'whale', 14, startY, { now });
+    physicsMod.startWallClimb(whale, wallLeft, startY, now);
+    whale.paneId = 'sidebar';
+    eventsMod.startActiveRecall([whale], terrain, physicsMod, panesMod, stackMod, now + 50);
+
+    let detached = false, crossedDivider = false;
+    for (let i = 0; i < 700; i++) {
+      const tSim = now + 70 + i * 20;
+      const px = whale.x, py = whale.y;
+      physicsMod.stepPet(whale, 0.02, terrain, () => null, [whale], { now: tSim });
+      eventsMod.stepRecallHoming(whale, terrain, physicsMod, panesMod, stackMod, tSim);
+      stackMod.enforceComposerKeepOut(whale, terrain, physicsMod, tSim, px, py);
+      if (whale.state !== physicsMod.STATES.CLIMB_WALL && whale.x < 100) detached = true;
+      if (whale.state === 'SQUEEZE_DIVIDER') crossedDivider = true;
+      if (whale.recallSaluted) break;
+    }
+    assert.equal(detached, true, `whale starting at wall-left y=${startY} must detach cleanly at wall bottom`);
+    assert.equal(crossedDivider, true, `whale starting at wall-left y=${startY} must jelly-squeeze across sidebar/chat divider`);
+    assert.equal(whale.ledge?.kind, 'composer', `whale starting at wall-left y=${startY} must land on primary composer roof`);
+    assert.equal(whale.recallSaluted, true, `whale starting at wall-left y=${startY} must finish recall huddle & salute`);
+  }
+
+  // Clipped upper wall segment (e.g., Settings modal split wall with y2=420) also detaches at its actual bottom (y2-26)
+  const shortWall = { id: 'wall-div-sb-chat-top', side: 'left', x: 260, y1: 0, y2: 420 };
+  const shortTerrain = { ...terrain, walls: [shortWall] };
+  const crab = physicsMod.createPetEntity('roam-clawd', 'clawd', 274, 340, { now });
+  physicsMod.startWallClimb(crab, shortWall, 340, now);
+  crab.recalled = true; crab.recallTargetX = 1260; crab.recallSaluted = false;
+  for (let i = 0; i < 60; i++) {
+    const tSim = now + 20 + i * 20;
+    physicsMod.stepPet(crab, 0.02, shortTerrain, () => null, [crab], { now: tSim });
+    eventsMod.stepRecallHoming(crab, shortTerrain, physicsMod, panesMod, stackMod, tSim);
+    if (crab.state === physicsMod.STATES.FALL_GLIDE) break;
+  }
+  assert.equal(crab.state, physicsMod.STATES.FALL_GLIDE, 'recalled climber on a clipped short wall detaches cleanly at w.y2-26 instead of stalling');
+});
+
+test('Window edge squish/recoil on left/right/bottom + dynamic segmented top boundary (sidebar & aux bounded, full chat column open)', () => {
+  const now = 1010000;
+  const winW = 1470, winH = 920;
+  const floorLedge = { id: 'window-floor', kind: 'floor', paneId: 'chat', inViewport: false, x1: 16, x2: winW - 16, y: winH - 4, scale: 1 };
+  const makeT = (panes) => ({ winW, winH, panes, composerBoxes: [], composerRect: null, composerLedge: null, floorLedge, ledges: [floorLedge], textLedges: [], walls: [] });
+
+  const t3 = makeT([
+    { id: 'sidebar', rect: { left: 0, top: 0, right: 260, bottom: winH } },
+    { id: 'chat', rect: { left: 260, top: 0, right: 1020, bottom: winH } },
+    { id: 'aux', rect: { left: 1020, top: 0, right: winW, bottom: winH } },
+  ]);
+
+  // 1) Left / Right / Bottom window edges: drag squish + spring recoil (even without a composer & even on maximized screen at clientX=0/winW!)
+  const pL = physicsMod.createPetEntity('w-l', 'clawd', 60, 400, { now });
+  pL.state = physicsMod.STATES.DRAG;
+  const rL0 = stackMod.clampDragOutsideComposer(pL, 0, 400, t3, now + 5);
+  assert.equal(rL0.blocked, true); assert.equal(rL0.isWall, true); assert.equal(rL0.side, 'left'); assert.equal(rL0.x, 22);
+  assert.ok(pL.jellySx < 0.78 && pL.jellySy > 1.18 && pL.pose === 'wow', 'maximized left edge (clientX=0) visibly squishes without clipping face');
+  const rL = stackMod.clampDragOutsideComposer(pL, -24, 400, t3, now + 10);
+  assert.equal(rL.x, 22);
+  assert.equal(stackMod.releaseCompressedDrag(pL, t3, physicsMod, now + 20), true);
+  assert.equal(pL.state, physicsMod.STATES.TOSS_BALLISTIC);
+  assert.ok(pL.vx > 180 && pL.vy < -90 && pL.jellyPop?.mode === 'recoil', 'left edge release springs right & up with recoil');
+
+  const pR = physicsMod.createPetEntity('w-r', 'cat', 1420, 400, { now });
+  pR.state = physicsMod.STATES.DRAG;
+  const rR = stackMod.clampDragOutsideComposer(pR, winW, 400, t3, now + 30);
+  assert.equal(rR.blocked, true); assert.equal(rR.side, 'right'); assert.equal(rR.x, winW - 22);
+  assert.ok(pR.jellySx < 0.78 && pR.jellySy > 1.18 && pR.pose === 'wow', 'maximized right edge (clientX=winW) visibly squishes without clipping face');
+  assert.equal(stackMod.releaseCompressedDrag(pR, t3, physicsMod, now + 40), true);
+  assert.ok(pR.vx < -180 && pR.vy < -90 && pR.jellyPop?.mode === 'recoil', 'right edge release springs left & up');
+
+  const pB = physicsMod.createPetEntity('w-b', 'dragon', 640, 880, { now });
+  pB.state = physicsMod.STATES.DRAG;
+  const rB = stackMod.clampDragOutsideComposer(pB, 640, winH + 36, t3, now + 50);
+  assert.equal(rB.blocked, true); assert.equal(rB.side, 'bottom'); assert.equal(rB.y, winH - 4);
+  assert.ok(pB.jellySy < 0.75 && pB.jellySx > 1.18, 'bottom edge squishes flat horizontally');
+  assert.equal(stackMod.releaseCompressedDrag(pB, t3, physicsMod, now + 60), true);
+  assert.ok(pB.vy < -160 && pB.jellyPop?.mode === 'recoil' && pB.recoilBounces >= 2, 'bottom edge release springs upward with multi-bounce');
+
+  // Corner oblique squish (bottom-left corner -> 45° diagonal recoil!)
+  const pC = physicsMod.createPetEntity('w-c', 'whale', 40, 890, { now });
+  pC.state = physicsMod.STATES.DRAG;
+  const rC = stackMod.clampDragOutsideComposer(pC, -20, winH + 30, t3, now + 70);
+  assert.equal(rC.blocked, true); assert.ok(rC.nx > 0.5 && rC.ny < -0.5, 'bottom-left corner produces diagonal inward normal');
+  assert.equal(stackMod.releaseCompressedDrag(pC, t3, physicsMod, now + 80), true);
+  assert.ok(pC.vx > 90 && pC.vy < -90, 'bottom-left corner release launches diagonally up-right');
+
+  // 2) Segmented top boundary: sidebar top & aux top have squish/recoil; full chat column top is OPEN!
+  const pSbTop = physicsMod.createPetEntity('w-sbt', 'clawd', 120, 60, { now });
+  pSbTop.state = physicsMod.STATES.DRAG;
+  const rSbTop = stackMod.clampDragOutsideComposer(pSbTop, 120, -10, t3, now + 90);
+  assert.equal(rSbTop.blocked, true); assert.equal(rSbTop.side, 'top'); assert.equal(rSbTop.y, 30);
+  assert.equal(stackMod.releaseCompressedDrag(pSbTop, t3, physicsMod, now + 100), true);
+  assert.ok(pSbTop.vy > 140 && pSbTop.jellyPop?.mode === 'recoil', 'sidebar top release springs downward');
+
+  const pAuxTop = physicsMod.createPetEntity('w-auxt', 'cat', 1200, 60, { now });
+  pAuxTop.state = physicsMod.STATES.DRAG;
+  const rAuxTop = stackMod.clampDragOutsideComposer(pAuxTop, 1200, -10, t3, now + 110);
+  assert.equal(rAuxTop.blocked, true); assert.equal(rAuxTop.side, 'top'); assert.equal(rAuxTop.y, 30);
+  assert.equal(stackMod.releaseCompressedDrag(pAuxTop, t3, physicsMod, now + 120), true);
+  assert.ok(pAuxTop.vy > 140 && pAuxTop.jellyPop?.mode === 'recoil', 'aux pane top release springs downward');
+
+  // Sliding horizontally from sidebar top into main chat top immediately clears top boundary!
+  const pChatTop = physicsMod.createPetEntity('w-cht', 'dragon', 120, 30, { now });
+  pChatTop.state = physicsMod.STATES.DRAG;
+  assert.equal(stackMod.clampDragOutsideComposer(pChatTop, 120, 0, t3, now + 130).blocked, true);
+  const rOpen = stackMod.clampDragOutsideComposer(pChatTop, 500, 0, t3, now + 140);
+  assert.equal(rOpen.blocked, false, 'main chat column top has NO boundary');
+  assert.equal(rOpen.y, 0);
+  assert.equal(pChatTop.dragPress, null, 'sliding into chat top clears prior wall press immediately');
+
+  // 3) Dynamic chat column resize sync: widening sidebar / closing aux / collapsing sidebar updates top wall live!
+  const tWidenedSb = makeT([
+    { id: 'sidebar', rect: { left: 0, top: 0, right: 380, bottom: winH } },
+    { id: 'chat', rect: { left: 380, top: 0, right: winW, bottom: winH } },
+  ]);
+  assert.equal(stackMod.hasTopWallAt(320, t3), false, 'x=320 is open when sidebar ends at 260');
+  assert.equal(stackMod.hasTopWallAt(320, tWidenedSb), true, 'x=320 immediately gets top boundary when sidebar widens to 380');
+  assert.equal(stackMod.hasTopWallAt(1200, t3), true, 'x=1200 has top boundary while aux is open');
+  assert.equal(stackMod.hasTopWallAt(1200, tWidenedSb), false, 'x=1200 immediately opens when aux closes and chat expands');
+  const tChatOnly = makeT([{ id: 'chat', rect: { left: 0, top: 0, right: winW, bottom: winH } }]);
+  assert.equal(stackMod.hasTopWallAt(120, tChatOnly), false, 'collapsing sidebar opens entire top edge for full-width chat');
+
+  // 4) Ballistic toss bounce on left/right/bottom & sidebar/aux top, while main chat top stays open!
+  const tossL = physicsMod.createPetEntity('t-l', 'clawd', 20, 300, { now });
+  tossL.state = physicsMod.STATES.TOSS_BALLISTIC; tossL.vx = -320; tossL.vy = 0;
+  physicsMod.stepPet(tossL, 0.04, t3, () => null, [tossL], { now: now + 200 });
+  assert.ok(tossL.vx > 70 && tossL.jellyPop?.mode === 'recoil', 'tossing into left window edge triggers recoil jelly bounce');
+
+  const tossSbTop = physicsMod.createPetEntity('t-sbt', 'cat', 120, 36, { now });
+  tossSbTop.state = physicsMod.STATES.TOSS_BALLISTIC; tossSbTop.vx = 0; tossSbTop.vy = -360;
+  physicsMod.stepPet(tossSbTop, 0.04, t3, () => null, [tossSbTop], { now: now + 220 });
+  assert.ok(tossSbTop.y === 30 && tossSbTop.vy > 70 && tossSbTop.jellyPop?.mode === 'recoil', 'tossing into sidebar top bounces back with recoil');
+
+  const tossChatTop = physicsMod.createPetEntity('t-cht', 'dragon', 600, 36, { now });
+  tossChatTop.state = physicsMod.STATES.TOSS_BALLISTIC; tossChatTop.vx = 0; tossChatTop.vy = -360;
+  physicsMod.stepPet(tossChatTop, 0.04, t3, () => null, [tossChatTop], { now: now + 240 });
+  assert.ok(tossChatTop.y < 30 && tossChatTop.vy < 0 && !tossChatTop.jellyPop, 'tossing into main chat top passes freely with zero bounce');
+
+  const tossBot = physicsMod.createPetEntity('t-bot', 'whale', 600, winH - 12, { now });
+  tossBot.state = physicsMod.STATES.TOSS_BALLISTIC; tossBot.vx = 20; tossBot.vy = 420;
+  physicsMod.stepPet(tossBot, 0.04, t3, () => null, [tossBot], { now: now + 260 });
+  assert.equal(tossBot.state, physicsMod.STATES.TOSS_BALLISTIC, 'high-speed toss onto bottom edge rebounds with recoil instead of dead-stopping');
+  assert.ok(tossBot.vy < -60 && tossBot.jellyPop?.mode === 'recoil');
+
+  // Gentle FALL_GLIDE onto floor still lands calmly without unwanted bouncing
+  const gentleBot = physicsMod.createPetEntity('g-bot', 'whale', 600, winH - 8, { now });
+  gentleBot.state = physicsMod.STATES.FALL_GLIDE; gentleBot.vx = 0; gentleBot.vy = 140;
+  physicsMod.stepPet(gentleBot, 0.04, t3, () => null, [gentleBot], { now: now + 280 });
+  assert.equal(gentleBot.state, physicsMod.STATES.IDLE, 'normal gentle fall onto floor still lands calmly');
+});

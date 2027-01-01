@@ -152,7 +152,8 @@
     const needSt = pets.length > max(1, Math.floor(use / max(36, round(64 * sc)))), cols = needSt ? max(1, Math.ceil(pets.length / 2)) : pets.length, hh = round(25 * sc);
     for (let i = 0; i < pets.length; i++) {
       const p = pets[i];
-      Object.assign(p, { routeQueue: [], jump: null, wall: null, imagePhoto: null, imageSwim: null, imagePeek: null, inImageFrameId: null, wantImageSwim: null, swimBubblesUntil: 0, photoFlashUntil: 0, inViewport: false, offscreenAt: 0, deepFadeAt: 0, clipEvacAt: 0, viewDocked: nar, ledge: comp, state: phy.STATES.IDLE, targetScale: sc, scale: sc, vx: 0, vy: 0, rot: 0, lastActivityAt: now, stateChangedAt: now });
+      stMod()?.clearMediaFields?.(p);
+      Object.assign(p, { routeQueue: [], jump: null, wall: null, inViewport: false, offscreenAt: 0, deepFadeAt: 0, clipEvacAt: 0, viewDocked: nar, ledge: comp, state: phy.STATES.IDLE, targetScale: sc, scale: sc, vx: 0, vy: 0, rot: 0, lastActivityAt: now, stateChangedAt: now });
       if (needSt) {
         const cx = clamp(lo + (cols === 1 ? 0.5 : Math.floor(i / 2) / (cols - 1)) * use, lo, hi);
         if (i % 2 === 0) { p.stackedOn = null; p.stackUntil = 0; p.x = cx; p.y = comp.y; }
@@ -328,8 +329,9 @@
     const a2 = sampleAlphaAtY(fy - (BASE_FOOT_Y - 64) * sc, clip), a3 = sampleAlphaAtY(fy, clip), a4 = sampleAlphaAtY(fy + (CANVAS_H - BASE_FOOT_Y) * sc, clip);
     const nearT = fy <= clip.top + 16 * sc, nearB = fy >= clip.bottom + 6;
     if (ti <= 0.5 && bi <= 0.5 && a0 >= 0.99 && a1 >= 0.99 && a2 >= 0.99 && a3 >= 0.99 && !nearT && !nearB) return NO_CLIP;
+    const stop = (a, p) => `rgba(0,0,0,${a.toFixed(2)}) ${p}%`;
     const maskImage = (a0 < 0.99 || a1 < 0.99 || a2 < 0.99 || a3 < 0.99)
-      ? `linear-gradient(to bottom, rgba(0,0,0,${a0.toFixed(2)}) 36%, rgba(0,0,0,${a1.toFixed(2)}) 57%, rgba(0,0,0,${a2.toFixed(2)}) 76%, rgba(0,0,0,${a3.toFixed(2)}) 93%, rgba(0,0,0,${a4.toFixed(2)}) 100%)` : '';
+      ? `linear-gradient(to bottom, ${stop(a0, 36)}, ${stop(a1, 57)}, ${stop(a2, 76)}, ${stop(a3, 93)}, ${stop(a4, 100)})` : '';
     return { clipPath: (ti > 0.5 || bi > 0.5) ? `inset(${ti}px 0px ${bi}px 0px)` : '', maskImage, footAlpha: a3, clippedOut: ti >= 76 || bi >= 40 || (a1 <= 0.04 && a3 <= 0.04), nearTopClip: nearT, nearBottomClip: nearB };
   }
 
@@ -363,18 +365,12 @@
   function createNestedScrollWatcher(onScroll) {
     const active = new Map();
     const sync = (pets) => {
-      let hasAny = false;
-      const list = pets || [];
-      for (let i = 0; i < list.length; i++) {
+      let want = null;
+      for (let i = 0, list = pets || []; i < list.length; i++) {
         const el = list[i]?.ledge?.nestedScrollEl;
-        if (el && el.isConnected !== false && typeof el.addEventListener === 'function') { hasAny = true; break; }
+        if (el && el.isConnected !== false && typeof el.addEventListener === 'function') (want || (want = new Set())).add(el);
       }
-      if (!hasAny) {
-        if (active.size) { for (const [, fn] of active) fn(); active.clear(); }
-        return;
-      }
-      const want = new Set();
-      for (let i = 0; i < list.length; i++) { const el = list[i]?.ledge?.nestedScrollEl; if (el && el.isConnected !== false && typeof el.addEventListener === 'function') want.add(el); }
+      if (!want) { if (active.size) { for (const [, fn] of active) fn(); active.clear(); } return; }
       for (const [el, fn] of active) if (!want.has(el)) { fn(); active.delete(el); }
       for (const el of want) {
         if (active.has(el)) continue;
@@ -454,10 +450,9 @@
 
     const modeChanged = !prevCtx || prevCtx.mode !== nextCtx.mode;
     const convChanged = Boolean(prevCtx && prevCtx.convKey !== nextCtx.convKey);
-    const isNarrowOverview = nextCtx.mode === 'composer-only' && (nextCtx.inOverview || (nextCtx.composerWidth > 0 && nextCtx.composerWidth < 340));
-    const wasNarrowOverview = Boolean(prevCtx && prevCtx.mode === 'composer-only' && (prevCtx.inOverview || (prevCtx.composerWidth > 0 && prevCtx.composerWidth < 340)));
+    const isNar = (c) => Boolean(c && c.mode === 'composer-only' && (c.inOverview || (c.composerWidth > 0 && c.composerWidth < 340)));
 
-    if (isNarrowOverview || (modeChanged && wasNarrowOverview)) {
+    if (isNar(nextCtx) || (modeChanged && isNar(prevCtx))) {
       dockPetsOnComposer(pets, terrain, physics, now, {
         composerOnly: nextCtx.mode === 'composer-only',
         greet: Boolean(prevCtx),

@@ -9,6 +9,7 @@
 
   const { abs, atan2, cos, exp, hypot, max, min, PI, round, random, sin, sqrt } = Math;
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+  const petSc = (p) => clamp(Number(p?.scale) || 1, 0.55, 1.15);
   const BODY_HALF_PX = 14;
   const stMod = () => (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
   const ownsHab = (hr, l, r) => stMod().ownsHab(hr, l, r);
@@ -100,36 +101,63 @@
     return Boolean(segmentHitComposerFace(x0, y0, x1, y1, m.coreL, m.coreR, m.topWall, m.botWall, m.hasUnderSpace) || segmentHitComposerFace(x0, y0, x1, y1, m.leftWall, m.rightWall, m.coreT, m.coreB, m.hasUnderSpace));
   }
 
+  function hasTopWallAt(x, terrain) {
+    const ps = terrain?.panes;
+    if (!Array.isArray(ps) || !ps.length) return false;
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i], r = p?.rect;
+      if (!r || (p.id !== 'sidebar' && p.id !== 'aux')) continue;
+      if (p.id === 'sidebar' ? x <= r.right : x >= r.left) return true;
+    }
+    return false;
+  }
+
   function clampDragOutsideComposer(pet, nx, ny, terrain, now) {
-    const boxes = getComposerBoxes(terrain);
-    if (!pet || !boxes.length) return { x: nx, y: ny, blocked: false };
-    const tNow = now || Date.now(), sc = clamp(Number(pet.scale) || 1, 0.55, 1.15);
+    if (!pet) return { x: nx, y: ny, blocked: false };
+    const boxes = getComposerBoxes(terrain), tNow = now || Date.now(), sc = petSc(pet);
     const clearLock = () => Object.assign(pet, { dragLockSide: null, dragLockBoxId: null, dragPress: null, jellySx: 1, jellySy: 1, jellySkew: 0, jellyAngle: null, jellyN: 1, jellyT: 1, jellyLean: 0 });
+    const setSquish = (ax, ay, pen, ln, lt, lk) => {
+      const ang = atan2(ay, ax);
+      Object.assign(pet, { jellyAngle: ang, jellyN: ln, jellyT: lt, jellyLean: ax * (-ay) * lk * pen, jellySx: abs(ax) * ln + abs(ay) * lt, jellySy: abs(ay) * ln + abs(ax) * lt, jellySkew: 0 });
+      if (pen > 0.22) { pet.pose = 'wow'; pet.sym = 'sweat'; pet.symUntil = tNow + 350; }
+      return ang;
+    };
+    const clampWall = (res) => {
+      if (!res || res.blocked || !terrain) return res;
+      const winW = Number(terrain.winW), winH = Number(terrain.winH);
+      if (!(winW >= 200 && winH >= 180)) return res;
+      const rPet = BODY_HALF_PX * sc, wX = round(22 * sc), wL = wX, wR = winW - wX, wB = winH - 4, wT = round(rPet * 2) + 2;
+      const dxL = res.x < wL ? wL - res.x : 0, dxR = res.x > wR ? res.x - wR : 0;
+      const dyB = res.y > wB ? res.y - wB : 0, dyT = res.y < wT && hasTopWallAt(res.x, terrain) ? wT - res.y : 0;
+      if (!dxL && !dxR && !dyB && !dyT) return res;
+      const vxN = dxL - dxR, vyN = dyT - dyB, depth = hypot(vxN, vyN), normX = vxN / depth, normY = vyN / depth;
+      const pen = 1 - exp(-depth / 22), angle = setSquish(normX, normY, pen, 1 - 0.44 * pen, 1 + 0.36 * pen, 22);
+      const side = abs(normX) >= abs(normY) ? (normX > 0 ? 'left' : 'right') : (normY > 0 ? 'top' : 'bottom');
+      const pr = pet.dragPress = { side, pen, depth, nx: normX, ny: normY, angle, isWall: true };
+      return { ...pr, x: clamp(res.x, wL, wR), y: dyT ? wT : dyB ? wB : res.y, blocked: true };
+    };
     const clampHab = (res, box) => {
       const hr = terrain?.habitatRect, cr = box?.rect;
-      if (!hr || !res || (cr && !ownsHab(hr, cr.left, cr.right))) return res;
+      if (!hr || !res || (cr && !ownsHab(hr, cr.left, cr.right))) return clampWall(res);
       const rPet = BODY_HALF_PX * sc, hRad = min(8, (hr.right - hr.left) * 0.45, (hr.bottom - hr.top) * 0.45);
       const hL = hr.left + hRad, hR = hr.right - hRad, hT = hr.top + hRad, hB = max(hT, cr ? cr.top : hr.bottom), hEff = hRad + rPet;
       const bx = res.x, by = res.y - rPet, qx = clamp(bx, hL, hR), qy = clamp(by, hT, hB), dx = bx - qx, dy = by - qy, hd = hypot(dx, dy);
-      if (hd >= hEff) return res;
+      if (hd >= hEff) return clampWall(res);
       const hnx = hd > 1e-3 ? dx / hd : ((Number.isFinite(pet.x) ? pet.x : bx) <= (hr.left + hr.right) * 0.5 ? -1 : 1), hny = hd > 1e-3 ? dy / hd : 0;
-      const pen = 1 - exp(-(hEff - hd) / 26), ln = 1 - 0.36 * pen, lt = 1 + 0.28 * pen;
+      const pen = 1 - exp(-(hEff - hd) / 26);
+      setSquish(hnx, hny, pen, 1 - 0.36 * pen, 1 + 0.28 * pen, 16);
       const outX = hd > 1e-3 ? (qx + hEff * hnx) : (hnx < 0 ? hL - hEff : hR + hEff);
       const outY = res.blocked && res.side === 'top' && cr ? min(cr.top, qy + hEff * hny + rPet) : (qy + hEff * hny + rPet);
-      Object.assign(pet, { jellyAngle: atan2(hny, hnx), jellyN: ln, jellyT: lt, jellyLean: hnx * (-hny) * 16 * pen, jellySx: abs(hnx) * ln + abs(hny) * lt, jellySy: abs(hny) * ln + abs(hnx) * lt });
-      if (pen > 0.22) { pet.pose = 'wow'; pet.sym = 'sweat'; pet.symUntil = tNow + 350; }
       return { ...res, x: outX, y: outY, blocked: true, habitatBlocked: true };
     };
     const evalBox = (box, m, lock, cx, cy) => {
       const apply = (qx, qy, normX, normY) => {
         const depth = m.rEff - ((cx - qx) * normX + (cy - qy) * normY);
         if (depth <= 0) { clearLock(); return { x: nx, y: ny, blocked: false }; }
-        const pen = 1 - exp(-depth / 34), ln = 1 - 0.42 * pen, lt = 1 + 0.36 * pen, angle = atan2(normY, normX);
+        const pen = 1 - exp(-depth / 34), angle = setSquish(normX, normY, pen, 1 - 0.42 * pen, 1 + 0.36 * pen, 22);
         const outY = m.hasUnderSpace ? (qy + m.rEff * normY + m.rPet) : min(qy + m.rEff * normY + m.rPet, m.winH - 4);
-        Object.assign(pet, { jellyAngle: angle, jellyN: ln, jellyT: lt, jellyLean: normX * (-normY) * 22 * pen, jellySx: abs(normX) * ln + abs(normY) * lt, jellySy: abs(normY) * ln + abs(normX) * lt, jellySkew: 0 });
-        if (pen > 0.22) { pet.pose = 'wow'; pet.sym = 'sweat'; pet.symUntil = tNow + 350; }
-        pet.dragPress = { side: lock, pen, depth, nx: normX, ny: normY, angle, boxId: box.id, paneId: box.paneId };
-        return { x: qx + m.rEff * normX, y: outY, blocked: true, side: lock, pen, nx: normX, ny: normY, angle };
+        const pr = pet.dragPress = { side: lock, pen, depth, nx: normX, ny: normY, angle, boxId: box.id, paneId: box.paneId };
+        return { ...pr, x: qx + m.rEff * normX, y: outY, blocked: true };
       };
       if (lock === 'top' || lock === 'bottom') {
         const isT = lock === 'top', sy = isT ? -1 : 1;
@@ -158,6 +186,7 @@
       }
       return null;
     };
+    if (!boxes.length) { clearLock(); return clampWall({ x: nx, y: ny, blocked: false }); }
     const rPet = BODY_HALF_PX * sc;
     if (pet.dragLockSide) {
       const lb = boxes.find((b) => b.id === pet.dragLockBoxId) || boxes[0];
@@ -182,24 +211,24 @@
       pet.dragElasticUntil = 0; pet.dragLockSide = hitFace; pet.dragLockBoxId = box.id;
       return clampHab(evalBox(box, m, hitFace, cx1, cy1) || { x: tx, y: ty, blocked: false }, box);
     }
-    Object.assign(pet, { dragPress: null, jellyAngle: null, jellyN: 1, jellyT: 1, jellyLean: 0 });
+    clearLock();
     return clampHab({ x: tx, y: ty, blocked: false, cornerSlip: slipping }, boxes[0]);
   }
 
   function releaseCompressedDrag(pet, terrain, physics, now) {
     const press = pet?.dragPress;
     if (pet) Object.assign(pet, { dragLockSide: null, dragLockBoxId: null, dragPress: null, dragElasticUntil: 0, jellyAngle: null, jellyN: 1, jellyT: 1, jellyLean: 0 });
-    const boxes = getComposerBoxes(terrain);
-    const box = (press?.boxId && boxes.find((b) => b.id === press.boxId)) || boxes[0];
-    if (!press || !physics || !box?.rect || press.pen < 0.06) return false;
-    const tNow = now || Date.now(), cr = box.rect, sc = clamp(Number(pet.scale) || 1, 0.55, 1.15);
+    const isWall = Boolean(press?.isWall), boxes = isWall ? EMPTY_BOXES : getComposerBoxes(terrain);
+    const box = isWall ? null : ((press?.boxId && boxes.find((b) => b.id === press.boxId)) || boxes[0]);
+    if (!press || !physics || (!isWall && !box?.rect) || press.pen < 0.06) return false;
+    const tNow = now || Date.now(), cr = box?.rect, sc = petSc(pet);
     const pen = clamp(press.pen, 0.06, 1), side = press.side, str = clamp(0.36 + 0.48 * pen, 0.36, 0.84);
     const dur = round(420 + 380 * pen), cycles = +(2.4 + 2.2 * pen).toFixed(2), extra = pen >= 0.78 ? 3 : pen >= 0.42 ? 2 : 1;
     const nx = Number.isFinite(press.nx) ? press.nx : (side === 'left' ? -1 : side === 'right' ? 1 : 0);
     const ny = Number.isFinite(press.ny) ? press.ny : (side === 'top' ? -1 : side === 'bottom' ? 1 : 0);
     const angle = Number.isFinite(press.angle) ? press.angle : atan2(ny, nx);
     Object.assign(pet, { jellySx: 1, jellySy: 1, jellySkew: 0, rot: 0, ledge: null, wall: null, inViewport: false });
-    if ((side === 'left' || side === 'right') && abs(ny) < 0.45) {
+    if (!isWall && (side === 'left' || side === 'right') && abs(ny) < 0.45) {
       const pb = resolvePaneBounds(terrain, box.paneId), gap = side === 'left' ? cr.left - pb.left : pb.right - cr.right;
       if (gap < round(48 * sc)) return startGapWedge(pet, side, cr, pb, terrain, tNow, box.ledge);
     }
@@ -245,7 +274,7 @@
 
   function startGapWedge(pet, side, cr, paneBounds, terrain, now, targetLedge) {
     if (!pet || !cr) return false;
-    const sc = clamp(Number(pet.scale) || 1, 0.55, 1.15);
+    const sc = petSc(pet);
     const gap = side === 'left' ? max(4, cr.left - paneBounds.left) : max(4, paneBounds.right - cr.right);
     const seamX = side === 'left' ? clamp((paneBounds.left + cr.left) * 0.5, paneBounds.left + 6, cr.left - 6) : clamp((cr.right + paneBounds.right) * 0.5, cr.right + 6, paneBounds.right - 6);
     const wedgeY = clamp(pet.y, cr.top + 22, cr.bottom - 10);
@@ -359,7 +388,7 @@
   function popPetOntoComposer(pet, t, phy, now, chargeMs = 35, targetComp = null) {
     const c = targetComp || t?.composerLedge;
     if (!pet || !c || !phy?.startJumpToLedge) return false;
-    const lx = avoidHabitatX(clamp(pet.x, c.x1 + 18, c.x2 - 18), c, t, clamp(Number(pet.scale) || 1, 0.55, 1.15));
+    const lx = avoidHabitatX(clamp(pet.x, c.x1 + 18, c.x2 - 18), c, t, petSc(pet));
     pet.recoilSettle = 1; pet.sym = 'bang'; pet.symUntil = now + 480; pet.popUpUntil = now + chargeMs + 340;
     return phy.startJumpToLedge(pet, c, lx, now, { durationMs: 320, chargeMs, minApex: 28, onLandPose: 'wow', onLandSym: 'spark', onLandDur: 720, recall: pet.recalled });
   }
@@ -370,7 +399,7 @@
     if (enforceHabitatObstacle(pet, terrain, physics, now, prevX, prevY)) return true;
     const S = physics.STATES, tNow = now || Date.now();
     if (pet.state === S.DRAG || pet.state === S.CLIMB_WALL || pet.state === 'WEDGE_GAP' || pet.state === 'SQUEEZE_DIVIDER' || (pet.popUpUntil || 0) > tNow || pet.jump?.wallKick) return false;
-    const sc = clamp(Number(pet.scale) || 1, 0.55, 1.15), padX = round(14 * sc), minFitGap = round(48 * sc);
+    const sc = petSc(pet), padX = round(14 * sc), minFitGap = round(48 * sc);
     const pX = Number.isFinite(prevX) ? prevX : pet.x, pY = Number.isFinite(prevY) ? prevY : pet.y;
 
     for (const box of boxes) {
@@ -438,14 +467,13 @@
 
   function resolvePetOverlapAndStacking(allPets, terrain, physics, now) {
     if (!Array.isArray(allPets) || allPets.length < 2 || !physics) return;
-    const S = physics.STATES, len = allPets.length;
+    const S = physics.STATES, len = allPets.length, isRest = (p) => Boolean(p && (p.state === S.IDLE || p.state === S.SLEEP_ON_LINE));
     for (let i = 0; i < len; i++) {
       const rider = allPets[i];
       if (!rider?.stackedOn) continue;
       let holder = null;
       for (let k = 0; k < len; k++) if (allPets[k]?.id === rider.stackedOn) { holder = allPets[k]; break; }
-      const holderStat = Boolean(holder && (holder.state === S.IDLE || holder.state === S.SLEEP_ON_LINE));
-      const riderStat = rider.state === S.IDLE || rider.state === S.SLEEP_ON_LINE;
+      const holderStat = isRest(holder), riderStat = isRest(rider);
       if (!holderStat || !riderStat || holder.stackedOn) {
         rider.stackedOn = null; rider.stackUntil = 0;
         if (holder?.ledge && holderStat && rider.state !== S.DRAG && rider.state !== S.JUMP_ARC) {
@@ -465,10 +493,10 @@
     }
     for (let i = 0; i < len; i++) {
       const a = allPets[i];
-      if (!a || (a.state !== S.IDLE && a.state !== S.SLEEP_ON_LINE) || a.stackedOn) continue;
+      if (!isRest(a) || a.stackedOn) continue;
       for (let j = i + 1; j < len; j++) {
         const b = allPets[j];
-        if (!b || (b.state !== S.IDLE && b.state !== S.SLEEP_ON_LINE) || b.stackedOn || abs(a.y - b.y) >= 18) continue;
+        if (!isRest(b) || b.stackedOn || abs(a.y - b.y) >= 18) continue;
         const minSep = round(22 * (a.scale + b.scale));
         if (abs(a.x - b.x) >= minSep) continue;
         const ledge = b.ledge || a.ledge;
@@ -483,7 +511,7 @@
             let blocked = false;
             for (let k = 0; k < len; k++) {
               const o = allPets[k];
-              if (o && o !== b && (o.state === S.IDLE || o.state === S.SLEEP_ON_LINE) && !o.stackedOn && abs(o.y - b.y) < 18 && abs(o.x - cx) < minSep) { blocked = true; break; }
+              if (o !== b && isRest(o) && !o.stackedOn && abs(o.y - b.y) < 18 && abs(o.x - cx) < minSep) { blocked = true; break; }
             }
             if (!blocked) { b.x = cx; syncPetScrollCoords(b, terrain); nudged = true; break; }
           }
@@ -497,5 +525,5 @@
     }
   }
 
-  return { syncPetScrollCoords, screenFromScrollCoords, clampDragOutsideComposer, releaseCompressedDrag, buildActorTransform, avoidHabitatX, enforceHabitatObstacle, stepGapWedge, popPetOntoComposer, enforceComposerKeepOut, dismountRidersOf, resolvePetOverlapAndStacking };
+  return { hasTopWallAt, syncPetScrollCoords, screenFromScrollCoords, clampDragOutsideComposer, releaseCompressedDrag, buildActorTransform, avoidHabitatX, enforceHabitatObstacle, stepGapWedge, popPetOntoComposer, enforceComposerKeepOut, dismountRidersOf, resolvePetOverlapAndStacking };
 });

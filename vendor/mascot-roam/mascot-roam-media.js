@@ -17,6 +17,7 @@
   let sampleCv = null;
 
   const stMod = () => (typeof window !== 'undefined' && window.__agPrismMascotRoamStyles) || globalThis.__agPrismMascotRoamStyles;
+  const boxR = (r) => ({ left: r1(r.left), top: r1(r.top), right: r1(r.right), bottom: r1(r.bottom), width: r1(r.width), height: r1(r.height) });
   const safeRect = (el) => stMod()?.safeRect?.(el) ?? null;
 
   function isMediaEl(el, r, win, scopeEl) {
@@ -95,7 +96,7 @@
         const floorLedge = mkLedge(`${fid}-floor`, 'imageFloor', sc, el, r, fx1, fx2, r1(r.bottom - 2), r1(r.height - 2), r.width >= 180 ? 25 : 21, fid, clip);
         floorLedge.scale = clamp(r1(r.width >= 180 ? 0.86 : 0.74), 0.66, 0.92);
 
-        const frame = { id: fid, el, paneId: sc.paneId, scrollEl: sc.scrollEl, scrollRect: sr, left: r1(r.left), top: r1(r.top), right: r1(r.right), bottom: r1(r.bottom), width: r1(r.width), height: r1(r.height), topLedge, floorLedge };
+        const frame = { id: fid, el, paneId: sc.paneId, scrollEl: sc.scrollEl, scrollRect: sr, ...boxR(r), topLedge, floorLedge };
         frames.push(frame); topLedges.push(topLedge);
         boundaries.push(
           { id: `${fid}-bl`, axis: 'v', x: frame.left, y1: frame.top, y2: frame.bottom, kind: 'image', frameId: fid },
@@ -112,9 +113,9 @@
     if (!f) return null;
     if (f.el?.isConnected !== false) {
       const r = safeRect(f.el);
-      if (r && r.width >= MIN_IMG_W && r.height >= MIN_IMG_H) return { left: r1(r.left), top: r1(r.top), right: r1(r.right), bottom: r1(r.bottom), width: r1(r.width), height: r1(r.height) };
+      if (r && r.width >= MIN_IMG_W && r.height >= MIN_IMG_H) return boxR(r);
     }
-    return { left: f.left, top: f.top, right: f.right, bottom: f.bottom, width: f.width, height: f.height };
+    return boxR(f);
   }
   const byId = (t, id) => (id && Array.isArray(t?.imageFrames) ? t.imageFrames.find((f) => f?.id === id) || null : null);
   const atXY = (t, x, y, pad = 0) => {
@@ -260,7 +261,8 @@
   function stepPetMedia(pet, dtSec, t, phy, cursor, now) {
     if (!pet || !t) return;
     if (pet.recalled || pet.state === 'DRAG') { if (pet.imagePhoto || pet.imageSwim || pet.imagePeek) clearPetImageState(pet); return; }
-    if ((pet.imagePhoto || pet.imageSwim) && stMod()?.setCov?.(pet.x, pet.y, t)) { clearPetImageState(pet); phy?.startGentleFall?.(pet, now, { vx: 0, vy: 24, pose: 'balance' }); return; }
+    const drop = (vy = 24) => phy?.startGentleFall?.(pet, now, { vx: 0, vy, pose: 'balance' });
+    if ((pet.imagePhoto || pet.imageSwim) && stMod()?.setCov?.(pet.x, pet.y, t)) { clearPetImageState(pet); drop(); return; }
     if (pet.wantImageSwim && pet.ledge?.kind === 'imageFloor' && pet.ledge.imageFrameId === pet.wantImageSwim && pet.state === 'IDLE') {
       const f = byId(t, pet.wantImageSwim); pet.wantImageSwim = null;
       if (f) { startSwim(pet, f, getLiveFrameRect(f), now); return; }
@@ -270,14 +272,14 @@
       if (!r || r.width < MIN_IMG_W || now >= ph.until) {
         pet.imagePhoto = null;
         if (f && r && pet.kind === 'whale' && r.height >= 72) startSwim(pet, f, r, now);
-        else phy?.startGentleFall?.(pet, now, { vx: 0, vy: 24, pose: 'balance' });
+        else drop();
         return;
       }
       pet.x = r1(r.left + ph.offX); pet.y = r1(r.top + ph.offY); syncScrollXY(pet, ph.scrollEl, ph.scrollRect); return;
     }
     if (pet.imageSwim) {
       const sw = pet.imageSwim, f = byId(t, sw.frameId), r = f ? getLiveFrameRect(f) : null;
-      if (!f || !r || now >= sw.until) { pet.imageSwim = null; pet.swimBubblesUntil = 0; phy?.startGentleFall?.(pet, now, { vx: 0, vy: 22, pose: 'balance' }); return; }
+      if (!f || !r || now >= sw.until) { pet.imageSwim = null; pet.swimBubblesUntil = 0; drop(22); return; }
       const dt = clamp(dtSec || 0.016, 0.0005, 0.06), pad = min(20, r.width * 0.22);
       sw.offX += sw.dir * 26 * dt;
       if (sw.offX <= pad) { sw.offX = pad; sw.dir = 1; } else if (sw.offX >= r.width - pad) { sw.offX = r.width - pad; sw.dir = -1; }

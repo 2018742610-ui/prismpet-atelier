@@ -8,6 +8,7 @@
   'use strict';
 
   const CANVAS_W = 96, CANVAS_H = 84, BASE_FOOT_Y = 78;
+  const { abs, cos, floor, hypot, max, min, round, PI } = Math;
 
   function createMascotRoamClient(bootOpts = {}) {
     const win = bootOpts.window || bootOpts.win || (typeof window !== 'undefined' ? window : G);
@@ -69,7 +70,7 @@
     const cursor = { x: NaN, y: NaN, movedAt: 0 };
     const panePool = pnM?.createPaneScrollLayerPool?.(doc, (paneId, host, dy, vel, now) => {
       if (destroyed) return;
-      lastScrollActiveAt = now; scrollDirty = true; scrollAccumY += Math.abs(dy || 0); layoutGen++;
+      lastScrollActiveAt = now; scrollDirty = true; scrollAccumY += abs(dy || 0); layoutGen++;
       phM.handleViewportScroll(pets, terrain, trM.resolveAnchorPosition, dy, vel, now, paneId);
     }) || null;
     const eventBridge = evM?.createHostEventBridge?.({
@@ -125,22 +126,25 @@
     // Pointer drag, poke, pet (hold), right-click feed
     let downX = 0, downY = 0, lastX = 0, lastY = 0, lastT = 0, petHoldTimer = 0, petHoldFired = false, activePid = null;
 
-      const clearPtr = () => { win.removeEventListener('pointermove', onPtrMove); win.removeEventListener('pointerup', onPtrUp); win.removeEventListener('pointercancel', onPtrUp); };
+      const setCap = () => { try { if (activePid !== null) hit.setPointerCapture?.(activePid); } catch {} };
+      const clearPtr = () => { try { if (activePid !== null) hit.releasePointerCapture?.(activePid); } catch {} win.removeEventListener('pointermove', onPtrMove); win.removeEventListener('pointerup', onPtrUp); win.removeEventListener('pointercancel', onPtrUp); };
       const onPtrMove = (ev) => {
         if (activePid !== null && ev.pointerId !== activePid) return;
         const now = Date.now();
-        if (!pet.dragMoved && Math.hypot(ev.clientX - downX, ev.clientY - downY) > 5) {
+        if (!pet.dragMoved && hypot(ev.clientX - downX, ev.clientY - downY) > 5) {
           pet.dragMoved = true; clearTimeout(petHoldTimer);
           skM?.dismountRidersOf?.(pet, pets, terrain, phM, now);
           Object.assign(pet, { stackedOn: null, stackUntil: 0, state: S.DRAG, ledge: null, wall: null, inViewport: false, recalled: false, recallTargetX: null, recallSaluted: false, recallGapTries: 0, recallWallPlan: null, crossPlan: null });
           mdM?.clearPetImageState?.(pet); wrap.setAttribute('data-dragging', '1');
+          if (node.parentEl !== stageEl) { node.parentEl = stageEl; node.inVpParent = false; wrap.removeAttribute('data-in-vp'); stageEl.appendChild(wrap); setCap(); }
+          syncWorkspaceOcclusion();
         }
         if (!pet.dragMoved) return;
-        const dt = Math.max(8, now - lastT) / 1000, cl = skM?.clampDragOutsideComposer?.(pet, ev.clientX, ev.clientY + 14 * pet.scale, terrain, now) || { x: ev.clientX, y: ev.clientY + 14 * pet.scale, blocked: false };
+        const dt = max(8, now - lastT) / 1000, cl = skM?.clampDragOutsideComposer?.(pet, ev.clientX, ev.clientY + 14 * pet.scale, terrain, now) || { x: ev.clientX, y: ev.clientY + 14 * pet.scale, blocked: false };
         const nx = cl.x, ny = cl.y;
         pet.vx = cl.cornerSlip ? pet.vx * 0.4 : pet.vx * 0.45 + ((nx - lastX) / dt) * 0.55;
         pet.vy = cl.cornerSlip ? pet.vy * 0.4 : pet.vy * 0.45 + ((ny - lastY) / dt) * 0.55;
-        pet.x = nx; pet.y = ny; pet.rot = cl.blocked ? 0 : Math.max(-18, Math.min(18, -pet.vx * 0.03));
+        pet.x = nx; pet.y = ny; pet.rot = cl.blocked ? 0 : max(-18, min(18, -pet.vx * 0.03));
         if (!cl.blocked) { pnM?.evalUniversalBoundaryJelly?.(pet, lastX, lastY, terrain?.boundaries || [], now); acM?.trackDragShake?.(pet, pet.vx, now); }
         lastX = nx; lastY = ny; lastT = now;
       };
@@ -164,7 +168,7 @@
       const onPtrDown = (ev) => {
         if (ev.button !== 0 || selectingText) return;
         ev.stopPropagation(); ev.preventDefault();
-        activePid = ev.pointerId ?? null; lastT = Date.now(); downX = lastX = ev.clientX; downY = lastY = ev.clientY;
+        activePid = ev.pointerId ?? null; setCap(); lastT = Date.now(); downX = lastX = ev.clientX; downY = lastY = ev.clientY;
         Object.assign(pet, { vx: 0, vy: 0, dragElasticUntil: 0, jellyLean: 0, recoilBounces: 0, recoilSettle: 0, dragLockSide: null, dragPress: null, jellyAngle: null, jellyN: 1, jellyT: 1 });
         pet.dragMoved = petHoldFired = false;
         petHoldTimer = setTimeout(() => {
@@ -196,12 +200,12 @@
       const dSet = new Set(desired);
       pets = pets.filter((p) => { if (dSet.has(p.kind)) return true; petNodes.get(p.id)?.cleanup?.(); petNodes.delete(p.id); return false; });
       const h = terrain.composerLedge || terrain.floorLedge, now = Date.now();
-      const re = h ? (terrain.habitatRect ? Math.max(h.x1 + 24, Math.min(h.x2 - 18, terrain.habitatRect.left - 20)) : h.x2 - 26) : 480;
-      const gap = h && desired.length > 1 ? Math.min(48, Math.max(24, Math.floor(Math.max(0, re - (h.x1 + 18)) / (desired.length - 1)))) : 48;
+      const re = h ? (terrain.habitatRect ? max(h.x1 + 24, min(h.x2 - 18, terrain.habitatRect.left - 20)) : h.x2 - 26) : 480;
+      const gap = h && desired.length > 1 ? min(48, max(24, floor(max(0, re - (h.x1 + 18)) / (desired.length - 1)))) : 48;
       for (let i = 0; i < desired.length; i++) {
         const k = desired[i];
         if (pets.some((p) => p.kind === k)) continue;
-        const pet = phM.createPetEntity(`roam-${k}`, k, h ? Math.max(h.x1 + 18, re - (desired.length - 1 - i) * gap) : 220 + i * 52, h ? h.y : terrain.winH - 4, { ledge: h, now });
+        const pet = phM.createPetEntity(`roam-${k}`, k, h ? max(h.x1 + 18, re - (desired.length - 1 - i) * gap) : 220 + i * 52, h ? h.y : terrain.winH - 4, { ledge: h, now });
         pet.nextDecisionAt = now + 4800 + i * 3600;
         if (recalledMode) pet.recalled = true;
         pets.push(pet); petNodes.set(pet.id, createPetNode(pet));
@@ -242,10 +246,10 @@
       const overModal = Boolean(!occluded && (nextCtx.inSettingsModal || terrain?.inSettingsModal));
       if (overModal) stageEl.setAttribute('data-over-modal', '1'); else stageEl.removeAttribute('data-over-modal');
       const livePanes = pnM?.detectPanesAndDividers?.(doc, win, snapOpts)?.panes || [];
-      const q2 = (el) => { const r = stM?.safeRect ? stM.safeRect(el) : el?.getBoundingClientRect?.(); return r ? `${Math.round(r.left / 2)}:${Math.round(r.right / 2)}:${Math.round(r.top / 2)}` : '0'; };
+      const q2 = (el) => { const r = stM?.safeRect ? stM.safeRect(el) : el?.getBoundingClientRect?.(); return r ? `${round(r.left / 2)}:${round(r.right / 2)}:${round(r.top / 2)}` : '0'; };
       const cSig = allComps.map((c) => q2(c.el)).join(',');
       const sSig = q2(settingsEl);
-      const nextPaneSig = `${livePanes.map((p) => `${p.id}:${Math.round(p.rect.left / 8)}:${Math.round(p.rect.width / 8)}`).join('|')}|c=${cSig}|s=${sSig}`;
+      const nextPaneSig = `${livePanes.map((p) => `${p.id}:${round(p.rect.left / 8)}:${round(p.rect.width / 8)}`).join('|')}|c=${cSig}|s=${sSig}`;
       const viewChanged = !lastViewCtx || lastViewCtx.mode !== nextCtx.mode || lastViewCtx.convKey !== nextCtx.convKey;
       const layoutChanged = Boolean(lastPaneSig && nextPaneSig && nextPaneSig !== lastPaneSig);
       if (viewChanged || layoutChanged) {
@@ -286,8 +290,8 @@
       const onScroll = () => {
         if (destroyed || !watchedVp) return;
         const now = Date.now(), curTop = watchedVp.scrollTop || 0, dy = curTop - lastScrollTop;
-        const vel = dy / Math.max(0.016, (now - lastScrollAt) / 1000);
-        lastScrollTop = curTop; lastScrollAt = now; lastScrollActiveAt = now; scrollDirty = true; scrollAccumY += Math.abs(dy || 0); layoutGen++;
+        const vel = dy / max(0.016, (now - lastScrollAt) / 1000);
+        lastScrollTop = curTop; lastScrollAt = now; lastScrollActiveAt = now; scrollDirty = true; scrollAccumY += abs(dy || 0); layoutGen++;
         phM.handleViewportScroll(pets, terrain, trM.resolveAnchorPosition, dy, vel, now, 'chat');
       };
       vpEl.addEventListener('scroll', onScroll, { passive: true });
@@ -437,7 +441,7 @@
       if (paused) return;
 
       const wallNow = Date.now();
-      if (!Number.isFinite(vsyncOff) || Math.abs(wallNow - (vsyncOff + ts)) > 250) vsyncOff = wallNow - ts;
+      if (!Number.isFinite(vsyncOff) || abs(wallNow - (vsyncOff + ts)) > 250) vsyncOff = wallNow - ts;
       const now = vsyncOff + ts;
       const dtSec = lastFrameAt ? (ts - lastFrameAt) / 1000 : 0.016;
       lastFrameAt = ts;
@@ -515,7 +519,7 @@
           const clipLedge = pet.ledge || mdM?.resolveMediaClipLedge?.(pet, terrain);
           if (clipLedge) {
             let cc = pet._clipC;
-            if (!cc || cc.l !== clipLedge || cc.g !== layoutGen || Math.abs(pet.y - cc.y) >= 2 || now - cc.at >= 180) {
+            if (!cc || cc.l !== clipLedge || cc.g !== layoutGen || abs(pet.y - cc.y) >= 2 || now - cc.at >= 180) {
               cc = pet._clipC = { l: clipLedge, g: layoutGen, y: pet.y, at: now, info: vcM.computeEffectiveClipInfo(clipLedge, terrain, win) };
             }
             clipFx = vcM.computePetClipAndFade(pet, cc.info, hopFx.offsetY);
@@ -538,7 +542,7 @@
         }
         const drawX = (wantVp ? pet.scrollX : pet.x) - CANVAS_W * 0.5;
         const whaleBob = (pet.kind === 'whale' && pet.state === S.IDLE && (!pet.poseUntil || now >= pet.poseUntil))
-          ? -(0.5 - 0.5 * Math.cos(((now % 2000) / 2000) * Math.PI * 2)) * 2.5 : 0;
+          ? -(0.5 - 0.5 * cos(((now % 2000) / 2000) * PI * 2)) * 2.5 : 0;
         const drawY = (wantVp ? pet.scrollY : pet.y) - BASE_FOOT_Y + hopFx.offsetY + whaleBob;
         const tf = skM?.buildActorTransform
           ? skM.buildActorTransform(pet, drawX, drawY, pop, hopFx)
@@ -571,7 +575,7 @@
         if (brainChg) llmBackoffUntil = 0;
         if (cfg.mascotRoamActivity !== prevAct) {
           const pr = phM.ACTIVITY_PRESETS?.[cfg.mascotRoamActivity] || phM.ACTIVITY_PRESETS?.balanced;
-          const cap = pr ? Math.round(pr.roamIntervalMs[1] * 0.45) : 6000, now = Date.now();
+          const cap = pr ? round(pr.roamIntervalMs[1] * 0.45) : 6000, now = Date.now();
           for (let i = 0; i < pets.length; i++) if (pets[i].nextDecisionAt > now + cap) pets[i].nextDecisionAt = now + 900 + i * 750;
         }
         rescanTerrain(true); syncRoster();
@@ -599,7 +603,7 @@
         destroyed, recalledMode, viewHidden, viewCtx: lastViewCtx ? { ...lastViewCtx } : null, cfg: { ...cfg }, brain: { ...lastBrainStatus },
         hostState: eventBridge?.getHostState?.() || null,
         terrain: { viewMode: terrain?.viewMode || 'chat', panes: (terrain?.panes || []).map((p) => p.id), dividers: (terrain?.dividers || []).map((d) => ({ id: d.id, x: d.x })), textLedgeCount: terrain?.textLedges?.length || 0, imageFrameCount: terrain?.imageFrames?.length || 0, totalLedgeCount: terrain?.ledges?.length || 0 },
-        pets: pets.map((p) => ({ id: p.id, kind: p.kind, paneId: p.paneId || 'chat', state: p.state, x: Math.round(p.x), y: Math.round(p.y), scale: Math.round(p.scale * 100) / 100, pose: p.pose, sym: p.sym, inViewport: p.inViewport, viewDocked: Boolean(p.viewDocked) })),
+        pets: pets.map((p) => ({ id: p.id, kind: p.kind, paneId: p.paneId || 'chat', state: p.state, x: round(p.x), y: round(p.y), scale: round(p.scale * 100) / 100, pose: p.pose, sym: p.sym, inViewport: p.inViewport, viewDocked: Boolean(p.viewDocked) })),
       }),
       destroy() {
         if (destroyed) return;

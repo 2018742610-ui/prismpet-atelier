@@ -96,9 +96,9 @@ function pickMascotRoamCfg(cfg) {
 }
 
 let cachedWrapper = '';
-function getMinifiedWrapper() {
+function getRawWrapper() {
   if (cachedWrapper) return cachedWrapper;
-  const tpl = `(() => {
+  cachedWrapper = `(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const isChannelOn = (c) => {
@@ -175,8 +175,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     return __ERR_BND__(err);
   }
 })()`;
-  cachedWrapper = minifySingleSource(tpl, { allowMemberProps: false })
-    .replace(/__ERR_BND__\(([^)]+)\)/, (_, v) => `{ ok: false, status: 'error', channel: 'mascotRoam', error: String(${v} && ${v}.message || ${v}).slice(0, 300), stack: String(${v} && ${v}.stack || '').slice(0, 600) }`);
   return cachedWrapper;
 }
 
@@ -203,7 +201,8 @@ function createCh30MascotRoamBuilders({ rootDir = DEFAULT_ROOT_DIR, readConfig =
       baseRootDir: rootDir,
       bundleCache,
       opts: resolvedOpts,
-      compile: (sources) => getMinifiedWrapper().replace('__RAW_BODY__', () => minifySingleSource(`(()=>{${sources.join(';\n')}})()`, { allowMemberProps: false })),
+      compile: (sources) => minifySingleSource(getRawWrapper().replace('__RAW_BODY__', () => `(()=>{${sources.join(';\n')}})()`), { allowMemberProps: false })
+        .replace(/__ERR_BND__\(([^)]+)\)/, (_, v) => `{ ok: false, status: 'error', channel: 'mascotRoam', error: String(${v} && ${v}.message || ${v}).slice(0, 300), stack: String(${v} && ${v}.stack || '').slice(0, 600) }`),
     });
     if (!minRuntime || !codeHash) return '';
     const bootCfgJson = serializeJsonForEval(pickMascotRoamCfg(cfg));

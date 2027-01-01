@@ -222,11 +222,16 @@
     }
 
     if (pet.state === S.CLIMB_WALL) {
-      const plan = pet.recallWallPlan, isDown = plan ? plan.dir === 1 : (!pet.wall?.compClimb && pet.y < comp.y - 12);
+      const w = pet.wall, plan = pet.recallWallPlan;
+      const fromRight = plan ? plan.side === 'right' : (w?.compClimb ? Boolean(w.fromRight) : (w?.side === 'right' || pet.x > comp.x2));
+      const estLx = fromRight ? (stackMod?.avoidHabitatX ? stackMod.avoidHabitatX(comp.x2 - 28, comp, terrain, pet.scale) : comp.x2 - 22) : comp.x1 + 26;
+      const canHopComp = Boolean(w?.compClimb) || abs(pet.x - estLx) <= (physics.MAX_SINGLE_HOP_DX || 135) + 35;
+      const isDown = plan ? plan.dir === 1 : (!w?.compClimb && (!canHopComp || pet.y < comp.y - 12));
       pet.climbDir = isDown ? 1 : -1; pet.climbUntil = now + 4000;
-      const fromRight = plan ? plan.side === 'right' : (pet.wall?.compClimb ? Boolean(pet.wall.fromRight) : (pet.wall?.side === 'right' || pet.x > comp.x2));
       if (physics.finishComposerWallClimb?.(pet, terrain, now, { recall: true, fromRight, isDownSlide: isDown })) return true;
-      if (isDown && pet.y >= (terrain.winH || 900) - 34) {
+      const botY = min(w ? w.y2 - 26 : Infinity, (terrain.winH || 900) - 34);
+      const topStuck = !isDown && !w?.compClimb && w && pet.y <= max(w.y1 + 26, comp.y - 28);
+      if ((isDown && pet.y >= botY) || topStuck) {
         pet.recallWallPlan = null;
         physics.startGentleFall(pet, now, { vx: pet.x < comp.x1 ? 45 : pet.x > comp.x2 ? -45 : 0, vy: 28, pose: 'balance' });
         return true;

@@ -7,6 +7,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this, function () {
   'use strict';
 
+  const { abs, max, min, random } = Math;
   const VALID_MOODS = new Set(['frustrated', 'excited', 'curious', 'focused', 'tired', 'relieved', 'neutral']);
   const VALID_SCENES = new Set(['inspect_bug', 'comfort', 'celebrate', 'read_together', 'startled', 'chill']);
   const VALID_MOVES = new Set(['hop_to_line', 'nuzzle_line', 'inspect_code', 'patrol_line', 'climb_away', 'gather_line', 'back_off']);
@@ -71,8 +72,8 @@
     else if (RE_CURIOUS.test(txt)) set('curious', 'read_together', 0.65, lat?.role || 'user', RE_CURIOUS);
     else if (hasCode || /```|function\s+|const\s+|class\s+|import\s+/i.test(comb)) set('focused', 'read_together', 0.6, 'code', null);
     else if (txt) set('neutral', 'read_together', 0.45, lat?.role || 'user', null);
-    const ranked = kinds.map((k) => { const p = PET_PROFILES[k] || PET_PROFILES.clawd; return { k, p, s: (p.affinities[scene] || 0) + (p.affinities[mood] || 0) + Math.random() * 0.6 }; }).sort((a, b) => b.s - a.s);
-    const cnt = intensity >= 0.82 ? Math.min(3, ranked.length) : intensity >= 0.65 ? Math.min(2, ranked.length) : 1;
+    const ranked = kinds.map((k) => { const p = PET_PROFILES[k] || PET_PROFILES.clawd; return { k, p, s: (p.affinities[scene] || 0) + (p.affinities[mood] || 0) + random() * 0.6 }; }).sort((a, b) => b.s - a.s);
+    const cnt = intensity >= 0.82 ? min(3, ranked.length) : intensity >= 0.65 ? min(2, ranked.length) : 1;
     const actors = ranked.slice(0, cnt).map(({ k, p }) => { const r = p.reactions[mood] || p.reactions.neutral; return { pet: k, move: r.move, pose: r.pose, sym: r.sym }; });
     return { source: 'tier1-local', mood, scene, intensity, targetLineIndex, actors };
   }
@@ -80,7 +81,7 @@
   function validateBehaviorPlan(raw, avail = [], ledges = []) {
     if (!raw || typeof raw !== 'object') return null;
     const mood = VALID_MOODS.has(raw.mood) ? raw.mood : 'neutral', scene = VALID_SCENES.has(raw.scene) ? raw.scene : 'read_together';
-    const ri = Number(raw.intensity), intensity = Number.isFinite(ri) ? Math.max(0.1, Math.min(1, ri)) : 0.6;
+    const ri = Number(raw.intensity), intensity = Number.isFinite(ri) ? max(0.1, min(1, ri)) : 0.6;
     const mx = Array.isArray(ledges) ? ledges.length - 1 : -1, rx = Number(raw.targetLineIndex);
     const targetLineIndex = Number.isInteger(rx) && rx >= 0 && rx <= mx ? rx : mx;
     const ks = new Set(Array.isArray(avail) && avail.length ? avail : ['clawd', 'cat', 'dragon', 'whale']), seen = new Set(), actors = [];
@@ -103,7 +104,7 @@
   function extractRecentTurns(doc, maxT = 4) {
     if (!doc || typeof doc.querySelectorAll !== 'function') return [];
     const ns = Array.from(doc.querySelectorAll('[data-testid="user-message"], [data-testid="agent-response"], [data-testid="planner-response-text"]')), out = [];
-    for (let i = Math.max(0, ns.length - maxT * 2); i < ns.length; i++) {
+    for (let i = max(0, ns.length - maxT * 2); i < ns.length; i++) {
       const el = ns[i], raw = String(el.textContent || '').replace(/\s+/g, ' ').trim();
       if (!raw) continue;
       out.push({ role: el.getAttribute?.('data-testid') === 'user-message' ? 'user' : 'assistant', text: raw.length > 360 ? `${raw.slice(0, 180)} ... ${raw.slice(-160)}` : raw });
@@ -133,18 +134,18 @@
       let destLedge = targetLedge;
       if (dir.move === 'inspect_code') { const cl = [...ledges].reverse().find((l) => l.kind === 'code' || l.role === 'code'); if (cl) destLedge = cl; }
       else if (dir.move === 'climb_away' && terrain.walls?.length) {
-        const w = terrain.walls.reduce((b, c) => (Math.abs(c.x - pet.x) < Math.abs(b.x - pet.x) ? c : b), terrain.walls[0]);
-        const jx = w.side === 'left' ? w.x + 14 : w.x - 14, jy = Math.max(w.y1 + 36, Math.min(w.y2 - 36, targetLedge.y - 30));
-        if (Math.abs(jx - pet.x) <= maxDx) { physics.startJumpToLedge(pet, { id: w.id, kind: 'wall', inViewport: false, x1: jx - 4, x2: jx + 4, y: jy, scale: 0.88, _attachWall: w }, jx, now); pet.sym = dir.sym; pet.symUntil = now + 2200; acted++; continue; }
+        const w = terrain.walls.reduce((b, c) => (abs(c.x - pet.x) < abs(b.x - pet.x) ? c : b), terrain.walls[0]);
+        const jx = w.side === 'left' ? w.x + 14 : w.x - 14, jy = max(w.y1 + 36, min(w.y2 - 36, targetLedge.y - 30));
+        if (abs(jx - pet.x) <= maxDx) { physics.startJumpToLedge(pet, { id: w.id, kind: 'wall', inViewport: false, x1: jx - 4, x2: jx + 4, y: jy, scale: 0.88, _attachWall: w }, jx, now); pet.sym = dir.sym; pet.symUntil = now + 2200; acted++; continue; }
       }
-      const sc = destLedge.scale || 1, b = physics.ledgeBoundsX ? physics.ledgeBoundsX(destLedge, sc) : { lo: destLedge.x1 + 10, hi: Math.max(destLedge.x1 + 10, destLedge.x2 - 10) };
+      const sc = destLedge.scale || 1, b = physics.ledgeBoundsX ? physics.ledgeBoundsX(destLedge, sc) : { lo: destLedge.x1 + 10, hi: max(destLedge.x1 + 10, destLedge.x2 - 10) };
       let dx = physics.pickRestX(destLedge, pet.x, sc, maxDx);
       if (dir.move === 'nuzzle_line') dx = b.hi;
       else if (dir.move === 'back_off') dx = b.lo;
-      else if (i > 0) dx = Math.max(b.lo, Math.min(b.hi, dx + (i % 2 === 1 ? -1 : 1) * (32 + i * 14)));
-      if (pet.ledge === destLedge && Math.abs(pet.x - dx) < 36) setAct(pet, dir, durMs);
+      else if (i > 0) dx = max(b.lo, min(b.hi, dx + (i % 2 === 1 ? -1 : 1) * (32 + i * 14)));
+      if (pet.ledge === destLedge && abs(pet.x - dx) < 36) setAct(pet, dir, durMs);
       else if (physics.navigateToLedge) { if (!physics.navigateToLedge(pet, destLedge, dx, now, { terrain, onLandPose: dir.pose, onLandSym: dir.sym, onLandDur: durMs })) setAct(pet, dir, durMs); }
-      else if (Math.abs(dx - pet.x) <= maxDx) physics.startJumpToLedge(pet, destLedge, dx, now, { onLandPose: dir.pose, onLandSym: dir.sym, onLandDur: durMs });
+      else if (abs(dx - pet.x) <= maxDx) physics.startJumpToLedge(pet, destLedge, dx, now, { onLandPose: dir.pose, onLandSym: dir.sym, onLandDur: durMs });
       else setAct(pet, dir, durMs);
       acted++;
     }

@@ -357,17 +357,20 @@
     return best;
   }
 
+  const isGrd = (st) => st === S.IDLE || st === S.SLEEP_ON_LINE || st === S.WALK_LEDGE;
+  const dropNow = (p, now) => fall(p, now, { vx: 0, vy: 28, pose: 'balance' });
+
   function reconcilePetsWithTerrain(pets, t, now, resAnc) {
     if (!Array.isArray(pets) || !t) return;
     for (const pet of pets) {
       if (!pet || pet.stackedOn || pet.imagePhoto || pet.imageSwim || pet.offscreenAt) continue;
       if (pet.state === S.CLIMB_WALL) {
         const lw = liveWall(pet.wall, pet.y, t);
-        if (!lw) fall(pet, now, { vx: 0, vy: 28, pose: 'balance' });
+        if (!lw) dropNow(pet, now);
         else pet.wall = lw;
         continue;
       }
-      if (pet.state !== S.IDLE && pet.state !== S.SLEEP_ON_LINE && pet.state !== S.WALK_LEDGE) continue;
+      if (!isGrd(pet.state)) continue;
       const live = findLiveSupportLedge(pet, t);
       if (live) {
         if (live.anchorEl && typeof resAnc === 'function' && !resAnc(live, true)?.connected) { dropWithRiders(pet, pets, now); continue; }
@@ -450,7 +453,7 @@
     if (j.targetLedge?._attachWall) {
       const lw = liveWall(j.targetLedge._attachWall, j.y1, t);
       if (lw) startWallClimb(pet, lw, j.y1, now, pet.recallWallPlan?.dir ? { dir: pet.recallWallPlan.dir } : undefined);
-      else fall(pet, now, { vx: 0, vy: 28, pose: 'balance' });
+      else dropNow(pet, now);
     } else land(pet, j.targetLedge, j.x1, now, { pose: j.onLandPose, sym: j.onLandSym, dur: j.onLandDur, recall: j.recall, terrain: t });
   }
 
@@ -461,11 +464,31 @@
     pet.x += pet.vx * dt; pet.y += pet.vy * dt;
     pet.rot = isG ? sin(now / 150) * 8 : clamp(pet.vx * 0.04, -22, 22);
     if (!t) return;
-    const am = getMod('__agPrismMascotRoamActs'), em = getMod('__agPrismMascotRoamEvents'), hitVy = pet.vy;
-    if (pet.x < 16 || pet.x > t.winW - 16) {
-      if (abs(pet.vx) >= 480) am?.triggerImpactDizzy?.(pet, abs(pet.vx), now);
-      pet.x = pet.x < 16 ? 16 : t.winW - 16; pet.vx = (pet.x <= 16 ? 1 : -1) * abs(pet.vx) * 0.55;
+    const am = getMod('__agPrismMascotRoamActs'), em = getMod('__agPrismMascotRoamEvents'), sm = getMod('__agPrismMascotRoamStack'), hitVy = pet.vy;
+    const sc = clamp(Number(pet.scale) || 1, 0.55, 1.15), padX = max(16, round(20 * sc)), topW = round(28 * sc) + 2;
+    const wallBoing = (axis, dir, spd, norm) => {
+      if (spd >= 480) am?.triggerImpactDizzy?.(pet, spd, now);
+      if (!isG && spd >= 55) {
+        const f = clamp(spd / norm, 0, 1);
+        Object.assign(pet, { pose: 'wow', poseUntil: now + 680, sym: 'bang', symUntil: now + 700, jellyPop: { startAt: now, dur: round(320 + f * 180), axis, dir, strength: clamp(0.38 + f * 0.55, 0.38, 0.95), mode: 'recoil', cycles: 2.8 } });
+      }
+    };
+    if (pet.x < padX || pet.x > t.winW - padX) {
+      const hL = pet.x < padX, hVx = abs(pet.vx);
+      pet.x = hL ? padX : t.winW - padX;
+      pet.vx = (hL ? 1 : -1) * (isG ? hVx * 0.55 : max(75, hVx * 0.62));
+      wallBoing('v', hL ? 1 : -1, hVx, 560);
     }
+    if (pet.vy < 0 && pet.y < topW && sm?.hasTopWallAt?.(pet.x, t)) {
+      const hVy = abs(pet.vy);
+      pet.y = topW; pet.vy = isG ? hVy * 0.45 : max(70, hVy * 0.58);
+      wallBoing('h', 1, hVy, 620);
+    }
+    const floorBounce = (sy, force) => {
+      if (force && !isG && hitVy >= 480) am?.triggerImpactDizzy?.(pet, hitVy, now);
+      if (force && !isG && !(pet.recoilBounces > 0) && hitVy >= 165) { pet.recoilBounces = hitVy >= 380 ? 2 : 1; pet.recoilStrength = clamp(hitVy / 520, 0.32, 0.92); }
+      return pet.recoilBounces > 0 && em?.handleRecoilBounce?.(pet, sy, now);
+    };
     if (pet.vy > 0) {
       if (pet.inImageFrameId) {
         const imgF = getMod('__agPrismMascotRoamMedia')?.findImageFrameById?.(t, pet.inImageFrameId)?.floorLedge;
@@ -476,18 +499,17 @@
         if (l.kind !== 'composer' && (pet.x < l.x1 - 18 || pet.x > l.x2 + 18)) continue;
         if (l.anchorEl) { const lr = resAnc(l); if (!lr?.connected) continue; l.x1 = lr.x1; l.x2 = lr.x2; l.y = lr.y; }
         if (pet.x < l.x1 - 4 || pet.x > l.x2 + 4 || prevY > l.y + 2 || pet.y < l.y - 1) continue;
-        if (pet.recoilBounces > 0 && em?.handleRecoilBounce?.(pet, l.y, now)) return;
+        if (floorBounce(l.y, l.kind === 'floor')) return;
         land(pet, l, pet.x, now, { terrain: t });
         if (!isG) am?.triggerImpactDizzy?.(pet, hitVy, now);
         return;
       }
     }
     if (pet.y >= t.winH - 4) {
-      if (pet.recoilBounces > 0 && em?.handleRecoilBounce?.(pet, t.winH - 4, now)) return;
+      if (floorBounce(t.winH - 4, true)) return;
       const hitC = (t.ledges || []).find((l) => l?.kind === 'composer' && pet.x >= l.x1 - 8 && pet.x <= l.x2 + 8)
         || (t.composerLedge && pet.x >= t.composerLedge.x1 - 8 && pet.x <= t.composerLedge.x2 + 8 ? t.composerLedge : null);
-      land(pet, hitC || t.floorLedge || t.composerLedge, hitC ? cOnL(hitC, pet.x, pet.scale) : clamp(pet.x, 18, t.winW - 18), now, { terrain: t });
-      if (!isG) am?.triggerImpactDizzy?.(pet, hitVy, now);
+      land(pet, hitC || t.floorLedge || t.composerLedge, hitC ? cOnL(hitC, pet.x, pet.scale) : clamp(pet.x, padX, t.winW - padX), now, { terrain: t });
     }
   }
 
@@ -499,7 +521,7 @@
     if (pet.symUntil && now >= pet.symUntil) { pet.sym = null; pet.symUntil = 0; }
     if (pet.poseUntil && now >= pet.poseUntil && pet.state === S.IDLE) { pet.pose = 'idle'; pet.poseUntil = pet.rot = 0; }
 
-    if ((pet.state === S.IDLE || pet.state === S.SLEEP_ON_LINE || pet.state === S.WALK_LEDGE) && !verifyGroundedSupport(pet, t, resAnc, all, now, chkAnc)) return;
+    if (isGrd(pet.state) && !verifyGroundedSupport(pet, t, resAnc, all, now, chkAnc)) return;
     if (pet.offscreenAt && !pet.recalled && now - pet.offscreenAt >= pet.offscreenGraceMs) {
       pet.offscreenAt = 0;
       const vp = t?.vpRect;
@@ -507,7 +529,7 @@
       fall(pet, now, { vx: rndR(-24, 24), vy: 22, pose: 'balance' }); return;
     }
 
-    if (pet.state === S.DRAG) { pet.pose = 'dangle'; return; }
+    if (pet.state === S.DRAG) { if (!(pet.dragPress?.pen > 0.22)) pet.pose = 'dangle'; return; }
     if (pet.state === S.SQUEEZE_DIVIDER) { const pm = getMod('__agPrismMascotRoamPanes'); if (pm?.stepDividerSqueeze) pm.stepDividerSqueeze(pet, now, { STATES: S, landPetOnLedge: land, startGentleFall: fall }, t); else pet.state = S.IDLE; return; }
     if (pet.state === S.WEDGE_GAP) { const sm = getMod('__agPrismMascotRoamStack'); if (sm?.stepGapWedge) sm.stepGapWedge(pet, now, { STATES: S, ledgeBoundsX, startJumpToLedge: jumpTo }, t); else pet.state = S.IDLE; return; }
     if (pet.state === S.WAKE_ON_SCROLL) {
@@ -523,7 +545,7 @@
     if (pet.state === S.FALL_GLIDE || pet.state === S.TOSS_BALLISTIC) { stepBallistic(pet, dt, t, resAnc, now); return; }
     if (pet.state === S.CLIMB_WALL) {
       const w = liveWall(pet.wall, pet.y, t);
-      if (!w) { fall(pet, now, { vx: 0, vy: 28, pose: 'balance' }); return; }
+      if (!w) { dropNow(pet, now); return; }
       pet.wall = w;
       pet.y += pet.climbDir * (pet.recalled ? (pet.climbDir > 0 ? 180 : 145) : 42) * dt; pet.pose = 'walk';
       if (pet.y <= w.y1 + 24) { pet.y = w.y1 + 24; pet.climbDir = 1; }
